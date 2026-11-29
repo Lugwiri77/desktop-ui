@@ -67,9 +67,9 @@ struct AuthResponse {
 // Tauri command to authenticate user with Kastaem backend
 #[tauri::command]
 async fn authenticate_user(email: String, password: String) -> Result<AuthResponse, String> {
-    let backend_url = "http://127.0.0.1:8000/auth/login";
+    let backend_url = format!("{}/auth/login", api_base_url());
 
-    let client = reqwest::Client::new();
+    let client = http_client();
     let auth_data = LoginRequest {
         email_or_username: email,
         password,
@@ -92,13 +92,11 @@ async fn authenticate_user(email: String, password: String) -> Result<AuthRespon
                     Err(e) => return Err(format!("Failed to read response: {}", e)),
                 };
 
-                // Log the response for debugging
-                println!("Backend response: {}", response_text);
-
-                // Try to parse as JSON Value first
+                // Never print or echo `response_text`: it holds the access and refresh
+                // tokens, and anyone who sees the terminal could sign in as this person.
                 let json_value: serde_json::Value = match serde_json::from_str(&response_text) {
                     Ok(v) => v,
-                    Err(e) => return Err(format!("Failed to parse JSON: {}. Response was: {}", e, response_text)),
+                    Err(e) => return Err(format!("The server's reply couldn't be read: {}", e)),
                 };
 
                 // The backend returns TokensResponse directly for desktop/mobile
@@ -232,8 +230,53 @@ async fn authenticate_user(email: String, password: String) -> Result<AuthRespon
                 Err(generic_message.to_string())
             }
         }
-        Err(e) => Err(format!("Connection failed: {}. Make sure backend is running on http://127.0.0.1:8000", e)),
+        Err(e) => Err(format!(
+            "Connection failed: {}. Make sure the backend is running on {}",
+            e,
+            api_base_url()
+        )),
     }
+}
+
+/// The backend's base URL, for the commands that build their own.
+///
+/// Most requests arrive from the frontend with a full URL already resolved from
+/// `NEXT_PUBLIC_API_URL`, so there is one place to change. Login and logout were the
+/// exceptions: they hardcoded `http://127.0.0.1:8000`, which is unreachable from a
+/// phone and wrong the moment the host changes.
+///
+/// `KASTAEM_API_URL` overrides it; set it to the same value as `NEXT_PUBLIC_API_URL` when
+/// pointing the desktop app at something other than the local machine.
+fn api_base_url() -> String {
+    std::env::var("KASTAEM_API_URL")
+        .unwrap_or_else(|_| "http://127.0.0.1:8000".to_string())
+        .trim_end_matches('/')
+        .to_string()
+}
+
+/// The shared HTTP client.
+///
+/// One client for the process, not one per request. `reqwest::Client` owns a connection
+/// pool and is meant to be cloned; building a new one per call throws that pool away and
+/// opens a fresh TCP connection every time.
+///
+/// That was invisible until WebRTC signalling arrived. A mesh call emits ICE candidates
+/// in bursts of dozens within a second, each one a POST through here, and the resulting
+/// pile of brand-new sockets made the backend answer 408 — a request timeout with an
+/// empty body, which reads like a server fault and is not one.
+fn http_client() -> reqwest::Client {
+    static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            reqwest::Client::builder()
+                // Long enough for an ordinary API call, short enough that one hung
+                // request does not stall a call's signalling behind it.
+                .timeout(std::time::Duration::from_secs(30))
+                .pool_idle_timeout(std::time::Duration::from_secs(90))
+                .build()
+                .unwrap_or_else(|_| reqwest::Client::new())
+        })
+        .clone()
 }
 
 // Tauri command for making authenticated API calls
@@ -244,7 +287,7 @@ async fn authenticated_request(
     token: String,
     body: Option<String>,
 ) -> Result<String, String> {
-    let client = reqwest::Client::new();
+    let client = http_client();
 
     let mut request = match method.to_uppercase().as_str() {
         "GET" => client.get(&url),
@@ -284,9 +327,9 @@ async fn authenticated_request(
 // Tauri command for logout
 #[tauri::command]
 async fn logout_user(token: String) -> Result<String, String> {
-    let backend_url = "http://127.0.0.1:8000/auth/logout";
+    let backend_url = format!("{}/auth/logout", api_base_url());
 
-    let client = reqwest::Client::new();
+    let client = http_client();
 
     match client
         .post(backend_url)
@@ -308,22 +351,23 @@ async fn logout_user(token: String) -> Result<String, String> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-  tauri::Builder::default()
-    .setup(|app| {
-      if cfg!(debug_assertions) {
-        app.handle().plugin(
-          tauri_plugin_log::Builder::default()
-            .level(log::LevelFilter::Info)
-            .build(),
-        )?;
-      }
-      Ok(())
-    })
-    .invoke_handler(tauri::generate_handler![
+    tauri::Builder::default()
+        .setup(|app| {
+            if cfg!(debug_assertions) {
+                app.handle().plugin(
+                    tauri_plugin_log::Builder::default()
+                        .level(log::LevelFilter::Info)
+                        .build(),
+                )?;
+            }
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
       authenticate_user,
       authenticated_request,
       logout_user
     ])
-    .run(tauri::generate_context!())
-    .expect("error while running tauri application");
+        .run(tauri::generate_context!())
+        .expect("error while running tauri application");
 }
+

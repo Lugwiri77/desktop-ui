@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import {
   ArrowRightLeft,
@@ -12,16 +12,51 @@ import {
   Clock,
   X,
   AlertTriangle,
+  Ticket,
 } from 'lucide-react';
 import QRScanner from './components/QRScanner';
 import ManualEntry from './components/ManualEntry';
 import RecentActivity from './components/RecentActivity';
 import QuickSearch from './components/QuickSearch';
 import ReportIncidentModal from './components/ReportIncidentModal';
+import ExpectedToday from './components/ExpectedToday';
+import EventDoor from './components/EventDoor';
+import { listMyDoorAssignments } from '@/lib/ticketing-api';
 import { getSecurityGateStats } from '@/lib/security-gate';
 
 export default function SecurityGatePage() {
-  const [activeTab, setActiveTab] = useState<'scan' | 'manual'>('scan');
+  const [activeTab, setActiveTab] = useState<'scan' | 'manual' | 'tickets'>('scan');
+
+  /**
+   * Whether this guard is on an event door.
+   *
+   * The tab is hidden rather than disabled when they are not: a guard on a building gate
+   * has no use for it, and a tab that only ever says "you are not on a door" is clutter on
+   * the one screen an outsider gets.
+   */
+  const { data: doorAssignments = [] } = useQuery({
+    queryKey: ['door-assignments'],
+    queryFn: () => listMyDoorAssignments(false),
+    refetchInterval: 120_000,
+    staleTime: 0,
+  });
+
+  /**
+   * Opens on the door tool when a door is open now.
+   *
+   * Somebody hired to work a tent for the evening lands on this page with the visitor
+   * scanner showing, which is not their job and will refuse every code they point at it.
+   * Switched once, not on every poll, so it never fights somebody who has deliberately
+   * moved to another tab.
+   */
+  const [tabChosen, setTabChosen] = useState(false);
+  useEffect(() => {
+    if (tabChosen) return;
+    if (doorAssignments.some((a) => a.isOpenNow)) {
+      setActiveTab('tickets');
+      setTabChosen(true);
+    }
+  }, [doorAssignments, tabChosen]);
   const [showSearch, setShowSearch] = useState(false);
   const [showIncidentModal, setShowIncidentModal] = useState(false);
 
@@ -86,7 +121,7 @@ export default function SecurityGatePage() {
               {/* Tabs */}
               <div className="border-b border-white/10 flex">
                 <button
-                  onClick={() => setActiveTab('scan')}
+                  onClick={() => { setActiveTab('scan'); setTabChosen(true); }}
                   className={`flex-1 px-6 py-4 text-sm font-medium transition-colors ${
                     activeTab === 'scan'
                       ? 'bg-blue-500/10 text-blue-400 border-b-2 border-blue-400'
@@ -99,7 +134,7 @@ export default function SecurityGatePage() {
                   </div>
                 </button>
                 <button
-                  onClick={() => setActiveTab('manual')}
+                  onClick={() => { setActiveTab('manual'); setTabChosen(true); }}
                   className={`flex-1 px-6 py-4 text-sm font-medium transition-colors ${
                     activeTab === 'manual'
                       ? 'bg-blue-500/10 text-blue-400 border-b-2 border-blue-400'
@@ -111,6 +146,24 @@ export default function SecurityGatePage() {
                     <span>Manual Entry</span>
                   </div>
                 </button>
+                {/* Only for somebody actually on an event door (§19.2). An outsider hired
+                    for one evening lands on this page and is offered no other, so this is
+                    where their tool has to be. */}
+                {doorAssignments.length > 0 && (
+                  <button
+                    onClick={() => { setActiveTab('tickets'); setTabChosen(true); }}
+                    className={`flex-1 px-6 py-4 text-sm font-medium transition-colors ${
+                      activeTab === 'tickets'
+                        ? 'bg-blue-500/10 text-blue-400 border-b-2 border-blue-400'
+                        : 'text-zinc-400 hover:text-white hover:bg-white/5'
+                    }`}
+                  >
+                    <div className="flex items-center justify-center gap-2">
+                      <Ticket className="h-5 w-5" />
+                      <span>Event Door</span>
+                    </div>
+                  </button>
+                )}
               </div>
 
               {/* Tab Content */}
@@ -121,6 +174,7 @@ export default function SecurityGatePage() {
                 {activeTab === 'manual' && (
                   <ManualEntry onEntrySuccess={handleScanSuccess} />
                 )}
+                {activeTab === 'tickets' && <EventDoor />}
               </div>
             </div>
           </div>
@@ -172,6 +226,8 @@ export default function SecurityGatePage() {
             </div>
 
             {/* Recent Activity Panel (always visible, scrollable) */}
+            {/* Who is coming, above who already came — a guard plans forward. */}
+            <ExpectedToday />
             <RecentActivity />
           </div>
         </div>

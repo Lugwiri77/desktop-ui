@@ -187,7 +187,7 @@ export default function DepartmentVisitorsPage() {
                       <td className="px-6 py-4">
                         <p className="text-sm text-white">
                           {visitor.checkInTime
-                            ? format(new Date(visitor.checkInTime), 'HH:mm')
+                            ? format(new Date(visitor.checkInTime), 'h:mm a')
                             : '-'}
                         </p>
                       </td>

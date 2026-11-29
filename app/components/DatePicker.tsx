@@ -3,12 +3,27 @@
 import React, { useState, useRef, useEffect } from 'react'
 import clsx from 'clsx'
 
+/**
+ * What this component hands to `onChange`.
+ *
+ * It never emits a DOM event — the calendar synthesises this shape so callers can write
+ * the same `e.target.value` they would for an `<input>`. A real `ChangeEvent` satisfies
+ * it structurally, so handlers written against one still typecheck.
+ *
+ * `onChange` used to be declared as a *union* of this and `React.ChangeEvent`. Calling a
+ * union of function types requires the argument to satisfy every member, so the
+ * synthesised object was rejected here, and at each call site `e` could not be inferred
+ * and fell back to an implicit `any` — nine errors from one declaration.
+ */
+export interface DatePickerChangeEvent {
+  target: { name: string; value: string }
+}
+
 interface DatePickerProps {
   label: string
   name: string
   value: string // Format: YYYY-MM-DD
-  onChange: ((e: { target: { name: string; value: string } }) => void) |
-            ((e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => void)
+  onChange: (e: DatePickerChangeEvent) => void
   required?: boolean
   minDate?: string // Format: YYYY-MM-DD
   maxDate?: string // Format: YYYY-MM-DD

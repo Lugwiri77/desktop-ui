@@ -153,7 +153,7 @@ export default function WalletPage() {
         </div>
         <div className="flex gap-3">
           {wallet && !wallet.isFrozen && (
-            <Button onClick={() => setShowFreezeDialog(true)} outline color="red">
+            <Button onClick={() => setShowFreezeDialog(true)} color="red">
               <LockClosedIcon className="h-4 w-4" />
               Freeze Wallet
             </Button>

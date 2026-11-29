@@ -124,7 +124,9 @@ export default function CreateFeeStructurePage() {
 
       // Extract unique grade levels from classes
       const uniqueGrades = Array.from(
-        new Set(classes.map(c => c.gradeLevel).filter(Boolean))
+        // A type predicate, not filter(Boolean): the latter removes the values but
+        // leaves `string | undefined` in the type.
+        new Set(classes.map(c => c.gradeLevel).filter((g): g is string => !!g))
       ).sort();
 
       setAvailableGrades(uniqueGrades);

@@ -7,9 +7,29 @@ export enum UserRoleType {
   BusinessStaff = 'BusinessStaff',
   InstitutionAdministrator = 'InstitutionAdministrator',
   InstitutionStaff = 'InstitutionStaff',
+  /// Security contractors working for an institution without being employed by it.
+  /// Present in the backend's UserRole enum and was missing here.
+  ExternalSecurityStaff = 'ExternalSecurityStaff',
   Personal = 'Personal', // Not allowed in desktop app
   SuperUser = 'SuperUser', // Not allowed in desktop app
 }
+
+/**
+ * What a staff member *does*, as distinct from what kind of account they have.
+ *
+ * Mirrors `StaffRoleType` in backend/src/auth/rbac.rs and the CHECK constraint on
+ * `business_staff.staff_role_type`. It lives on `UserInfo.staffRole`, **not** on
+ * `userRole` — several pages compared `userRole !== 'ITAdministrator'`, which can never
+ * be true and so silently denied IT administrators the access the check was written to
+ * grant them.
+ */
+export type StaffRoleType =
+  | 'Administrator'
+  | 'CEO'
+  | 'HRManager'
+  | 'ITAdministrator'
+  | 'DepartmentManager'
+  | 'Staff';
 
 export enum AccountType {
   Business = 'Business',

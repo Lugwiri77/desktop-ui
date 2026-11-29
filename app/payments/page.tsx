@@ -442,7 +442,7 @@ export default function PaymentDashboardPage() {
                     </td>
                     <td className="whitespace-nowrap px-6 py-4">
                       <Text className="text-sm text-zinc-500 dark:text-zinc-400">
-                        {formatDate(invoice.dueDate, 'date')}
+                        {formatDate(invoice.dueDate, 'medium')}
                       </Text>
                     </td>
                   </tr>

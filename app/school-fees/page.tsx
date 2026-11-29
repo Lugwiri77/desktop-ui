@@ -66,7 +66,11 @@ export default function SchoolFeesPage() {
     }
 
     setUserInfo(info);
-    loadSchoolFeeData(info.organizationId);
+    // Guarded: organizationId is optional on UserInfo, and there are no school fees
+    // to load without an organisation.
+    if (info.organizationId) {
+      loadSchoolFeeData(info.organizationId);
+    }
   }, [router]);
 
   const loadSchoolFeeData = async (institutionId: string) => {

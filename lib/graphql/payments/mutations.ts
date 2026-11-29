@@ -6,7 +6,7 @@ import type {
   UpdateInvoiceInput,
   CreatePaymentTransactionInput,
   UpdatePaymentTransactionInput,
-  TopUpWalletInput,
+  TopUpWalletArgs,
   WalletToWalletTransferInput,
   PaymentAccountPayload,
   InvoicePayload,
@@ -426,10 +426,25 @@ export async function initiateIntaSendPayment(
 /**
  * Top up wallet balance
  */
-export async function topUpWallet(input: TopUpWalletInput): Promise<WalletPayload> {
+export async function topUpWallet(args: TopUpWalletArgs): Promise<WalletPayload> {
+  // Flat variables, matching the resolver in backend/src/graphql/mutations/wallet.rs.
   const mutation = `
-    mutation TopUpWallet($input: TopUpWalletInput!) {
-      topUpWallet(input: $input) {
+    mutation TopUpWallet(
+      $ownerType: OwnerType!
+      $ownerId: String!
+      $amountKes: String!
+      $paymentMethod: PaymentMethodType!
+      $phoneNumber: String
+      $reference: String
+    ) {
+      topUpWallet(
+        ownerType: $ownerType
+        ownerId: $ownerId
+        amountKes: $amountKes
+        paymentMethod: $paymentMethod
+        phoneNumber: $phoneNumber
+        reference: $reference
+      ) {
         success
         message
         balance
@@ -438,7 +453,7 @@ export async function topUpWallet(input: TopUpWalletInput): Promise<WalletPayloa
     }
   `;
 
-  const data = await graphql<{ topUpWallet: WalletPayload }>(mutation, { input });
+  const data = await graphql<{ topUpWallet: WalletPayload }>(mutation, args);
   return data.topUpWallet;
 }
 

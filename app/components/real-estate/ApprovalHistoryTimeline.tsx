@@ -167,7 +167,7 @@ export function ApprovalHistoryTimeline({
                         })}
                       </p>
                       <p className="text-xs text-zinc-500">
-                        {format(new Date(event.timestamp), 'HH:mm:ss')}
+                        {format(new Date(event.timestamp), 'h:mm:ss a')}
                       </p>
                     </div>
                   </div>

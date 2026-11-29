@@ -610,7 +610,7 @@ function ViewIncidentModal({
             <div>
               <p className="text-xs text-zinc-400 mb-1">Time</p>
               <p className="text-sm text-white">
-                {new Date(incident.incidentTime).toLocaleString()}
+                {new Date(incident.incidentTime).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short', hour12: true })}
               </p>
             </div>
           </div>

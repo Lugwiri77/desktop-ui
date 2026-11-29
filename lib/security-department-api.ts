@@ -4,6 +4,17 @@
  */
 
 import { graphql } from './graphql';
+// KNOWN INCONSISTENCY, deliberately left alone.
+//
+// This module talks to GraphQL, whose gate enum is uppercase (MAIN_GATE, SIDE_GATE, …
+// see backend/src/graphql/types/external_security.rs), but it is typed with the
+// *lowercase* GateLocation from security-api, which is what the gate UI holds in local
+// state. Call sites bridge the two with `.toUpperCase()`.
+//
+// Unifying them is the right end state and means converting the ~58 lowercase literals
+// across the gates, shifts and visitor screens. That is a change to security features
+// with no test coverage here, so it is recorded rather than attempted blind: switching
+// this import alone just moves the mismatch onto every caller.
 import { SecurityRole, GateLocation, ExternalSecurityStaff, InternalSecurityStaff } from './security-api';
 
 // ============================================================================

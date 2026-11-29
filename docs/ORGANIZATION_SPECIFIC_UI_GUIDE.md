@@ -389,7 +389,7 @@ if (userInfo.realEstateBusinessSubcategory) {
 
 ### Sidebar Structure by Organization Type
 
-**File: `app/components/application-layout.tsx`**
+**File: `../../kastaem-guard/app`**
 
 #### A. Educational Institutions
 

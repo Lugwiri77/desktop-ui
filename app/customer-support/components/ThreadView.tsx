@@ -8,6 +8,7 @@ import {
   assignThread,
   listAgents,
   listMessages,
+  markThreadRead,
   replyAsOrganisation,
   setThreadStatus,
   SupportStatus,
@@ -58,6 +59,33 @@ export default function ThreadView({ thread, currentUserId, isAdmin, onChanged }
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages.length, thread.room_id]);
+
+  // Report the customer's messages as read once they are on screen.
+  //
+  // The customer's status circle is driven by read_count on the message, so if nobody
+  // reports the read it stays on "delivered" indefinitely. Displaying the thread is the
+  // honest moment to say so — the agent is looking at it.
+  //
+  // Keyed on the newest customer message rather than the array, so re-renders do not
+  // re-post the same ids.
+  const unreadFromCustomer = messages
+    .filter((m) => !m.sender_agent_id && m.sender_type?.toLowerCase() === 'personal')
+    .map((m) => m.id);
+  const newestFromCustomer = unreadFromCustomer[unreadFromCustomer.length - 1];
+
+  useEffect(() => {
+    if (!newestFromCustomer) return;
+    markThreadRead(thread.room_id, unreadFromCustomer)
+      .then(() => {
+        // The customer's own view of the status comes over their socket; refreshing the
+        // queue keeps this console's unread indicators honest too.
+        qc.invalidateQueries({ queryKey: ['supportThreads'] });
+      })
+      // Non-fatal: a failed receipt leaves the circle on "delivered", which is wrong but
+      // not worth interrupting the agent for.
+      .catch((e) => console.warn('Could not mark thread read:', e));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [thread.room_id, newestFromCustomer]);
 
   const reply = useMutation({
     mutationFn: (content: string) => replyAsOrganisation(thread.room_id, content),
@@ -210,7 +238,7 @@ export default function ThreadView({ thread, currentUserId, isAdmin, onChanged }
               }`}>
                 <p className="whitespace-pre-wrap text-sm">{m.content ?? ''}</p>
                 <p className={`mt-1 text-[11px] ${fromUs ? 'opacity-60' : 'text-zinc-500'}`}>
-                  {format(new Date(m.sent_at), 'HH:mm')}
+                  {format(new Date(m.sent_at), 'h:mm a')}
                 </p>
               </div>
             </div>

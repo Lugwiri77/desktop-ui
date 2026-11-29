@@ -4,8 +4,13 @@ import { queueMutation } from '../offline-queue';
 import { toast } from 'sonner';
 
 export interface OptimisticUpdateConfig<TData, TVariables> {
-  /** Query key to update optimistically */
-  queryKey: string[];
+  /**
+   * Query key to update optimistically.
+   *
+   * `unknown[]`, not `string[]`: react-query keys routinely carry an object of query
+   * parameters, which callers here already do.
+   */
+  queryKey: unknown[];
 
   /** Function to update the cache data optimistically */
   updater: (oldData: any, variables: TVariables) => any;
@@ -253,6 +258,9 @@ export function useOfflineMutation<TData = any, TVariables = any>(
       // If offline, queue the mutation
       if (!isOnline) {
         const queueId = queueMutation({
+          // Queued items start pending; the queue sets it to 'failed' after its retries
+          // are exhausted. It is required and was simply never passed.
+          status: 'pending',
           module,
           operation,
           endpoint,

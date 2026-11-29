@@ -212,9 +212,17 @@ export interface GroupLoanRepayment {
   repaymentDate: string;
 }
 
+/**
+ * Mirrors `FundraisingCampaignGQL` in backend/src/graphql/types/groups.rs.
+ *
+ * Several fields the detail page reads — the beneficiary, location and createdAt — were
+ * missing here even though the server returns them, so the page failed to typecheck while
+ * working perfectly at runtime.
+ */
 export interface FundraisingCampaign {
   id: string;
   groupId?: string;
+  creatorId?: string;
   title: string;
   description: string;
   story?: string;
@@ -223,22 +231,36 @@ export interface FundraisingCampaign {
   currentAmount: string;
   currency: string;
   isPublic: boolean;
+  allowAnonymousDonations?: boolean;
+  showDonorNames?: boolean;
+  beneficiaryName?: string;
+  beneficiaryContact?: string;
+  beneficiaryIdNumber?: string;
   status: CampaignStatus;
   verificationStatus: CampaignVerificationStatus;
+  verifiedAt?: string;
   totalDonations: number;
   totalDonors: number;
+  location?: string;
   startDate: string;
   endDate?: string;
   coverImageUrl?: string;
+  createdAt?: string;
+  updatedAt?: string;
 }
 
+/** Mirrors `CampaignDonationGQL` in backend/src/graphql/types/groups.rs. */
 export interface CampaignDonation {
   id: string;
   campaignId: string;
   amount: string;
+  currency?: string;
   isAnonymous: boolean;
   donorName?: string;
   message?: string;
+  /** Whether the donor agreed to their message being shown publicly. */
+  showMessagePublicly?: boolean;
+  paymentMethod?: string;
   status: DonationStatus;
   donatedAt: string;
 }
@@ -951,7 +973,33 @@ export async function getCampaignDonations(
 
 // Mutation Functions
 
-export async function createGroup(input: any): Promise<{
+/**
+ * Input for the `createGroup` mutation.
+ *
+ * Mirrors `CreateGroupInput` in backend/src/graphql/types/groups.rs. Money is a string
+ * because the backend holds it as a Decimal and parses it there; a JSON number would lose
+ * precision on the way.
+ *
+ * Imported by the create page and never written, which is why `next build` failed while
+ * `next dev` carried on.
+ */
+export interface CreateGroupInput {
+  name: string;
+  description?: string;
+  groupType: GroupType;
+  contributionFrequency?: string;
+  contributionAmount?: string;
+  contributionDay?: number;
+  maxMembers?: number;
+  isPublic?: boolean;
+  requiresApproval?: boolean;
+  allowLoans?: boolean;
+  location?: string;
+  meetingSchedule?: string;
+  rules?: string;
+}
+
+export async function createGroup(input: CreateGroupInput): Promise<{
   success: boolean;
   message: string;
   group?: Group;
@@ -987,7 +1035,34 @@ export async function requestLoan(input: any): Promise<{
   return data.requestLoan;
 }
 
-export async function createCampaign(input: any): Promise<{
+/**
+ * Input for the `createCampaign` mutation.
+ *
+ * Mirrors `CreateCampaignInput` in backend/src/graphql/types/groups.rs. `groupId` is
+ * optional because a campaign can be standalone or attached to a group.
+ */
+export interface CreateCampaignInput {
+  groupId?: string;
+  title: string;
+  description: string;
+  story?: string;
+  category?: string;
+  targetAmount: string;
+  currency?: string;
+  isPublic?: boolean;
+  allowAnonymousDonations?: boolean;
+  showDonorNames?: boolean;
+  beneficiaryName?: string;
+  beneficiaryContact?: string;
+  beneficiaryIdNumber?: string;
+  coverImageUrl?: string;
+  /** ISO 8601. */
+  endDate?: string;
+  location?: string;
+  tags?: string[];
+}
+
+export async function createCampaign(input: CreateCampaignInput): Promise<{
   success: boolean;
   message: string;
   campaign?: FundraisingCampaign;
@@ -1005,7 +1080,30 @@ export async function updateCampaign(input: any): Promise<{
   return data.updateCampaign;
 }
 
-export async function makeDonation(input: any): Promise<{
+/**
+ * Input for the `makeDonation` mutation.
+ *
+ * Mirrors `MakeDonationInput` in backend/src/graphql/types/groups.rs. `amount` is a
+ * string because the backend holds it as a Decimal and parses it there — sending a JSON
+ * number would lose precision on the way.
+ *
+ * The campaign page already imported this type; it had simply never been written, which
+ * broke `next build` outright while `next dev` carried on regardless.
+ */
+export interface MakeDonationInput {
+  campaignId: string;
+  amount: string;
+  isAnonymous?: boolean;
+  donorName?: string;
+  donorEmail?: string;
+  donorPhone?: string;
+  message?: string;
+  showMessagePublicly?: boolean;
+  paymentMethod?: string;
+  paymentReference?: string;
+}
+
+export async function makeDonation(input: MakeDonationInput): Promise<{
   success: boolean;
   message: string;
   donation?: CampaignDonation;

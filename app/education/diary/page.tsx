@@ -339,7 +339,7 @@ export default function DiaryPage() {
                   <div className="mt-4 flex items-center gap-2 text-sm text-green-700">
                     <CheckCircleIcon className="w-4 h-4" />
                     <span>
-                      Acknowledged on {new Date(entry.acknowledgmentDate).toLocaleString()}
+                      Acknowledged on {new Date(entry.acknowledgmentDate).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short', hour12: true })}
                     </span>
                   </div>
                 )}

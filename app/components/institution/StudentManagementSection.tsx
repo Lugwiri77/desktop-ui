@@ -927,7 +927,7 @@ ${exampleRow2}`;
                 label="Date of Birth"
                 name="dateOfBirth"
                 required
-                value={newStudent.dateOfBirth}
+                value={newStudent.dateOfBirth ?? ''}
                 onChange={(e) => setNewStudent({ ...newStudent, dateOfBirth: e.target.value })}
                 maxDate={new Date().toISOString().split('T')[0]}
               />

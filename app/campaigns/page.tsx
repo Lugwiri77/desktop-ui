@@ -31,7 +31,8 @@ import {
 import { formatCurrency, formatDate } from '@/lib/formatting-utils';
 
 function getCampaignStatusBadge(status: CampaignStatus) {
-  const colorMap: Record<CampaignStatus, 'green' | 'yellow' | 'red' | 'zinc'> = {
+  // 'blue' is used for Completed below, so it belongs in the union.
+  const colorMap: Record<CampaignStatus, 'green' | 'yellow' | 'red' | 'zinc' | 'blue'> = {
     [CampaignStatus.Draft]: 'zinc',
     [CampaignStatus.Active]: 'green',
     [CampaignStatus.Paused]: 'yellow',
@@ -135,7 +136,7 @@ function CampaignCard({ campaign }: CampaignCardProps) {
       {campaign.endDate && (
         <div className="mt-3 flex items-center text-xs text-zinc-500">
           <ClockIcon className="mr-1 h-4 w-4" />
-          Ends {formatDate(campaign.endDate, 'date')}
+          Ends {formatDate(campaign.endDate, 'medium')}
         </div>
       )}
     </Link>
@@ -204,8 +205,11 @@ export default function CampaignsPage() {
       return;
     }
 
-    // Check if user is administrator or IT staff
-    if (!isAdministrator(info.userRole) && info.userRole !== 'ITAdministrator') {
+    // Administrators, or an IT administrator.
+    //
+    // `staffRole`, not `userRole`: ITAdministrator is a staff_role_type, so comparing it
+    // against userRole was always true and the clause admitted nobody.
+    if (!isAdministrator(info.userRole) && info.staffRole !== 'ITAdministrator') {
       router.push('/dashboard');
       return;
     }

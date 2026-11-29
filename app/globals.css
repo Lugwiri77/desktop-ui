@@ -25,6 +25,29 @@ body {
   font-family: Arial, Helvetica, sans-serif;
 }
 
+/* Session reactions (§17.8)
+   Floats up and fades, then the element is removed from state four seconds later. The
+   animation is shorter than the lifetime on purpose: it settles and sits legible for a
+   moment rather than vanishing the instant it stops moving. */
+@keyframes reaction-float {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.85);
+  }
+  40% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.reaction-float {
+  animation: reaction-float 0.45s ease-out both;
+}
+
 /* Offline Queue Animations */
 @keyframes fadeInUp {
   from {

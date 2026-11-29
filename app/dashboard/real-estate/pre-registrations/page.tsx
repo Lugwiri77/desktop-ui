@@ -232,7 +232,7 @@ export default function PreRegistrationsPage() {
                           </div>
                           {preReg.checkedInAt && (
                             <div className="text-xs text-blue-600 mt-1">
-                              Checked in: {new Date(preReg.checkedInAt).toLocaleString()}
+                              Checked in: {new Date(preReg.checkedInAt).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short', hour12: true })}
                             </div>
                           )}
                         </TableCell>

@@ -1,4 +1,5 @@
 import { graphql } from './graphql';
+import { BOOKED_VISIT_FIELDS, type BookedVisit } from './booked-visit';
 
 // ============================================================================
 // Types
@@ -143,6 +144,8 @@ export interface VisitorScanResult {
   otpVerified: boolean;
   otpRequired?: boolean;
   idVerificationRequired?: boolean; // NEW: True if visitor has no ID on file
+  /** What they're booked for today, if anything (their own QR code is the pass) */
+  bookedVisit?: BookedVisit | null;
 }
 
 export interface VerifyOtpInput {
@@ -166,6 +169,7 @@ export async function scanVisitorEntry(input: ScanEntryInput): Promise<VisitorSc
         entryTime
         status
         otpVerified
+        ${BOOKED_VISIT_FIELDS}
       }
     }
   `;
@@ -177,8 +181,12 @@ export async function scanVisitorEntry(input: ScanEntryInput): Promise<VisitorSc
   const result = data.scanVisitorEntry;
   result.otpRequired = !result.otpVerified && result.status.toUpperCase() === 'CHECKED_IN';
 
-  // Determine if ID verification is required (visitor has no ID on file)
-  result.idVerificationRequired = !result.visitorIdNumber && result.status.toUpperCase() === 'CHECKED_IN';
+  // Determine if ID verification is required (visitor has no ID on file). A cleared
+  // booking has already been routed onwards (status ROUTED or PENDING_ROUTING), but the
+  // guard still has to see their ID, so it counts too.
+  const clearedBooking = result.bookedVisit?.state === 'cleared';
+  result.idVerificationRequired =
+      !result.visitorIdNumber && (result.status.toUpperCase() === 'CHECKED_IN' || clearedBooking);
 
   return result;
 }
@@ -329,3 +337,53 @@ export async function createShiftHandover(input: ShiftHandoverInput) {
   const data = await graphql<{ createShiftHandover: any }>(mutation, { input });
   return data.createShiftHandover;
 }
+
+// ============================================================================
+// Expected arrivals (§18)
+// ============================================================================
+
+/**
+ * Somebody due at the gate today.
+ *
+ * Pre-visits and appointments alike: they are the same row, and a guard does not care
+ * which half of §18 produced it — only that somebody is due at ten past two.
+ */
+export interface ExpectedVisitor {
+  id: string;
+  visitorName: string;
+  visitorPhone?: string | null;
+  visitorOrganization?: string | null;
+  hostName?: string | null;
+  purposeOfVisit: string;
+  scheduledTimeStart: string;
+  scheduledTimeEnd: string;
+  numberOfVisitors: number;
+  hasVehicle: boolean;
+  vehicleRegistration?: string | null;
+  requiresParking: boolean;
+  requiresEscort: boolean;
+  status: string;
+  qrCodeToken?: string | null;
+}
+
+/**
+ * Today's expected arrivals for this guard's own organisation.
+ *
+ * Scoped server-side from the token — the query previously had no organisation filter at
+ * all, which would have handed every caller every organisation's visitor list.
+ */
+export async function listExpectedToday(): Promise<ExpectedVisitor[]> {
+  const data = await graphql<{ expectedVisitorsToday: ExpectedVisitor[] }>(
+      `query {
+        expectedVisitorsToday {
+          id visitorName visitorPhone visitorOrganization hostName
+          purposeOfVisit scheduledTimeStart scheduledTimeEnd
+          numberOfVisitors hasVehicle vehicleRegistration
+          requiresParking requiresEscort status qrCodeToken
+        }
+      }`
+  );
+  return data.expectedVisitorsToday ?? [];
+}
+
+

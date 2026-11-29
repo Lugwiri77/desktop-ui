@@ -303,7 +303,7 @@ export default function CampaignDetailPage() {
                   Created
                 </dt>
                 <dd className="ml-auto text-sm text-zinc-900 dark:text-white">
-                  {formatDate(campaign.createdAt, 'date')}
+                  {campaign.createdAt ? formatDate(campaign.createdAt, 'medium') : '—'}
                 </dd>
               </div>
               {campaign.endDate && (
@@ -313,7 +313,7 @@ export default function CampaignDetailPage() {
                     End Date
                   </dt>
                   <dd className="ml-auto text-sm text-zinc-900 dark:text-white">
-                    {formatDate(campaign.endDate, 'date')}
+                    {formatDate(campaign.endDate, 'medium')}
                     {stats.daysRemaining > 0 && (
                       <span className="ml-2 text-zinc-500">({stats.daysRemaining} days left)</span>
                     )}

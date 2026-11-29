@@ -10,25 +10,13 @@ import { getWalletBalance, getPaymentTransactions } from '@/lib/graphql/payments
 import { isEducationInstitution, isPrimaryOrSecondarySchool, isUniversityOrCollege } from '@/lib/roles';
 import type { UserInfo } from '@/lib/roles';
 
-interface WalletBalance {
-  accountType: string;
-  accountId: string;
-  accountName: string;
-  balance: number;
-  currency: string;
-}
-
-interface PaymentTransaction {
-  id: string;
-  transactionReference: string;
-  amount: number;
-  currency: string;
-  paymentMethod: string;
-  status: string;
-  description: string;
-  payerName?: string;
-  createdAt: string;
-}
+// The API's own types, rather than local copies of them.
+//
+// The copies had `balance: number` and `amount: number` while the server sends decimals
+// as strings — harmless only because formatCurrency accepts either. Importing the real
+// ones means the next field to diverge is caught here instead of being guessed at.
+import type { WalletBalance, PaymentTransaction } from '@/lib/graphql/payments/types';
+import { formatCurrency } from '@/lib/formatting-utils';
 
 export default function WalletPage() {
   const router = useRouter();
@@ -90,18 +78,16 @@ export default function WalletPage() {
       case 'failed':
         return 'red';
       case 'cancelled':
-        return 'gray';
+        // 'zinc', not 'gray': the Badge palette has no gray, so a cancelled or unknown
+        // transaction was being handed a colour the component does not accept.
+        return 'zinc';
       default:
-        return 'gray';
+        return 'zinc';
     }
   };
 
-  const formatCurrency = (amount: number, currency: string) => {
-    return new Intl.NumberFormat('en-KE', {
-      style: 'currency',
-      currency: currency || 'KES',
-    }).format(amount);
-  };
+  // Uses the shared helper, which accepts `number | string` and parses.
+  // The local copy took `number` only, while the server sends decimals as strings.
 
   const formatDate = (dateString: string) => {
     return new Date(dateString).toLocaleDateString('en-US', {

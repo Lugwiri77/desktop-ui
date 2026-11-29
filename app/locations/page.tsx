@@ -37,6 +37,7 @@ import {
   type OrganizationLocation,
 } from '@/lib/security-department-api';
 import {createLayoutUserInfo} from "@/lib/layout-utils";
+import type { GateLocation } from '@/lib/security-api';
 
 type TabType = 'locations' | 'gates';
 
@@ -346,7 +347,7 @@ export default function LocationsPage() {
       locationId: gateForm.locationId,
       gateCode: gateForm.gateCode,
       gateName: gateForm.gateName,
-      gateType: gateForm.gateType.toUpperCase() as string,
+      gateType: gateForm.gateType.toUpperCase() as GateLocation,
       description: gateForm.description || undefined,
       isMonitored: gateForm.isMonitored,
     });
@@ -1209,7 +1210,7 @@ export default function LocationsPage() {
                 updateGateMutation.mutate({
                   gateId: selectedGate.id,
                   gateName: gateForm.gateName,
-                  gateType: gateForm.gateType.toUpperCase() as string,
+                  gateType: gateForm.gateType.toUpperCase() as GateLocation,
                   description: gateForm.description || undefined,
                   isMonitored: gateForm.isMonitored,
                 });

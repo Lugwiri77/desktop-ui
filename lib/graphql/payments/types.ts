@@ -237,12 +237,44 @@ export interface AccountLookupResponse {
   accountNumber: string;
 }
 
-export interface TopUpWalletInput {
-  accountType: AccountType;
-  accountId: string;
-  amount: string;
-  paymentMethod: PaymentMethod;
+/**
+ * Payment methods the **wallet top-up** resolver accepts.
+ *
+ * A different enum from `PaymentMethod` above, which describes recorded transactions.
+ * This one mirrors `PaymentMethodType` in backend/src/graphql/types/payments.rs, where
+ * the bank value is BANK_ACCOUNT rather than BANK_TRANSFER.
+ */
+export enum PaymentMethodType {
+  MPESA = 'MPESA',
+  BANK_ACCOUNT = 'BANK_ACCOUNT',
+  CARD = 'CARD',
+  WALLET = 'WALLET',
+}
+
+/** Mirrors `OwnerType` in backend/src/graphql/types/payments.rs. */
+export enum OwnerType {
+  BUSINESS_ACCOUNT = 'BUSINESS_ACCOUNT',
+  INSTITUTION_ACCOUNT = 'INSTITUTION_ACCOUNT',
+  PERSONAL_ACCOUNT = 'PERSONAL_ACCOUNT',
+}
+
+/**
+ * Arguments for the `topUpWallet` mutation.
+ *
+ * The resolver takes **flat arguments**, not an input object — see
+ * backend/src/graphql/mutations/wallet.rs. This was previously declared as an input
+ * object with entirely different field names, so the call could never have succeeded
+ * whatever the types said.
+ */
+export interface TopUpWalletArgs {
+  ownerType: OwnerType;
+  ownerId: string;
+  /** Decimal as a string, as the backend parses it. */
+  amountKes: string;
+  paymentMethod: PaymentMethodType;
+  /** M-Pesa only. */
   phoneNumber?: string;
+  reference?: string;
 }
 
 export interface WalletToWalletTransferInput {

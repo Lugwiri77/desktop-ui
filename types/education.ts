@@ -830,10 +830,14 @@ export interface InstitutionClass {
   section?: string;
   academicYear: string;
   maxStudents?: number;
+  /** Selected by GET_INSTITUTION_CLASSES; this type was missing it. */
+  currentStudents?: number;
+  /** Selected by GET_INSTITUTION_CLASSES; this type was missing it. */
+  isActive?: boolean;
   classTeacherId?: string;
   classTeacherName?: string;
-  createdAt: string;
-  updatedAt: string;
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 export interface InstitutionRoom {
@@ -987,11 +991,20 @@ export interface CheckoutBookInput {
   dueDate: string;
 }
 
+/**
+ * Variables for the `searchLibraryBooks` query.
+ *
+ * Named to match that query exactly — `searchQuery` and `limit`, see SEARCH_LIBRARY_BOOKS
+ * in lib/education-api.ts, where this object is spread straight into the variables. It
+ * previously declared `searchTerm` and `availableOnly`, neither of which the query
+ * accepts, so a caller filtering by `searchTerm` sent an unused variable and got
+ * unfiltered results back.
+ */
 export interface LibrarySearchFilters {
   institutionId: string;
-  searchTerm?: string;
+  searchQuery?: string;
   category?: string;
-  availableOnly?: boolean;
+  limit?: number;
 }
 
 // ============================================================================

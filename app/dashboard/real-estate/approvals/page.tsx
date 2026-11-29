@@ -308,7 +308,7 @@ export default function ApprovalsPage() {
                     <TableCell>
                       <div>
                         <div className="text-sm text-gray-900">
-                          {new Date(request.requestedAt).toLocaleTimeString()}
+                          {new Date(request.requestedAt).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true })}
                         </div>
                         {isApprovalPending(request) && (
                           <div className="text-xs text-amber-600 mt-1 flex items-center gap-1">
@@ -318,12 +318,12 @@ export default function ApprovalsPage() {
                         )}
                         {request.approvedAt && (
                           <div className="text-xs text-green-600 mt-1">
-                            Approved: {new Date(request.approvedAt).toLocaleTimeString()}
+                            Approved: {new Date(request.approvedAt).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true })}
                           </div>
                         )}
                         {request.rejectedAt && (
                           <div className="text-xs text-red-600 mt-1">
-                            Rejected: {new Date(request.rejectedAt).toLocaleTimeString()}
+                            Rejected: {new Date(request.rejectedAt).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true })}
                           </div>
                         )}
                       </div>

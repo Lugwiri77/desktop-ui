@@ -176,7 +176,7 @@ export default function DiscoverGroupsPage() {
           // Use search if there's a search term
           const results = await searchGroups(
             searchTerm,
-            selectedType !== 'all' ? selectedType : undefined
+            selectedType !== 'all' ? { groupType: selectedType } : undefined
           );
           setGroups(results);
         } else {

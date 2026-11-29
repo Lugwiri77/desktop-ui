@@ -11,16 +11,16 @@ import { Text } from '@/app/components/text';
 import { topUpWallet } from '@/lib/graphql/payments/mutations';
 import type { UserInfo } from '@/lib/roles';
 
-enum PaymentMethod {
-  MPESA = 'MPESA',
-  CARD = 'CARD',
-  BANK_ACCOUNT = 'BANK_ACCOUNT',
-}
+// The top-up enums, not local copies.
+//
+// Top-up uses `PaymentMethodType` (MPESA | BANK_ACCOUNT | CARD | WALLET), which is a
+// different enum from the `PaymentMethod` used for recorded transactions.
+import { PaymentMethodType, OwnerType } from '@/lib/graphql/payments/types';
 
 export default function TopUpPage() {
   const router = useRouter();
   const [amount, setAmount] = useState('');
-  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>(PaymentMethod.MPESA);
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethodType>(PaymentMethodType.MPESA);
   const [phoneNumber, setPhoneNumber] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -51,13 +51,13 @@ export default function TopUpPage() {
       return;
     }
 
-    if (paymentMethod === PaymentMethod.MPESA && !phoneNumber) {
+    if (paymentMethod === PaymentMethodType.MPESA && !phoneNumber) {
       setError('Phone number is required for M-Pesa');
       return;
     }
 
     // Validate phone number format for M-Pesa
-    if (paymentMethod === PaymentMethod.MPESA) {
+    if (paymentMethod === PaymentMethodType.MPESA) {
       const phoneRegex = /^254[0-9]{9}$/;
       if (!phoneRegex.test(phoneNumber)) {
         setError('Phone number must be in format: 254XXXXXXXXX');
@@ -69,10 +69,17 @@ export default function TopUpPage() {
       setLoading(true);
 
       const result = await topUpWallet({
-        organizationId: userInfo.organizationId,
-        amountKes: parseFloat(amount),
+        // The resolver takes an owner type and id, not an organisation id: a wallet can
+        // belong to a business, an institution or a person.
+        ownerType:
+          userInfo.accountType === 'Institution'
+            ? OwnerType.INSTITUTION_ACCOUNT
+            : OwnerType.BUSINESS_ACCOUNT,
+        ownerId: userInfo.organizationId ?? '',
+        // A string, so the decimal survives the trip.
+        amountKes: amount,
         paymentMethod,
-        phoneNumber: paymentMethod === PaymentMethod.MPESA ? phoneNumber : undefined,
+        phoneNumber: paymentMethod === PaymentMethodType.MPESA ? phoneNumber : undefined,
         reference: `TOPUP_${Date.now()}`,
       });
 
@@ -97,11 +104,11 @@ export default function TopUpPage() {
 
   const getPaymentMethodInstructions = () => {
     switch (paymentMethod) {
-      case PaymentMethod.MPESA:
+      case PaymentMethodType.MPESA:
         return 'Enter your M-Pesa phone number to receive an STK push prompt on your phone.';
-      case PaymentMethod.CARD:
+      case PaymentMethodType.CARD:
         return 'You will be redirected to Flutterwave to complete your card payment securely.';
-      case PaymentMethod.BANK_ACCOUNT:
+      case PaymentMethodType.BANK_ACCOUNT:
         return 'You will be redirected to IntaSend to complete your bank transfer.';
       default:
         return '';
@@ -116,7 +123,7 @@ export default function TopUpPage() {
           <Heading>Top-Up Initiated!</Heading>
           <Text className="mt-4">{message}</Text>
 
-          {paymentMethod === PaymentMethod.MPESA && (
+          {paymentMethod === PaymentMethodType.MPESA && (
             <div className="mt-6 rounded-lg bg-blue-50 p-4">
               <Text className="text-sm text-blue-800">
                 📱 Check your phone (****{phoneNumber.slice(-4)}) for the M-Pesa prompt.
@@ -190,12 +197,12 @@ export default function TopUpPage() {
           <Label>Payment Method</Label>
           <Select
             value={paymentMethod}
-            onChange={(e) => setPaymentMethod(e.target.value as PaymentMethod)}
+            onChange={(e) => setPaymentMethod(e.target.value as PaymentMethodType)}
             disabled={loading}
           >
-            <option value={PaymentMethod.MPESA}>M-Pesa (Mobile Money)</option>
-            <option value={PaymentMethod.CARD}>Card (Visa/Mastercard via Flutterwave)</option>
-            <option value={PaymentMethod.BANK_ACCOUNT}>Bank Transfer (via IntaSend)</option>
+            <option value={PaymentMethodType.MPESA}>M-Pesa (Mobile Money)</option>
+            <option value={PaymentMethodType.CARD}>Card (Visa/Mastercard via Flutterwave)</option>
+            <option value={PaymentMethodType.BANK_ACCOUNT}>Bank Transfer (via IntaSend)</option>
           </Select>
           <div className="mt-2 rounded-md bg-blue-50 p-3">
             <Text className="text-sm text-blue-800">
@@ -204,7 +211,7 @@ export default function TopUpPage() {
           </div>
         </Field>
 
-        {paymentMethod === PaymentMethod.MPESA && (
+        {paymentMethod === PaymentMethodType.MPESA && (
           <Field>
             <Label>M-Pesa Phone Number</Label>
             <Input
@@ -235,12 +242,12 @@ export default function TopUpPage() {
             <div className="flex justify-between">
               <span className="text-gray-600">Payment Method:</span>
               <span className="font-semibold">
-                {paymentMethod === PaymentMethod.MPESA && 'M-Pesa'}
-                {paymentMethod === PaymentMethod.CARD && 'Card'}
-                {paymentMethod === PaymentMethod.BANK_ACCOUNT && 'Bank Transfer'}
+                {paymentMethod === PaymentMethodType.MPESA && 'M-Pesa'}
+                {paymentMethod === PaymentMethodType.CARD && 'Card'}
+                {paymentMethod === PaymentMethodType.BANK_ACCOUNT && 'Bank Transfer'}
               </span>
             </div>
-            {paymentMethod === PaymentMethod.MPESA && phoneNumber && (
+            {paymentMethod === PaymentMethodType.MPESA && phoneNumber && (
               <div className="flex justify-between">
                 <span className="text-gray-600">Phone Number:</span>
                 <span className="font-semibold">{phoneNumber}</span>

@@ -16,11 +16,20 @@ interface UserRole {
   [key: string]: any;
 }
 
+/**
+ * Mirrors the `AuthResponse` struct in src-tauri/src/lib.rs.
+ *
+ * `user_id` and `organization_id` are returned by that command and read below, but were
+ * missing here — so the reads were untyped errors that `next dev` ignored and
+ * `next build` refused.
+ */
 interface AuthResponse {
   success: boolean;
   token?: string;
   refresh_token?: string;
   message: string;
+  user_id?: string;
+  organization_id?: string;
   username?: string;
   email?: string;
   profile_pic_url?: string;
@@ -55,7 +64,8 @@ export default function LoginScreen() {
         password,
       });
 
-      console.log('Login successful:', response);
+      // Never log `response`: it carries the access and refresh tokens, and anyone who
+      // can read the console could sign in as this person.
 
       if (response.success && response.token) {
         // Check if user_role exists and validate account type
@@ -66,8 +76,8 @@ export default function LoginScreen() {
 
         // Extract user role type from the UserRole enum
         const userRoleStr = typeof response.user_role === 'string'
-          ? response.user_role
-          : JSON.stringify(response.user_role);
+            ? response.user_role
+            : JSON.stringify(response.user_role);
 
         // Check if user is Personal account - reject if so
         if (userRoleStr.toLowerCase().includes('personal')) {
@@ -77,10 +87,10 @@ export default function LoginScreen() {
 
         // Validate that user is Business, Institution, or External Security staff
         const isValidAccount =
-          userRoleStr.toLowerCase().includes('business') ||
-          userRoleStr.toLowerCase().includes('institution') ||
-          userRoleStr.toLowerCase().includes('externalsecurity') ||
-          userRoleStr === 'ExternalSecurityStaff';
+            userRoleStr.toLowerCase().includes('business') ||
+            userRoleStr.toLowerCase().includes('institution') ||
+            userRoleStr.toLowerCase().includes('externalsecurity') ||
+            userRoleStr === 'ExternalSecurityStaff';
 
         if (!isValidAccount) {
           setError('This application is only accessible to Business and Institution accounts.');
@@ -112,12 +122,8 @@ export default function LoginScreen() {
           localStorage.setItem('logo_url', response.logo_url);
         }
 
-        console.log('Organization name from response:', response.organization_name);
         if (response.organization_name) {
           localStorage.setItem('organization_name', response.organization_name);
-          console.log('Stored organization_name in localStorage');
-        } else {
-          console.log('No organization_name in response');
         }
 
         // Store user role and organization data
@@ -142,14 +148,12 @@ export default function LoginScreen() {
         // Store staff role and department for staff members
         if (response.staff_role) {
           localStorage.setItem('staff_role', response.staff_role);
-          console.log('Stored staff_role in localStorage:', response.staff_role);
         } else {
           localStorage.removeItem('staff_role');
         }
 
         if (response.department) {
           localStorage.setItem('department', response.department);
-          console.log('Stored department in localStorage:', response.department);
         } else {
           localStorage.removeItem('department');
         }
@@ -162,18 +166,15 @@ export default function LoginScreen() {
         // Then set only the relevant subcategory for this account
         if (response.educational_institution_subcategory) {
           localStorage.setItem('educational_institution_subcategory', response.educational_institution_subcategory);
-          console.log('Stored educational_institution_subcategory:', response.educational_institution_subcategory);
         }
 
         if (response.real_estate_business_subcategory) {
           localStorage.setItem('real_estate_business_subcategory', response.real_estate_business_subcategory);
-          console.log('Stored real_estate_business_subcategory:', response.real_estate_business_subcategory);
         }
 
         // Navigate based on user role
         // External security staff should go to gate scanning UI
         if (userRoleStr.toLowerCase().includes('externalsecurity') || userRoleStr === 'ExternalSecurityStaff') {
-          console.log('Redirecting external security staff to gate scanner');
 
           // Store security staff info for the gate scanner layout
           // Extract first and last names from username
@@ -204,82 +205,84 @@ export default function LoginScreen() {
 
     } catch (err) {
       setError(err as string || 'Login failed. Please try again.');
-      console.error('Login error:', err);
+      // The error text only (no request or response bodies)
+      console.error('Login error:', err instanceof Error ? err.message : String(err));
     } finally {
       setLoading(false);
     }
   };
 
   return (
-    <AuthLayout>
-      <form onSubmit={handleLogin} className="grid w-full max-w-sm grid-cols-1 gap-8">
-        <Logo className="h-6 text-zinc-950 dark:text-white forced-colors:text-[CanvasText]" />
+      <AuthLayout>
+        <form onSubmit={handleLogin} className="grid w-full max-w-sm grid-cols-1 gap-8">
+          <Logo className="h-6 text-zinc-950 dark:text-white forced-colors:text-[CanvasText]" />
 
-        <div className="space-y-2">
-          <Heading>Sign in to your account</Heading>
-          <Text>
-            Access your Business or Institution dashboard
-          </Text>
-        </div>
-
-        <Field>
-          <Label>Email</Label>
-          <Input
-            type="email"
-            name="email"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            required
-            placeholder="you@example.com"
-            autoComplete="email"
-          />
-        </Field>
-
-        <Field>
-          <Label>Password</Label>
-          <Input
-            type="password"
-            name="password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            required
-            placeholder="Enter your password"
-            autoComplete="current-password"
-          />
-        </Field>
-
-        {error && (
-          <div className="rounded-lg bg-red-50 p-4 text-sm text-red-800 dark:bg-red-950 dark:text-red-200">
-            <Strong>Error:</Strong> {error}
+          <div className="space-y-2">
+            <Heading>Sign in to your account</Heading>
+            <Text>
+              Access your Business or Institution dashboard
+            </Text>
           </div>
-        )}
 
-        <div className="flex items-center justify-between">
-          <CheckboxField>
-            <Checkbox
-              name="remember"
-              checked={rememberMe}
-              onChange={(checked) => setRememberMe(checked)}
+          <Field>
+            <Label>Email</Label>
+            <Input
+                type="email"
+                name="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                required
+                placeholder="you@example.com"
+                autoComplete="email"
             />
-            <Label>Remember me</Label>
-          </CheckboxField>
-          <Text>
-            <TextLink href="/forgot-password">
-              <Strong>Forgot password?</Strong>
-            </TextLink>
-          </Text>
-        </div>
+          </Field>
 
-        <Button type="submit" className="w-full" disabled={loading}>
-          {loading ? 'Signing in...' : 'Sign In'}
-        </Button>
+          <Field>
+            <Label>Password</Label>
+            <Input
+                type="password"
+                name="password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                required
+                placeholder="Enter your password"
+                autoComplete="current-password"
+            />
+          </Field>
 
-        {/*<Text className="text-center">*/}
-        {/*  <span className="text-zinc-500 dark:text-zinc-400">*/}
-        {/*    Personal accounts are not supported on this platform*/}
-        {/*  </span>*/}
-        {/*</Text>*/}
-      </form>
-    </AuthLayout>
+          {error && (
+              <div className="rounded-lg bg-red-50 p-4 text-sm text-red-800 dark:bg-red-950 dark:text-red-200">
+                <Strong>Error:</Strong> {error}
+              </div>
+          )}
+
+          <div className="flex items-center justify-between">
+            <CheckboxField>
+              <Checkbox
+                  name="remember"
+                  checked={rememberMe}
+                  onChange={(checked) => setRememberMe(checked)}
+              />
+              <Label>Remember me</Label>
+            </CheckboxField>
+            <Text>
+              <TextLink href="/forgot-password">
+                <Strong>Forgot password?</Strong>
+              </TextLink>
+            </Text>
+          </div>
+
+          <Button type="submit" className="w-full" disabled={loading}>
+            {loading ? 'Signing in...' : 'Sign In'}
+          </Button>
+
+          {/*<Text className="text-center">*/}
+          {/*  <span className="text-zinc-500 dark:text-zinc-400">*/}
+          {/*    Personal accounts are not supported on this platform*/}
+          {/*  </span>*/}
+          {/*</Text>*/}
+        </form>
+      </AuthLayout>
   );
 }
+

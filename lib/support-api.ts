@@ -218,7 +218,32 @@ export async function listMessages(roomId: string, limit = 50): Promise<ThreadMe
   // The paginated endpoint has grown a couple of envelope shapes over time; accept
   // either rather than breaking when it is called from a new surface.
   const raw = res?.messages ?? res?.data ?? res ?? [];
-  return Array.isArray(raw) ? raw : [];
+  const messages: ThreadMessage[] = Array.isArray(raw) ? raw : [];
+
+  // Sorted oldest-first here, not in the view.
+  //
+  // The endpoint returns `sent_at DESC` — correct for pagination, since the first page
+  // should be the most recent messages. The mobile clients compensate with an inverted
+  // list; a normal top-to-bottom transcript has to sort. Doing it at this boundary means
+  // every consumer gets chronological order rather than each one rediscovering this.
+  return messages
+    .slice()
+    .sort((a, b) => new Date(a.sent_at).getTime() - new Date(b.sent_at).getTime());
+}
+
+/**
+ * Marks the customer's messages as read.
+ *
+ * Without this the customer's status circle never turns green: `read` is derived from
+ * `read_count > 0` on the message, so *somebody* has to report the read. The console
+ * displaying a thread is exactly that moment — the agent has seen it.
+ *
+ * Only the customer's own messages are reported. Marking our own replies read would
+ * inflate read_count without meaning anything.
+ */
+export async function markThreadRead(roomId: string, messageIds: string[]): Promise<void> {
+  if (messageIds.length === 0) return;
+  await post(`${BASE}/rooms/${roomId}/messages/bulk-read`, { message_ids: messageIds });
 }
 
 /**

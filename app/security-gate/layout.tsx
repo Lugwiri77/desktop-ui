@@ -115,7 +115,7 @@ export default function SecurityGateLayout({
                 hour: '2-digit',
                 minute: '2-digit',
                 second: '2-digit',
-                hour12: false
+                hour12: true
               })}
             </div>
             <div className="text-xs text-zinc-400">

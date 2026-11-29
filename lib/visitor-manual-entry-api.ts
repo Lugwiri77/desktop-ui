@@ -1,4 +1,5 @@
 import { graphql } from './graphql';
+import { BOOKED_VISIT_FIELDS, type BookedVisit } from './booked-visit';
 
 // ============================================================================
 // Types
@@ -22,11 +23,14 @@ export interface VisitorProfile {
   visitorEmail?: string;
   visitorIdNumber?: string;
   visitorOrganization?: string;
-  lastVisitDate: string;
+  /** Null for a first-time guest found only through today's booking */
+  lastVisitDate: string | null;
   totalVisits: number;
   lastPurpose?: string;
   currentVisitorLogId?: string;
   visitorAccountId?: string;
+  /** What they're booked for today, if anything */
+  bookedVisit?: BookedVisit | null;
 }
 
 export interface VisitorLog {
@@ -54,6 +58,8 @@ export interface VisitorLog {
   exitNotes?: string;
   createdAt: string;
   updatedAt?: string;
+  /** Returned by the check-in mutations only: the booking they were admitted under */
+  bookedVisit?: BookedVisit | null;
 }
 
 // ============================================================================
@@ -113,6 +119,7 @@ export async function lookupVisitorByIdOrPhone(searchQuery: string): Promise<Vis
         lastPurpose
         currentVisitorLogId
         visitorAccountId
+        ${BOOKED_VISIT_FIELDS}
       }
     }
   `;
@@ -157,6 +164,7 @@ export async function registerWalkInVisitor(input: RegisterWalkInVisitorInput): 
         exitNotes
         createdAt
         updatedAt
+        ${BOOKED_VISIT_FIELDS}
       }
     }
   `;
@@ -197,6 +205,7 @@ export async function checkInReturningVisitor(input: CheckInReturningVisitorInpu
         exitNotes
         createdAt
         updatedAt
+        ${BOOKED_VISIT_FIELDS}
       }
     }
   `;
@@ -250,10 +259,10 @@ export async function checkOutVisitor(input: CheckOutVisitorInput): Promise<Visi
  * For security staff to capture ID information during check-in
  */
 export async function verifyVisitorIdAtGate(
-  visitorAccountId: string,
-  idNumber: string,
-  idType: string,
-  verificationNotes?: string
+    visitorAccountId: string,
+    idNumber: string,
+    idType: string,
+    verificationNotes?: string
 ): Promise<{ success: boolean; message: string }> {
   const mutation = `
     mutation VerifyVisitorIdAtGate($input: VerifyVisitorIdInput!) {
@@ -278,8 +287,8 @@ export async function verifyVisitorIdAtGate(
   };
 
   const data = await graphql<{ verifyVisitorIdAtGate: { success: boolean; message: string } }>(
-    mutation,
-    { input }
+      mutation,
+      { input }
   );
   return data.verifyVisitorIdAtGate;
 }

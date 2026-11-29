@@ -342,11 +342,15 @@ export default function IncidentsPage() {
                         <div className="flex items-start gap-3">
                           <AlertTriangle
                             className={`h-5 w-5 ${
-                              incident.severity === 'critical'
+                              // Uppercase: the GraphQL enum is LOW/MEDIUM/HIGH/CRITICAL
+                              // (see backend graphql/types/external_security.rs). These
+                              // were lowercase, so no branch ever matched and every
+                              // incident — critical included — rendered blue.
+                              incident.severity === 'CRITICAL'
                                 ? 'text-red-600'
-                                : incident.severity === 'high'
+                                : incident.severity === 'HIGH'
                                 ? 'text-orange-600'
-                                : incident.severity === 'medium'
+                                : incident.severity === 'MEDIUM'
                                 ? 'text-yellow-600'
                                 : 'text-blue-600'
                             }`}

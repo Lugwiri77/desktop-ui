@@ -264,7 +264,7 @@ export default function StaffDetailPage() {
                       <div className="flex-1">
                         <p className="text-sm text-white">{item.description}</p>
                         <p className="text-xs text-zinc-400 mt-1">
-                          {new Date(item.timestamp).toLocaleString()}
+                          {new Date(item.timestamp).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short', hour12: true })}
                         </p>
                       </div>
                     </div>

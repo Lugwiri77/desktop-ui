@@ -231,7 +231,7 @@ function VisitorCard({ visitor }: VisitorCardProps) {
 
           <div className="mt-2 flex items-center gap-4 text-xs text-zinc-500 dark:text-zinc-400">
             <span>
-              Entered: {new Date(visitor.entryTime).toLocaleTimeString()}
+              Entered: {new Date(visitor.entryTime).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true })}
             </span>
             <span>
               Elapsed: {elapsedTime} min

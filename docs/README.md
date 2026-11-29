@@ -287,7 +287,7 @@ backend/
    }, []);
    ```
 
-3. **Add to navigation** in `app/components/application-layout.tsx`
+3. **Add to navigation** in `../../kastaem-guard/app`
    ```tsx
    {isMyOrganizationType(userInfo) && (
      <NavLink href="/my-feature">My Feature</NavLink>

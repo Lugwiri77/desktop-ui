@@ -282,7 +282,7 @@ export default function CreateInvoicePage() {
             <DatePicker
               label="Due Date"
               name="dueDate"
-              value={formData.dueDate}
+              value={formData.dueDate ?? ''}
               onChange={(e) => setFormData({ ...formData, dueDate: e.target.value })}
               minDate={new Date().toISOString().split('T')[0]}
             />

@@ -201,7 +201,7 @@ export default function ShiftSchedulerPage() {
                         </p>
                         <div className="flex items-center gap-1 mt-1 text-xs text-blue-200/50">
                           <Clock className="h-3 w-3" />
-                          {format(shift.startTime, 'HH:mm')}-{format(shift.endTime, 'HH:mm')}
+                          {format(shift.startTime, 'h:mm a')}-{format(shift.endTime, 'h:mm a')}
                         </div>
                       </div>
                     ))}
@@ -245,7 +245,7 @@ export default function ShiftSchedulerPage() {
                   </div>
                   <div className="flex items-center gap-2 text-sm text-zinc-400 mt-1">
                     <Clock className="h-4 w-4" />
-                    {format(shift.startTime, 'HH:mm')} - {format(shift.endTime, 'HH:mm')}
+                    {format(shift.startTime, 'h:mm a')} - {format(shift.endTime, 'h:mm a')}
                   </div>
                 </div>
                 <div className="px-3 py-1 rounded-full text-xs font-medium bg-green-500/20 text-green-300 border border-green-500/50">

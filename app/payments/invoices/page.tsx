@@ -298,7 +298,7 @@ export default function InvoicesPage() {
                               : ''
                           }
                         >
-                          {formatDate(invoice.dueDate, 'date')}
+                          {formatDate(invoice.dueDate, 'medium')}
                         </Text>
                       ) : (
                         '—'

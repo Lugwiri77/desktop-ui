@@ -450,7 +450,6 @@ export default function RentAutomationPage() {
                     <Button
                       onClick={() => handleToggleStatus(schedule.id)}
                       color={schedule.isActive ? 'white' : 'blue'}
-                      outline
                     >
                       {schedule.isActive ? 'Pause' : 'Activate'}
                     </Button>

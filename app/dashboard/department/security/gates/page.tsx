@@ -22,10 +22,16 @@ import {
   getOrganizationGates,
   updateGate,
   deleteGate,
-  type GateLocation as GateLocationType,
 } from '@/lib/security-department-api';
+// The uppercase form, which is what the GraphQL enum uses. `GateLocationType` is an
+// alias of the same type: it labels values already uppercased on the way out, and was
+// previously imported from security-department-api, which exports no such type.
 import { formatGateLocation, type GateLocation } from '@/lib/security-queries-api';
+import type { GateLocation as SecurityApiGateLocation } from '@/lib/security-api';
 import CreateGateModal from './components/CreateGateModal';
+
+/** Alias of the uppercase GateLocation, for values already uppercased for GraphQL. */
+type GateLocationType = GateLocation;
 
 interface GateInfo {
   id: string;
@@ -63,7 +69,13 @@ export default function GateManagementPage() {
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [gateToEdit, setGateToEdit] = useState<GateInfo | null>(null);
   const [gateToDelete, setGateToDelete] = useState<GateInfo | null>(null);
-  const [editForm, setEditForm] = useState({
+  const [editForm, setEditForm] = useState<{
+    gateName: string;
+    // The lowercase form, matching the <select> options and what updateGate expects.
+    gateType: SecurityApiGateLocation | '';
+    description: string;
+    isMonitored: boolean;
+  }>({
     gateName: '',
     gateType: '',
     description: '',
@@ -112,9 +124,18 @@ export default function GateManagementPage() {
 
       // Build gate info from real gates
       const gateData: GateInfo[] = orgGates.map((gate) => {
-        const gateLocation = gate.gateType;
+        // Uppercased because the halves of this page use different forms:
+        // SecurityGate.gateType is the lowercase UI value, while GateInfo,
+        // getGateDescription and the shift records all use the GraphQL enum.
+        // See the note at the top of lib/security-department-api.ts.
+        const gateLocation = gate.gateType.toUpperCase() as GateLocation;
         // Find shifts for this gate
-        const gateShifts = shifts.filter((shift) => shift.gateLocation === gateLocation);
+        // Both sides uppercased: shift records carry the lowercase type while
+        // gateLocation above is the GraphQL enum, so a direct comparison never matched
+        // and no gate ever showed its shifts. See lib/security-department-api.ts.
+        const gateShifts = shifts.filter(
+          (shift) => shift.gateLocation?.toUpperCase() === gateLocation
+        );
         const activeShift = gateShifts.find((shift) => shift.status === 'ACTIVE');
         const scheduledShift = gateShifts.find((shift) => shift.status === 'SCHEDULED');
 
@@ -140,11 +161,11 @@ export default function GateManagementPage() {
           ? `${new Date(displayShift.shiftStart).toLocaleTimeString('en-US', {
               hour: '2-digit',
               minute: '2-digit',
-              hour12: false,
+              hour12: true,
             })} - ${new Date(displayShift.shiftEnd).toLocaleTimeString('en-US', {
               hour: '2-digit',
               minute: '2-digit',
-              hour12: false,
+              hour12: true,
             })}`
           : undefined;
 
@@ -291,7 +312,9 @@ export default function GateManagementPage() {
     setGateToEdit(gate);
     setEditForm({
       gateName: gate.name,
-      gateType: gate.gateLocation,
+      // Lowercased: GateInfo carries the GraphQL enum while the edit form and its
+      // <select> use the lowercase form.
+      gateType: gate.gateLocation.toLowerCase() as SecurityApiGateLocation,
       description: gate.description,
       isMonitored: false, // We don't have this info in GateInfo currently
     });
@@ -320,7 +343,11 @@ export default function GateManagementPage() {
       await updateGate({
         gateId: gateToEdit.id,
         gateName: editForm.gateName,
-        gateType: editForm.gateType.toUpperCase() as GateLocationType,
+        // updateGate is typed with the lowercase form; the GraphQL layer inside it
+        // uppercases. Passing an already-uppercased value was a type error and a
+        // double conversion.
+        // Empty means "unchanged", which updateGate treats as optional.
+        gateType: editForm.gateType || undefined,
         description: editForm.description || undefined,
         isMonitored: editForm.isMonitored,
       });
@@ -387,7 +414,7 @@ export default function GateManagementPage() {
 
   return (
     <ApplicationLayout
-      userInfo={createLayoutUserInfo(userInfo)}
+      userInfo={layoutUserInfo}
       onLogout={handleLogout}
       roleDisplayName={roleDisplayName}
       isAdmin={isAdmin}
@@ -590,7 +617,6 @@ export default function GateManagementPage() {
                     Edit Gate
                   </Button>
                   <Button
-                    outline
                     color="red"
                     className="flex-1"
                     onClick={() => openDeleteModal(gate)}
@@ -772,7 +798,12 @@ export default function GateManagementPage() {
               </label>
               <select
                 value={editForm.gateType}
-                onChange={(e) => setEditForm({ ...editForm, gateType: e.target.value })}
+                onChange={(e) =>
+                  setEditForm({
+                    ...editForm,
+                    gateType: e.target.value as SecurityApiGateLocation,
+                  })
+                }
                 className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm text-zinc-900 focus:border-blue-500 focus:outline-none"
               >
                 <option value="MAIN_GATE">Main Gate</option>

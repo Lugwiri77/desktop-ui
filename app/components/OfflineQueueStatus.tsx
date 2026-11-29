@@ -178,7 +178,7 @@ export function OfflineQueueDialog({
 
           {stats.oldest && (
             <div className="mt-3 text-sm text-gray-600">
-              Oldest: {new Date(stats.oldest).toLocaleString()}
+              Oldest: {new Date(stats.oldest).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short', hour12: true })}
             </div>
           )}
         </div>
@@ -243,7 +243,7 @@ export function OfflineQueueDialog({
                     </div>
 
                     <div className="text-xs text-gray-500 mb-1">
-                      {new Date(mutation.timestamp).toLocaleString()}
+                      {new Date(mutation.timestamp).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short', hour12: true })}
                       {mutation.retryCount > 0 && mutation.status !== 'failed' && (
                         <span className="ml-2 text-amber-600">
                           (Retry {mutation.retryCount}/{mutation.maxRetries})
@@ -262,7 +262,6 @@ export function OfflineQueueDialog({
                     {mutation.status === 'failed' && (
                       <div className="mt-2 flex items-center gap-2">
                         <Button
-                          outline
                           color="blue"
                           onClick={() => {
                             retryMutation(mutation.id);
@@ -276,7 +275,6 @@ export function OfflineQueueDialog({
                           Retry
                         </Button>
                         <Button
-                          outline
                           color="red"
                           onClick={() => {
                             if (confirm('Remove this failed operation?')) {

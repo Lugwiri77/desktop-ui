@@ -251,7 +251,7 @@ export default function SecurityGate({ permissions }: SecurityGateProps) {
                           {visitor.status.replace('_', ' ')}
                         </Badge>
                         <span className="text-xs text-zinc-500 dark:text-zinc-400">
-                          Entry: {new Date(visitor.entryTime).toLocaleTimeString()}
+                          Entry: {new Date(visitor.entryTime).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true })}
                         </span>
                       </div>
                     </div>

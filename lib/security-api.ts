@@ -5,7 +5,28 @@ import { graphql } from './graphql';
 // ============================================================================
 
 export type SecurityRole = 'security_manager' | 'team_lead' | 'security_guard';
-export type GateLocation = 'main_gate' | 'side_gate' | 'back_gate' | 'parking_gate';
+/**
+ * Gate locations, in the lowercase form used for local UI state.
+ *
+ * The GraphQL enum is uppercase (`MAIN_GATE`, …, see
+ * backend/src/graphql/types/external_security.rs) and call sites uppercase these on the
+ * way out — see `CreateGateModal`. The two forms are deliberate; the bug was that this
+ * list had only four values while the gate-creation UI offers six, so
+ * `staff_entrance`, `vip_entrance`, `parking_entrance` and `back_entrance` were all
+ * unassignable.
+ *
+ * `back_gate` and `parking_gate` are kept: older records and the approval flow still use
+ * them, and dropping them would break those reads.
+ */
+export type GateLocation =
+  | 'main_gate'
+  | 'side_gate'
+  | 'staff_entrance'
+  | 'vip_entrance'
+  | 'parking_entrance'
+  | 'back_entrance'
+  | 'back_gate'
+  | 'parking_gate';
 export type StaffStatus = 'active' | 'inactive' | 'suspended';
 export type ShiftStatus = 'scheduled' | 'active' | 'completed' | 'missed' | 'cancelled';
 export type RegistrationSource = 'nominated' | 'manual';
@@ -797,9 +818,14 @@ export function formatSecurityRole(role: SecurityRole): string {
 }
 
 export function getGateColor(gate: GateLocation): string {
-  const colors = {
+  // Partial: not every location has a colour, and the fallback below is the point.
+  const colors: Partial<Record<GateLocation, string>> = {
     main_gate: 'blue',
     side_gate: 'green',
+    staff_entrance: 'teal',
+    vip_entrance: 'amber',
+    parking_entrance: 'orange',
+    back_entrance: 'purple',
     back_gate: 'purple',
     parking_gate: 'orange',
   };

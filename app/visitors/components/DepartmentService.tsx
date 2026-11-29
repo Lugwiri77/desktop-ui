@@ -188,7 +188,7 @@ export default function DepartmentService({ permissions }: DepartmentServiceProp
                           </p>
                         )}
                         <p className="text-xs text-zinc-500 dark:text-zinc-400">
-                          Arrived: {new Date(visitor.entryTime).toLocaleString()}
+                          Arrived: {new Date(visitor.entryTime).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short', hour12: true })}
                         </p>
                       </div>
                     </div>
@@ -392,7 +392,7 @@ export default function DepartmentService({ permissions }: DepartmentServiceProp
                     {entry.action.replace('_', ' ')}
                   </p>
                   <p className="text-sm text-zinc-600 dark:text-zinc-400">
-                    {new Date(entry.timestamp).toLocaleString()}
+                    {new Date(entry.timestamp).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short', hour12: true })}
                   </p>
                   {entry.performedByStaff && (
                     <p className="text-sm text-zinc-600 dark:text-zinc-400">

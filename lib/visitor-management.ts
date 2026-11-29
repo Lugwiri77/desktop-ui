@@ -1,23 +1,23 @@
-import { graphql } from './graphql';
+import { graphql, GranularPermissions } from './graphql';
 
 // ============================================================================
 // Types
 // ============================================================================
 
 export type VisitorStatus =
-  | 'checked_in'
-  | 'pending_routing'
-  | 'routed'
-  | 'in_service'
-  | 'transferred'
-  | 'completed'
-  | 'checked_out';
+    | 'checked_in'
+    | 'pending_routing'
+    | 'routed'
+    | 'in_service'
+    | 'transferred'
+    | 'completed'
+    | 'checked_out';
 
 export type VisitorType =
-  | 'personal'
-  | 'business_staff'
-  | 'institution_staff'
-  | 'walk_in';
+    | 'personal'
+    | 'business_staff'
+    | 'institution_staff'
+    | 'walk_in';
 
 export interface VisitorLog {
   id: string;
@@ -44,6 +44,10 @@ export interface VisitorLog {
   otpVerified: boolean;
   entryNotes?: string;
   exitNotes?: string;
+  /** Last change (routing, service start...) */
+  updatedAt?: string;
+  /** The booked visit they were admitted under */
+  preVisitRequestId?: string | null;
 }
 
 export interface VisitorJourneyEntry {
@@ -69,9 +73,103 @@ export interface VisitorStats {
   checkedOutToday: number;
 }
 
+/** The signed-in person's own visitor-management permissions (`myVisitorAccess`). */
+export interface MyVisitorAccess {
+  isAdministrator: boolean;
+  managesDepartment: boolean;
+  canViewVisitorLogs: boolean;
+  canViewVisitorAnalytics: boolean;
+  canViewVisitorHistory: boolean;
+  canScanVisitorEntry: boolean;
+  canScanVisitorExit: boolean;
+  canManageSecurityAlerts: boolean;
+  canRouteVisitors: boolean;
+  canAssignVisitorDestination: boolean;
+  canUpdateVisitorStatus: boolean;
+  canViewAssignedVisitors: boolean;
+  canMarkVisitorServed: boolean;
+  canTransferVisitors: boolean;
+  canApproveDepartmentVisits: boolean;
+}
+
+// ============================================================================
+// Enum values
+// ============================================================================
+
+/**
+ * GraphQL sends enum values in capitals (`PENDING_ROUTING`, `WALK_IN`); every screen
+ * compares against the lowercase names above (`pending_routing`). Without this, each
+ * status filter matched nothing: reception's queue looked empty while the server was
+ * returning the visitor, and the dashboard's status lists never showed anyone.
+ * Everything this file returns passes through here.
+ */
+function normalize<T extends Partial<VisitorLog> | null | undefined>(log: T): T {
+  if (!log) return log;
+  return {
+    ...log,
+    ...(log.status ? { status: String(log.status).toLowerCase() as VisitorStatus } : {}),
+    ...(log.visitorType ? { visitorType: String(log.visitorType).toLowerCase() as VisitorType } : {}),
+  };
+}
+const normalizeAll = <T extends Partial<VisitorLog>>(logs: T[] | null | undefined): T[] => (logs ?? []).map(normalize);
+
+/** The same names in the form GraphQL expects as an argument. */
+const asEnum = (value?: string) => (value ? value.toUpperCase() : undefined);
+
 // ============================================================================
 // Queries
 // ============================================================================
+
+/**
+ * What the signed-in person may do here. Any member of staff can ask; `staffRbacRole`
+ * reads other people's permissions and is for administrators only, which is why
+ * non-administrators saw "Only administrators can view staff RBAC roles".
+ */
+export async function getMyVisitorAccess(): Promise<MyVisitorAccess> {
+  const data = await graphql<{ myVisitorAccess: MyVisitorAccess }>(
+      `query {
+       myVisitorAccess {
+         isAdministrator managesDepartment
+         canViewVisitorLogs canViewVisitorAnalytics canViewVisitorHistory
+         canScanVisitorEntry canScanVisitorExit canManageSecurityAlerts
+         canRouteVisitors canAssignVisitorDestination canUpdateVisitorStatus
+         canViewAssignedVisitors canMarkVisitorServed canTransferVisitors
+         canApproveDepartmentVisits
+       }
+     }`
+  );
+  return data.myVisitorAccess;
+}
+
+/**
+ * Front desk: routes visitors, but isn't an administrator or gate security. For them
+ * Reception is the workspace (their home, and the only visitor screen in the sidebar);
+ * Visitor Management would duplicate it.
+ */
+export function isFrontDesk(a: MyVisitorAccess | null | undefined): boolean {
+  return !!a && a.canRouteVisitors && !a.isAdministrator && !a.canScanVisitorEntry;
+}
+
+/**
+ * The same, in the snake_case shape the existing gate, routing and service components
+ * take. Only the visitor fields are filled; the rest stay off.
+ */
+export function asGranularPermissions(a: MyVisitorAccess): GranularPermissions {
+  return {
+    can_view_visitor_logs: a.canViewVisitorLogs,
+    can_view_visitor_analytics: a.canViewVisitorAnalytics,
+    can_view_visitor_history: a.canViewVisitorHistory,
+    can_scan_visitor_entry: a.canScanVisitorEntry,
+    can_scan_visitor_exit: a.canScanVisitorExit,
+    can_manage_security_alerts: a.canManageSecurityAlerts,
+    can_route_visitors: a.canRouteVisitors,
+    can_assign_visitor_destination: a.canAssignVisitorDestination,
+    can_update_visitor_status: a.canUpdateVisitorStatus,
+    can_view_assigned_visitors: a.canViewAssignedVisitors,
+    can_mark_visitor_served: a.canMarkVisitorServed,
+    can_transfer_visitors: a.canTransferVisitors,
+  } as unknown as GranularPermissions;
+}
 
 /**
  * Get all active visitors (not checked out yet)
@@ -101,12 +199,14 @@ export async function getActiveVisitors(status?: VisitorStatus): Promise<Visitor
         destinationOfficeLocation
         isAuthorized
         otpVerified
+        updatedAt
+        preVisitRequestId
       }
     }
   `;
 
-  const data = await graphql<{ activeVisitors: VisitorLog[] }>(query, { status });
-  return data.activeVisitors;
+  const data = await graphql<{ activeVisitors: VisitorLog[] }>(query, { status: asEnum(status) });
+  return normalizeAll(data.activeVisitors);
 }
 
 /**
@@ -128,16 +228,24 @@ export async function getMyAssignedVisitors(): Promise<VisitorLog[]> {
           id
           name
         }
+        destinationStaff {
+          id
+          firstName
+          lastName
+          workEmail
+        }
         destinationOfficeLocation
         isAuthorized
         otpVerified
+        updatedAt
+        preVisitRequestId
         entryNotes
       }
     }
   `;
 
   const data = await graphql<{ myAssignedVisitors: VisitorLog[] }>(query);
-  return data.myAssignedVisitors;
+  return normalizeAll(data.myAssignedVisitors);
 }
 
 /**
@@ -170,7 +278,7 @@ export async function getDepartmentVisitors(departmentId: string): Promise<Visit
   `;
 
   const data = await graphql<{ departmentVisitors: VisitorLog[] }>(query, { departmentId });
-  return data.departmentVisitors;
+  return normalizeAll(data.departmentVisitors);
 }
 
 /**
@@ -209,7 +317,7 @@ export async function getVisitorLog(id: string): Promise<VisitorLog | null> {
   `;
 
   const data = await graphql<{ visitorLog: VisitorLog | null }>(query, { id });
-  return data.visitorLog;
+  return normalize(data.visitorLog);
 }
 
 /**
@@ -259,6 +367,21 @@ export async function getVisitorStats(): Promise<VisitorStats> {
   return data.visitorStats;
 }
 
+/** A department visitors can be sent to, with its people. */
+export interface RoutingDepartment {
+  id: string;
+  name: string;
+  staff: { id: string; name: string; designation?: string | null; isOnline: boolean }[];
+}
+
+/** Departments and people a visitor can be routed or transferred to. */
+export async function getRoutingDestinations(): Promise<RoutingDepartment[]> {
+  const data = await graphql<{ routingDestinations: RoutingDepartment[] }>(
+      `query { routingDestinations { id name staff { id name designation isOnline } } }`
+  );
+  return data.routingDestinations ?? [];
+}
+
 // ============================================================================
 // Mutations
 // ============================================================================
@@ -304,7 +427,7 @@ export async function scanVisitorEntry(input: ScanEntryInput): Promise<VisitorLo
   `;
 
   const data = await graphql<{ scanVisitorEntry: VisitorLog }>(mutation, { input });
-  return data.scanVisitorEntry;
+  return normalize(data.scanVisitorEntry);
 }
 
 /**
@@ -333,7 +456,7 @@ export async function routeVisitor(input: RouteVisitorInput): Promise<VisitorLog
   `;
 
   const data = await graphql<{ routeVisitor: VisitorLog }>(mutation, { input });
-  return data.routeVisitor;
+  return normalize(data.routeVisitor);
 }
 
 /**
@@ -356,7 +479,7 @@ export async function startService(visitorLogId: string): Promise<VisitorLog> {
   `;
 
   const data = await graphql<{ startService: VisitorLog }>(mutation, { visitorLogId });
-  return data.startService;
+  return normalize(data.startService);
 }
 
 /**
@@ -373,7 +496,7 @@ export async function completeService(visitorLogId: string, notes?: string): Pro
   `;
 
   const data = await graphql<{ completeService: VisitorLog }>(mutation, { visitorLogId, notes });
-  return data.completeService;
+  return normalize(data.completeService);
 }
 
 /**
@@ -400,7 +523,7 @@ export async function transferVisitor(input: TransferVisitorInput): Promise<Visi
   `;
 
   const data = await graphql<{ transferVisitor: VisitorLog }>(mutation, { input });
-  return data.transferVisitor;
+  return normalize(data.transferVisitor);
 }
 
 /**
@@ -418,7 +541,7 @@ export async function scanVisitorExit(qrData: string, exitNotes?: string): Promi
   `;
 
   const data = await graphql<{ scanVisitorExit: VisitorLog }>(mutation, { qrData, exitNotes });
-  return data.scanVisitorExit;
+  return normalize(data.scanVisitorExit);
 }
 
 /**
@@ -434,3 +557,4 @@ export async function verifyVisitorOtp(visitorLogId: string, otpCode: string): P
   const data = await graphql<{ verifyVisitorOtp: boolean }>(mutation, { visitorLogId, otpCode });
   return data.verifyVisitorOtp;
 }
+

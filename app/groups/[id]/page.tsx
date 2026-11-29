@@ -21,7 +21,7 @@ import {
   type Group,
   type GroupMember,
   type GroupStats,
-  type GroupMemberRole,
+  GroupMemberRole,
   GroupStatus,
   GroupType,
 } from '@/lib/groups-api';
@@ -145,7 +145,7 @@ export default function GroupDetailPage() {
   // Invite member state
   const [showInviteModal, setShowInviteModal] = useState(false);
   const [inviteStaffId, setInviteStaffId] = useState('');
-  const [inviteRole, setInviteRole] = useState<GroupMemberRole>('member');
+  const [inviteRole, setInviteRole] = useState<GroupMemberRole>(GroupMemberRole.Member);
   const [inviting, setInviting] = useState(false);
 
   // Update role state
@@ -165,8 +165,11 @@ export default function GroupDetailPage() {
       return;
     }
 
-    // Check if user is administrator or IT staff
-    if (!isAdministrator(info.userRole) && info.userRole !== 'ITAdministrator') {
+    // Administrators, or an IT administrator.
+    //
+    // `staffRole`, not `userRole`: ITAdministrator is a staff_role_type, so comparing it
+    // against userRole was always true and the clause admitted nobody.
+    if (!isAdministrator(info.userRole) && info.staffRole !== 'ITAdministrator') {
       router.push('/dashboard');
       return;
     }
@@ -221,7 +224,7 @@ export default function GroupDetailPage() {
         setMembers(updatedMembers);
         setShowInviteModal(false);
         setInviteStaffId('');
-        setInviteRole('member');
+        setInviteRole(GroupMemberRole.Member);
       } else {
         alert(result.message || 'Failed to invite member');
       }
@@ -560,7 +563,6 @@ export default function GroupDetailPage() {
                         <Button
                           onClick={() => handleApproveMember(member.id, true)}
                           color="green"
-                          outline
                         >
                           <CheckIcon className="h-4 w-4" />
                           Approve
@@ -568,7 +570,6 @@ export default function GroupDetailPage() {
                         <Button
                           onClick={() => handleApproveMember(member.id, false)}
                           color="red"
-                          outline
                         >
                           <XMarkIcon className="h-4 w-4" />
                           Reject
@@ -611,7 +612,7 @@ export default function GroupDetailPage() {
                       <td className="whitespace-nowrap px-6 py-4">
                         <Text className="font-medium">{member.memberId}</Text>
                         <Text className="text-xs text-zinc-500">
-                          Joined {formatDate(member.joinedAt, 'date')}
+                          Joined {formatDate(member.joinedAt, 'medium')}
                         </Text>
                       </td>
                       <td className="whitespace-nowrap px-6 py-4">
@@ -710,11 +711,10 @@ export default function GroupDetailPage() {
                       </Button>
                       <Button
                         type="button"
-                        outline
                         onClick={() => {
                           setShowInviteModal(false);
                           setInviteStaffId('');
-                          setInviteRole('member');
+                          setInviteRole(GroupMemberRole.Member);
                         }}
                         disabled={inviting}
                       >

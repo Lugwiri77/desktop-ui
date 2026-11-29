@@ -48,8 +48,7 @@ const createQueryClientInstance = () => new QueryClient({
       // Refetch when network reconnects
       refetchOnReconnect: true,
 
-      // Show stale data while fetching fresh data in background
-      staleTime: 5 * 60 * 1000, // 5 minutes
+      // (staleTime is set once above; a second copy here was a duplicate key.)
 
       // OFFLINE-FIRST MODE: Queries can return cached data even when offline
       // This allows read operations to work seamlessly without network
@@ -103,9 +102,30 @@ export function QueryProvider({ children }: QueryProviderProps) {
         maxAge: 24 * 60 * 60 * 1000, // 24 hours
         buster: 'v1', // Change this to invalidate all cached data
         dehydrateOptions: {
-          // Don't persist error states
           shouldDehydrateQuery: (query) => {
-            return query.state.status === 'success'
+            // Successful, and not mid-flight.
+            //
+            // `status === 'success'` alone was not enough. query-core's dehydrateQuery
+            // attaches a `.catch` to `query.promise` for every query it persists, and
+            // logs "A query that was dehydrated as pending ended up rejecting" if that
+            // promise later rejects. A polled query (refetchInterval) is routinely
+            // `success` with a refetch in flight, and that refetch rejects with
+            // CancelledError the moment the page unmounts — producing a console error
+            // for an outcome that is entirely normal.
+            //
+            // Excluding in-flight queries is also just correct: their promise is
+            // unresolved and their data is about to be replaced, so there is nothing
+            // worth writing to storage yet.
+            // Meeting times are never written to disk.
+            //
+            // Everything else here is worth restoring because a slightly old copy beats
+            // an empty screen. A session list is the opposite: a restored 20:00 for an
+            // interview that was moved to 19:30 is not stale data, it is wrong
+            // information the user acts on — and it arrives looking as authoritative as
+            // a fresh fetch. A blank moment while the real list loads is honest.
+            if (query.queryKey[0] === 'sessions') return false
+
+            return query.state.status === 'success' && query.state.fetchStatus === 'idle'
           },
         },
       }}

@@ -671,7 +671,7 @@ export default function TenantsPage() {
               setTenantToInvite(null);
             }}
             organizationType="business"
-            organizationId={userInfo.businessId}
+            organizationId={userInfo.organizationId ?? ''}
             inviteeType="tenant"
             inviteeId={tenantToInvite.id}
             inviteeTableName="tenants"

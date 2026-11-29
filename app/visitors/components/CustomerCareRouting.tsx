@@ -1,259 +1,296 @@
 'use client';
 
-import { useState } from 'react';
+/**
+ * Reception's queue: everyone who has come through the gate and isn't with anybody yet.
+ *
+ *   - Arrivals: checked in (not yet routed, whether or not their code is verified) and
+ *     waiting for routing, oldest first, with how long each has waited. Before, only
+ *     "pending routing" was listed, so a visitor still at "checked in" waited unseen.
+ *   - Sent, not picked up: routed or transferred but nobody has started with them after
+ *     15 minutes. Reception can send them somewhere else.
+ *
+ * Destinations are chosen from the organisation's departments and their people (by name,
+ * with who is online), not typed as an ID.
+ */
+
+import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button } from '@/app/components/button';
-import { Input } from '@/app/components/input';
-import { Textarea } from '@/app/components/textarea';
 import { Badge } from '@/app/components/badge';
 import { Dialog, DialogActions, DialogBody, DialogDescription, DialogTitle } from '@/app/components/dialog';
-import { Listbox, ListboxLabel, ListboxOption } from '@/app/components/listbox';
-import { ArrowRightIcon } from '@heroicons/react/24/outline';
-import { routeVisitor, getActiveVisitors, VisitorLog } from '@/lib/visitor-management';
-import { getDepartments, Department } from '@/lib/graphql';
+import { ArrowRightIcon, ClockIcon } from '@heroicons/react/24/outline';
+import {
+  getActiveVisitors,
+  getRoutingDestinations,
+  routeVisitor,
+  verifyVisitorOtp,
+  VisitorLog,
+} from '@/lib/visitor-management';
 import { GranularPermissions } from '@/lib/graphql';
 
-interface CustomerCareRoutingProps {
-  permissions: GranularPermissions | null;
+/** Not picked up after this long, a routed visitor comes back to reception's attention. */
+const NOT_PICKED_UP_MINUTES = 15;
+
+const minutesSince = (iso: string) => Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 60000));
+
+function waitColour(minutes: number): 'green' | 'amber' | 'red' {
+  if (minutes >= 20) return 'red';
+  if (minutes >= 10) return 'amber';
+  return 'green';
 }
 
-export default function CustomerCareRouting({ permissions }: CustomerCareRoutingProps) {
+const clockTime = (iso: string) =>
+    new Date(iso).toLocaleTimeString('en-KE', { hour: 'numeric', minute: '2-digit', hour12: true });
+
+const fieldClass =
+    'mt-1 w-full rounded-md border border-zinc-950/10 bg-white px-3 py-2 text-sm text-zinc-950 dark:border-white/10 dark:bg-zinc-800 dark:text-white';
+
+export default function CustomerCareRouting({ permissions }: { permissions: GranularPermissions | null }) {
   const queryClient = useQueryClient();
-  const [selectedVisitor, setSelectedVisitor] = useState<VisitorLog | null>(null);
-  const [showRoutingDialog, setShowRoutingDialog] = useState(false);
-  const [destinationDepartmentId, setDestinationDepartmentId] = useState('');
-  const [destinationStaffId, setDestinationStaffId] = useState('');
-  const [destinationOfficeLocation, setDestinationOfficeLocation] = useState('');
-  const [purposeOfVisit, setPurposeOfVisit] = useState('');
+  const canRoute = !!permissions?.can_route_visitors;
 
-  // Get visitors that need routing
-  const { data: visitors = [] } = useQuery({
-    queryKey: ['activeVisitors', 'pending_routing'],
-    queryFn: () => getActiveVisitors('pending_routing'),
-    refetchInterval: 15000, // Refetch every 15 seconds
+  // Routers and anyone who may see visitor logs; nobody else asks
+  const canSeeQueue = canRoute || !!permissions?.can_view_visitor_logs;
+  const { data: visitors = [], isLoading } = useQuery({
+    queryKey: ['activeVisitors'],
+    queryFn: () => getActiveVisitors(),
+    enabled: canSeeQueue,
+    refetchInterval: 15_000,
+  });
+  const { data: destinations = [] } = useQuery({
+    queryKey: ['routingDestinations'],
+    queryFn: getRoutingDestinations,
+    enabled: canRoute,
+    staleTime: 60_000,
   });
 
-  // Get departments
-  const { data: departments = [] } = useQuery({
-    queryKey: ['departments'],
-    queryFn: getDepartments,
-  });
+  // Re-render every 30 s so waiting times move without a refetch
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    const t = setInterval(() => setTick((n) => n + 1), 30_000);
+    return () => clearInterval(t);
+  }, []);
 
-  // Route visitor mutation
-  const routeMutation = useMutation({
-    mutationFn: routeVisitor,
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['activeVisitors'] });
-      queryClient.invalidateQueries({ queryKey: ['visitorStats'] });
-      setShowRoutingDialog(false);
-      resetForm();
-    },
-  });
+  const arrivals = visitors
+      .filter((v) => v.status === 'checked_in' || v.status === 'pending_routing')
+      .sort((a, b) => a.entryTime.localeCompare(b.entryTime));
+  const notPickedUp = visitors.filter(
+      (v) =>
+          (v.status === 'routed' || v.status === 'transferred') &&
+          minutesSince(v.updatedAt ?? v.entryTime) >= NOT_PICKED_UP_MINUTES
+  );
 
-  const resetForm = () => {
-    setSelectedVisitor(null);
-    setDestinationDepartmentId('');
-    setDestinationStaffId('');
-    setDestinationOfficeLocation('');
-    setPurposeOfVisit('');
-  };
-
-  const handleOpenRouting = (visitor: VisitorLog) => {
-    setSelectedVisitor(visitor);
-    setShowRoutingDialog(true);
-  };
-
-  const handleRouteVisitor = () => {
-    if (!selectedVisitor || !purposeOfVisit.trim()) {
-      alert('Please provide purpose of visit');
-      return;
-    }
-
-    if (!destinationDepartmentId && !destinationStaffId && !destinationOfficeLocation) {
-      alert('Please select at least one destination (department, staff, or location)');
-      return;
-    }
-
-    routeMutation.mutate({
-      visitorLogId: selectedVisitor.id,
-      destinationDepartmentId: destinationDepartmentId || undefined,
-      destinationStaffId: destinationStaffId || undefined,
-      destinationOfficeLocation: destinationOfficeLocation || undefined,
-      purposeOfVisit: purposeOfVisit.trim(),
-    });
-  };
-
-  const selectedDepartment = departments.find(d => d.id === destinationDepartmentId);
+  const [routing, setRouting] = useState<VisitorLog | null>(null);
 
   return (
-    <div className="space-y-6">
-      <div className="rounded-lg border border-zinc-950/10 bg-white p-6 dark:border-white/10 dark:bg-zinc-900">
-        <h3 className="text-lg font-semibold text-zinc-950 dark:text-white">
-          Visitors Awaiting Routing
-        </h3>
-        <p className="mt-1 text-sm text-zinc-600 dark:text-zinc-400">
-          Route visitors to their destinations
-        </p>
+      <div className="space-y-6">
+        <section className="rounded-lg border border-zinc-950/10 bg-white p-6 dark:border-white/10 dark:bg-zinc-900">
+          <h3 className="text-lg font-semibold text-zinc-950 dark:text-white">
+            Arrivals{arrivals.length > 0 && <span className="ml-2 text-sm font-normal text-zinc-500">({arrivals.length})</span>}
+          </h3>
+          <p className="mt-1 text-sm text-zinc-600 dark:text-zinc-400">
+            Checked in at the gate and waiting to be sent to someone, longest wait first.
+          </p>
+          <div className="mt-4 space-y-3">
+            {isLoading && <p className="text-sm text-zinc-500">Loading…</p>}
+            {!isLoading && arrivals.length === 0 && (
+                <p className="rounded-md bg-zinc-50 p-6 text-center text-sm text-zinc-600 dark:bg-zinc-800 dark:text-zinc-400">
+                  Nobody is waiting.
+                </p>
+            )}
+            {arrivals.map((v) => (
+                <VisitorRow key={v.id} visitor={v} canRoute={canRoute} onRoute={() => setRouting(v)} />
+            ))}
+          </div>
+        </section>
 
-        <div className="mt-6">
-          {visitors.length === 0 ? (
-            <div className="rounded-md bg-zinc-50 p-8 text-center dark:bg-zinc-800">
-              <p className="text-sm text-zinc-600 dark:text-zinc-400">
-                No visitors awaiting routing
+        {notPickedUp.length > 0 && (
+            <section className="rounded-lg border border-amber-300 bg-amber-50 p-6 dark:border-amber-500/30 dark:bg-amber-500/10">
+              <h3 className="text-lg font-semibold text-zinc-950 dark:text-white">Sent, not picked up</h3>
+              <p className="mt-1 text-sm text-zinc-700 dark:text-zinc-300">
+                Routed more than {NOT_PICKED_UP_MINUTES} minutes ago and nobody has started with them. Call the department,
+                or send them elsewhere.
               </p>
-            </div>
-          ) : (
-            <div className="space-y-3">
-              {visitors.map((visitor) => (
-                <div
-                  key={visitor.id}
-                  className="flex items-center justify-between rounded-lg border border-zinc-200 p-4 dark:border-zinc-700"
-                >
-                  <div className="flex-1">
-                    <div className="flex items-center gap-3">
-                      <p className="font-medium text-zinc-950 dark:text-white">
-                        {visitor.visitorFullName}
-                      </p>
-                      <Badge color="amber">Pending Routing</Badge>
-                    </div>
-                    <div className="mt-1 space-y-1">
-                      <p className="text-sm text-zinc-600 dark:text-zinc-400">
-                        Phone: {visitor.visitorPhoneNumber}
-                      </p>
-                      {visitor.visitorEmail && (
-                        <p className="text-sm text-zinc-600 dark:text-zinc-400">
-                          Email: {visitor.visitorEmail}
-                        </p>
-                      )}
-                      <p className="text-sm text-zinc-600 dark:text-zinc-400">
-                        Type: {visitor.visitorType.replace('_', ' ')}
-                      </p>
-                      <p className="text-xs text-zinc-500 dark:text-zinc-400">
-                        Checked in: {new Date(visitor.entryTime).toLocaleString()}
-                      </p>
-                      {visitor.otpVerified && (
-                        <Badge color="green" className="text-xs">
-                          OTP Verified
-                        </Badge>
-                      )}
-                    </div>
-                  </div>
-                  <Button
-                    color="indigo"
-                    onClick={() => handleOpenRouting(visitor)}
-                    disabled={!permissions?.can_route_visitors}
-                  >
-                    <ArrowRightIcon />
-                    Route Visitor
-                  </Button>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      </div>
+              <div className="mt-4 space-y-3">
+                {notPickedUp.map((v) => (
+                    <VisitorRow key={v.id} visitor={v} canRoute={canRoute} onRoute={() => setRouting(v)} rerouting />
+                ))}
+              </div>
+            </section>
+        )}
 
-      {/* Routing Dialog */}
-      <Dialog open={showRoutingDialog} onClose={() => setShowRoutingDialog(false)} size="2xl">
-        <DialogTitle>Route Visitor</DialogTitle>
-        <DialogDescription>
-          Assign {selectedVisitor?.visitorFullName} to a destination
-        </DialogDescription>
+        {routing && (
+            <RouteDialog
+                visitor={routing}
+                destinations={destinations}
+                onClose={() => setRouting(null)}
+                onDone={() => {
+                  setRouting(null);
+                  queryClient.invalidateQueries({ queryKey: ['activeVisitors'] });
+                  queryClient.invalidateQueries({ queryKey: ['visitorStats'] });
+                }}
+            />
+        )}
+      </div>
+  );
+}
+
+function VisitorRow({
+                      visitor: v,
+                      canRoute,
+                      onRoute,
+                      rerouting = false,
+                    }: {
+  visitor: VisitorLog;
+  canRoute: boolean;
+  onRoute: () => void;
+  rerouting?: boolean;
+}) {
+  const waited = minutesSince(rerouting ? v.updatedAt ?? v.entryTime : v.entryTime);
+  const needsCode = v.status === 'checked_in' && !v.otpVerified;
+  return (
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-zinc-200 bg-white p-4 dark:border-zinc-700 dark:bg-zinc-900">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="font-medium text-zinc-950 dark:text-white">{v.visitorFullName}</span>
+            <Badge color={waitColour(waited)}>
+              <ClockIcon className="h-3.5 w-3.5" />
+              {waited} min
+            </Badge>
+            {needsCode && <Badge color="amber">Code not verified</Badge>}
+            {v.preVisitRequestId && <Badge color="indigo">Booked</Badge>}
+          </div>
+          <p className="mt-1 truncate text-sm text-zinc-600 dark:text-zinc-400">
+            {v.purposeOfVisit || 'Purpose not given'}
+            {rerouting && v.destinationDepartment ? ` · sent to ${v.destinationDepartment.name}` : ''}
+            {rerouting && v.destinationStaff ? ` (${v.destinationStaff.firstName} ${v.destinationStaff.lastName})` : ''}
+          </p>
+          <p className="mt-0.5 text-xs text-zinc-500">
+            {v.visitorPhoneNumber} · in at {clockTime(v.entryTime)}
+          </p>
+        </div>
+        <Button color="indigo" onClick={onRoute} disabled={!canRoute}>
+          <ArrowRightIcon />
+          {rerouting ? 'Send elsewhere' : 'Route'}
+        </Button>
+      </div>
+  );
+}
+
+function RouteDialog({
+                       visitor,
+                       destinations,
+                       onClose,
+                       onDone,
+                     }: {
+  visitor: VisitorLog;
+  destinations: Awaited<ReturnType<typeof getRoutingDestinations>>;
+  onClose: () => void;
+  onDone: () => void;
+}) {
+  const [purpose, setPurpose] = useState(visitor.purposeOfVisit ?? '');
+  const [departmentId, setDepartmentId] = useState(visitor.destinationDepartment?.id ?? '');
+  const [staffId, setStaffId] = useState('');
+  const [office, setOffice] = useState('');
+  const [code, setCode] = useState('');
+  const [error, setError] = useState<string | null>(null);
+
+  const needsCode = visitor.status === 'checked_in' && !visitor.otpVerified;
+  const department = destinations.find((d) => d.id === departmentId);
+
+  const submit = useMutation({
+    mutationFn: async () => {
+      if (needsCode) {
+        if (!code.trim()) throw new Error('Enter the code sent to the visitor');
+        const ok = await verifyVisitorOtp(visitor.id, code.trim());
+        if (!ok) throw new Error('That code is wrong. Check it with the visitor.');
+      }
+      return routeVisitor({
+        visitorLogId: visitor.id,
+        destinationDepartmentId: departmentId || undefined,
+        destinationStaffId: staffId || undefined,
+        destinationOfficeLocation: office.trim() || undefined,
+        purposeOfVisit: purpose.trim(),
+      });
+    },
+    onSuccess: onDone,
+    onError: (e: Error) => setError(e.message),
+  });
+
+  const ready = purpose.trim() && (departmentId || staffId || office.trim()) && (!needsCode || code.trim());
+
+  return (
+      <Dialog open onClose={onClose} size="xl">
+        <DialogTitle>Route {visitor.visitorFullName}</DialogTitle>
+        <DialogDescription>Choose where they are going. The person or department is told.</DialogDescription>
         <DialogBody>
           <div className="space-y-4">
-            {/* Purpose of Visit */}
-            <div>
-              <label className="block text-sm font-medium text-zinc-950 dark:text-white">
-                Purpose of Visit *
-              </label>
-              <Input
-                type="text"
-                value={purposeOfVisit}
-                onChange={(e) => setPurposeOfVisit(e.target.value)}
-                placeholder="e.g., Meeting, Delivery, Interview"
-                className="mt-1"
-              />
-            </div>
-
-            {/* Department Selection */}
-            <div>
-              <label className="block text-sm font-medium text-zinc-950 dark:text-white">
-                Destination Department
-              </label>
-              <Listbox
-                value={destinationDepartmentId}
-                onChange={setDestinationDepartmentId}
-                className="mt-1"
+            {needsCode && (
+                <label className="block text-sm font-medium text-zinc-950 dark:text-white">
+                  Code sent to the visitor
+                  <input value={code} onChange={(e) => setCode(e.target.value)} inputMode="numeric" className={fieldClass} />
+                </label>
+            )}
+            <label className="block text-sm font-medium text-zinc-950 dark:text-white">
+              Purpose of visit
+              <input value={purpose} onChange={(e) => setPurpose(e.target.value)} className={fieldClass} />
+            </label>
+            <label className="block text-sm font-medium text-zinc-950 dark:text-white">
+              Department
+              <select
+                  value={departmentId}
+                  onChange={(e) => {
+                    setDepartmentId(e.target.value);
+                    setStaffId('');
+                  }}
+                  className={fieldClass}
               >
-                <ListboxOption value="">
-                  <ListboxLabel>Select a department...</ListboxLabel>
-                </ListboxOption>
-                {departments.filter(d => d.isActive).map((dept) => (
-                  <ListboxOption key={dept.id} value={dept.id}>
-                    <ListboxLabel>{dept.name}</ListboxLabel>
-                  </ListboxOption>
+                <option value="">Choose a department…</option>
+                {destinations.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.name}
+                    </option>
                 ))}
-              </Listbox>
-              {selectedDepartment && (
-                <p className="mt-1 text-sm text-zinc-600 dark:text-zinc-400">
-                  Manager: {selectedDepartment.manager?.firstName} {selectedDepartment.manager?.lastName}
-                </p>
-              )}
-            </div>
-
-            {/* Staff ID (Optional - for specific staff member) */}
-            <div>
-              <label className="block text-sm font-medium text-zinc-950 dark:text-white">
-                Specific Staff Member ID (Optional)
-              </label>
-              <Input
-                type="text"
-                value={destinationStaffId}
-                onChange={(e) => setDestinationStaffId(e.target.value)}
-                placeholder="Leave blank for department routing"
-                className="mt-1"
+              </select>
+            </label>
+            {department && department.staff.length > 0 && (
+                <label className="block text-sm font-medium text-zinc-950 dark:text-white">
+                  Person (optional)
+                  <select value={staffId} onChange={(e) => setStaffId(e.target.value)} className={fieldClass}>
+                    <option value="">Anyone in {department.name}</option>
+                    {department.staff.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.name}
+                          {s.designation ? ` · ${s.designation}` : ''}
+                          {s.isOnline ? ' · online' : ''}
+                        </option>
+                    ))}
+                  </select>
+                </label>
+            )}
+            <label className="block text-sm font-medium text-zinc-950 dark:text-white">
+              Office or room (optional)
+              <input
+                  value={office}
+                  onChange={(e) => setOffice(e.target.value)}
+                  placeholder="e.g. Block A, 3rd floor, room 305"
+                  className={fieldClass}
               />
-              <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
-                Enter staff ID if visitor needs to see a specific person
-              </p>
-            </div>
-
-            {/* Office Location */}
-            <div>
-              <label className="block text-sm font-medium text-zinc-950 dark:text-white">
-                Office Location (Optional)
-              </label>
-              <Input
-                type="text"
-                value={destinationOfficeLocation}
-                onChange={(e) => setDestinationOfficeLocation(e.target.value)}
-                placeholder="e.g., Building A, Floor 3, Room 305"
-                className="mt-1"
-              />
-            </div>
-
-            {routeMutation.isError && (
-              <div className="rounded-md bg-red-50 p-4 dark:bg-red-900/20">
-                <p className="text-sm text-red-800 dark:text-red-200">
-                  Error: {routeMutation.error.message}
-                </p>
-              </div>
+            </label>
+            {error && (
+                <p className="rounded-md bg-red-50 p-3 text-sm text-red-800 dark:bg-red-900/20 dark:text-red-200">{error}</p>
             )}
           </div>
         </DialogBody>
         <DialogActions>
-          <Button plain onClick={() => setShowRoutingDialog(false)}>
+          <Button plain onClick={onClose}>
             Cancel
           </Button>
-          <Button
-            color="indigo"
-            onClick={handleRouteVisitor}
-            disabled={routeMutation.isPending || !purposeOfVisit.trim()}
-          >
-            {routeMutation.isPending ? 'Routing...' : 'Route Visitor'}
+          <Button color="indigo" onClick={() => submit.mutate()} disabled={!ready || submit.isPending}>
+            {submit.isPending ? 'Routing…' : 'Route'}
           </Button>
         </DialogActions>
       </Dialog>
-    </div>
   );
 }
+

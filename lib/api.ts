@@ -12,6 +12,26 @@ interface RefreshTokenResponse {
 }
 
 let isRefreshing = false;
+
+/**
+ * The HTTP status in a failed request's error, if one can be found. Tauri's
+ * authenticated_request returns errors as strings or as objects with a message.
+ */
+function errorStatus(error: unknown): number | null {
+  const text = typeof error === 'string' ? error : (error as any)?.message ?? String(error);
+  const match = /\b(4\d\d|5\d\d)\b/.exec(text);
+  return match ? Number(match[1]) : null;
+}
+
+/**
+ * 403 (not allowed here) and 404 (nothing there) are answers the screens expect and
+ * handle themselves, e.g. useSupportAccess treats 403 as "not a support agent". Logging
+ * them as errors filled the console with red lines for normal behaviour.
+ */
+function isExpectedRefusal(error: unknown): boolean {
+  const status = errorStatus(error);
+  return status === 403 || status === 404;
+}
 let refreshSubscribers: Array<(token: string) => void> = [];
 
 /**
@@ -36,11 +56,9 @@ async function refreshAccessToken(): Promise<string | null> {
   const refreshToken = localStorage.getItem('refresh_token');
 
   if (!refreshToken) {
-    console.error('❌ No refresh token available');
+    console.warn('No refresh token available');
     return null;
   }
-
-  console.log('🔄 Attempting to refresh access token...');
 
   try {
     const response = await fetch(`${API_BASE_URL}/auth/refresh_token`, {
@@ -53,7 +71,7 @@ async function refreshAccessToken(): Promise<string | null> {
     });
 
     if (!response.ok) {
-      console.error('❌ Token refresh failed with status:', response.status);
+      console.warn('Token refresh failed with status:', response.status);
       throw new Error('Token refresh failed');
     }
 
@@ -63,10 +81,9 @@ async function refreshAccessToken(): Promise<string | null> {
     localStorage.setItem('auth_token', data.access_token);
     localStorage.setItem('refresh_token', data.refresh_token);
 
-    console.log('✅ Token refreshed successfully');
     return data.access_token;
   } catch (error) {
-    console.error('❌ Error refreshing token:', error);
+    console.warn('Could not refresh the session; signing out');
 
     // Clear tokens and redirect to login
     localStorage.clear();
@@ -83,14 +100,14 @@ async function refreshAccessToken(): Promise<string | null> {
  * This automatically includes the Authorization Bearer token and X-Client-Type header
  */
 export async function apiRequest<T = any>(
-  endpoint: string,
-  options: {
-    method?: 'GET' | 'POST' | 'PUT' | 'DELETE' | 'PATCH';
-    body?: any;
-    token?: string;
-    skipAuth?: boolean;
-    skipRefresh?: boolean;
-  } = {}
+    endpoint: string,
+    options: {
+      method?: 'GET' | 'POST' | 'PUT' | 'DELETE' | 'PATCH';
+      body?: any;
+      token?: string;
+      skipAuth?: boolean;
+      skipRefresh?: boolean;
+    } = {}
 ): Promise<T> {
   const { method = 'GET', body, token, skipAuth = false, skipRefresh = false } = options;
 
@@ -103,8 +120,8 @@ export async function apiRequest<T = any>(
 
   // Construct full URL
   const url = endpoint.startsWith('http')
-    ? endpoint
-    : `${API_BASE_URL}${endpoint}`;
+      ? endpoint
+      : `${API_BASE_URL}${endpoint}`;
 
   // Serialize body to JSON string if provided
   const bodyString = body ? JSON.stringify(body) : undefined;
@@ -120,33 +137,27 @@ export async function apiRequest<T = any>(
     // Parse JSON response
     return JSON.parse(response) as T;
   } catch (error: any) {
-    console.error('API request failed:', error);
-    console.error('Error type:', typeof error);
-    console.error('Error message:', error?.message);
-    console.error('Error string:', String(error));
+    if (!isExpectedRefusal(error)) {
+      console.error(`API ${method} ${endpoint} failed:`, error);
+    }
 
     // Check if error is 401 Unauthorized and token refresh is not skipped
     // Tauri invoke errors can be strings or objects with message property
     const errorString = (typeof error === 'string' ? error : error?.message || String(error)).toLowerCase();
     const isUnauthorized = errorString.includes('401') ||
-                          errorString.includes('unauthorized') ||
-                          errorString.includes('unauthenticated') ||
-                          errorString.includes('revoked');
+        errorString.includes('unauthorized') ||
+        errorString.includes('unauthenticated') ||
+        errorString.includes('revoked');
 
     if (isUnauthorized && !skipAuth && !skipRefresh) {
-      console.log('🔄 Detected unauthorized error, attempting token refresh...');
       // Try to refresh token
       if (!isRefreshing) {
         isRefreshing = true;
-        console.log('🔄 Starting token refresh...');
-
         const newToken = await refreshAccessToken();
         isRefreshing = false;
 
         if (newToken) {
           onRefreshComplete(newToken);
-          console.log('✅ Token refreshed, retrying original request...');
-
           // Retry the original request with new token
           try {
             const retryResponse = await invoke<string>('authenticated_request', {
@@ -156,10 +167,11 @@ export async function apiRequest<T = any>(
               body: bodyString,
             });
 
-            console.log('✅ Request succeeded after token refresh');
             return JSON.parse(retryResponse) as T;
           } catch (retryError) {
-            console.error('Retry after token refresh failed:', retryError);
+            if (!isExpectedRefusal(retryError)) {
+              console.error(`API ${method} ${endpoint} failed after refresh:`, retryError);
+            }
             throw retryError;
           }
         } else {
@@ -182,7 +194,9 @@ export async function apiRequest<T = any>(
 
           return JSON.parse(retryResponse) as T;
         } catch (retryError) {
-          console.error('Retry after waiting for refresh failed:', retryError);
+          if (!isExpectedRefusal(retryError)) {
+            console.error(`API ${method} ${endpoint} failed after refresh:`, retryError);
+          }
           throw retryError;
         }
       }

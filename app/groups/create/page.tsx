@@ -49,8 +49,11 @@ export default function CreateGroupPage() {
       return;
     }
 
-    // Check if user is administrator or IT staff
-    if (!isAdministrator(info.userRole) && info.userRole !== 'ITAdministrator') {
+    // Administrators, or an IT administrator.
+    //
+    // `staffRole`, not `userRole`: ITAdministrator is a staff_role_type, so comparing it
+    // against userRole was always true and the clause admitted nobody.
+    if (!isAdministrator(info.userRole) && info.staffRole !== 'ITAdministrator') {
       router.push('/dashboard');
       return;
     }

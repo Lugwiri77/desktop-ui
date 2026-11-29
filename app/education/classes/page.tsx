@@ -14,7 +14,11 @@ import { Badge } from '@/app/components/badge';
 import { Dialog, DialogActions, DialogBody, DialogDescription, DialogTitle } from '@/app/components/dialog';
 import { isAuthenticated, logout } from '@/lib/api';
 import { loadUserInfo, isEducationInstitution, isPrimaryOrSecondarySchool, type UserInfo } from '@/lib/roles';
-import { getInstitutionClasses, addClass, type InstitutionClass, type AddClassInput } from '@/lib/education-api';
+import { getInstitutionClasses, addClass, type AddClassInput } from '@/lib/education-api';
+// From types/education, which is what getInstitutionClasses actually resolves.
+// lib/education-api re-declares a wider InstitutionClass requiring currentStudents and
+// isActive, and the server does not return those here.
+import type { InstitutionClass } from '@/types/education';
 import {
   AcademicCapIcon,
   PlusIcon,
@@ -179,7 +183,9 @@ export default function ClassManagementPage() {
     return acc;
   }, {} as Record<string, InstitutionClass[]>);
 
-  const totalStudents = classes.reduce((sum, cls) => sum + cls.currentStudents, 0);
+  // currentStudents is optional on the response, so a missing count contributes zero
+  // rather than turning the whole total into NaN.
+  const totalStudents = classes.reduce((sum, cls) => sum + (cls.currentStudents ?? 0), 0);
 
   return (
     <ApplicationLayout userInfo={createLayoutUserInfo(userInfo)} onLogout={handleLogout}>
