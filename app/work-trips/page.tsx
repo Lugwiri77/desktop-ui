@@ -11,7 +11,8 @@
  * Who sees what (from the server's permissions, not the role name):
  *   - everyone: link their own app account
  *   - approvers (and administrators): Approvals, only what they may decide
- *   - "View work trip spending" (finance, audit): Trips, Claims, Spending, read only
+ *   - "View work trip spending" (finance, audit): Trips, Claims, Spending, Statements,
+ *     read only
  *   - "Manage work trips" (administrators, IT administrators, or a transport
  *     administrator in any department, granted in Staff Management): all of that plus
  *     Staff, Approvers & budgets and Settings
@@ -32,6 +33,8 @@ import {
     kes, linkMyAccount, listApprovers, listBudgets, listClaims, listStaffLinks, listTrips, MONTHS,
     paidWithLabel, removeApprover, removeBudget, revokeStaffLink, saveBudget, saveSettings,
     updateStaffLink, when, workError, getTripReceipt, Claim, StaffLink, TripRequest, WorkSettings,
+    getStatement, getStatementFile, getStatementMonths, getHireRequests, decideHire, WorkHire,
+    getKraPin, saveKraPin, validKraPin,
 } from '@/lib/work-trips-api';
 
 /** Opens a work trip's receipt PDF in a viewer, with a download link. */
@@ -80,7 +83,7 @@ function useReceiptViewer() {
     return { show, loading, viewer };
 }
 
-type Tab = 'approvals' | 'trips' | 'claims' | 'spending' | 'staff' | 'approvers' | 'settings';
+type Tab = 'approvals' | 'trips' | 'claims' | 'spending' | 'statements' | 'staff' | 'approvers' | 'settings';
 
 const card = 'rounded-lg bg-white p-6 shadow-sm ring-1 ring-zinc-950/5 dark:bg-zinc-900 dark:ring-white/10';
 const input = 'w-full rounded-md border border-zinc-300 bg-white px-3 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-800';
@@ -118,6 +121,13 @@ export default function WorkTripsPage() {
         enabled: canApprove,
         refetchInterval: 20_000,
     });
+    // Work car hires waiting for an approver (administrators and transport managers too)
+    const { data: hireRequests = [] } = useQuery({
+        queryKey: ['workHireRequests'],
+        queryFn: getHireRequests,
+        enabled: !!me && (me.is_admin || me.is_approver || me.can_manage),
+        refetchInterval: 30_000,
+    });
 
     const handleLogout = async () => {
         try {
@@ -143,10 +153,16 @@ export default function WorkTripsPage() {
     }
 
     const tabs: { id: Tab; label: string; show: boolean; count?: number }[] = [
-        { id: 'approvals', label: 'Approvals', show: canApprove, count: (approvals?.trips.length ?? 0) + (approvals?.claims.length ?? 0) },
+        {
+            id: 'approvals',
+            label: 'Approvals',
+            show: canApprove || hireRequests.length > 0,
+            count: (approvals?.trips.length ?? 0) + (approvals?.claims.length ?? 0) + hireRequests.filter((h) => h.can_decide).length,
+        },
         { id: 'trips', label: 'Trips', show: canSee },
         { id: 'claims', label: 'Claims', show: canSee },
         { id: 'spending', label: 'Spending', show: canSee },
+        { id: 'statements', label: 'Statements', show: canSee },
         { id: 'staff', label: 'Staff', show: canManage },
         { id: 'approvers', label: canManage ? 'Approvers & budgets' : 'Budgets', show: canSee },
         { id: 'settings', label: 'Settings', show: canManage },
@@ -206,13 +222,30 @@ export default function WorkTripsPage() {
                     </div>
                 )}
 
-                {current === 'approvals' && <ApprovalsTab trips={approvals?.trips ?? []} claims={approvals?.claims ?? []} onDone={done} onError={failed} />}
+                {current === 'approvals' && (
+                    <div className="space-y-4">
+                        <HireApprovals hires={hireRequests.filter((h) => h.can_decide)} onDone={done} onError={failed} />
+                        <ApprovalsTab
+                            trips={approvals?.trips ?? []}
+                            claims={approvals?.claims ?? []}
+                            hasHires={hireRequests.some((h) => h.can_decide)}
+                            onDone={done}
+                            onError={failed}
+                        />
+                    </div>
+                )}
                 {current === 'trips' && <TripsTab />}
                 {current === 'claims' && <ClaimsTab />}
                 {current === 'spending' && <SpendingTab />}
+                {current === 'statements' && <StatementsTab />}
                 {current === 'staff' && <StaffTab onDone={done} onError={failed} />}
                 {current === 'approvers' && <ApproversTab canManage={canManage} onDone={done} onError={failed} />}
-                {current === 'settings' && <SettingsTab onDone={done} onError={failed} />}
+                {current === 'settings' && (
+                    <div className="space-y-6">
+                        <SettingsTab onDone={done} onError={failed} />
+                        <KraPinCard onDone={done} onError={failed} />
+                    </div>
+                )}
 
                 {me && visible.length === 0 && (
                     <div className={card}>
@@ -267,15 +300,113 @@ function MyAccountCard({ status, onDone, onError }: { status: string | null } & 
 // Approvals
 // ============================================================================
 
-function ApprovalsTab({ trips, claims, onDone, onError }: { trips: TripRequest[]; claims: Claim[] } & Handlers) {
+/** Work car hires: approving holds the rent and refundable deposit from the wallet. */
+function HireApprovals({ hires, onDone, onError }: { hires: WorkHire[] } & Handlers) {
+    const queryClient = useQueryClient();
+    const [rejecting, setRejecting] = useState<WorkHire | null>(null);
+    const [reason, setReason] = useState('');
+    const decide = useMutation({
+        mutationFn: async (v: { id: string; approve: boolean; note?: string }): Promise<void> => {
+            await decideHire(v.id, v.approve, v.note);
+        },
+        onSuccess: (_d, v) => {
+            queryClient.invalidateQueries({ queryKey: ['workHireRequests'] });
+            onDone(v.approve ? 'Car hire approved. The rent and deposit are held; the owner confirms next.' : 'Car hire declined.');
+            setRejecting(null);
+            setReason('');
+        },
+        onError,
+    });
+    if (hires.length === 0) return null;
+    const day = (iso: string) => new Date(iso).toLocaleString('en-KE', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+
+    return (
+        <>
+            {hires.map((h) => (
+                <div key={h.id} className={card}>
+                    <div className="flex items-start justify-between gap-4">
+                        <div>
+                            <div className="font-semibold">
+                                Car hire · {h.hirer_name} <Badge color="purple">{h.hire_type === 'with_driver' ? 'With a driver' : 'Self-drive'}</Badge>
+                            </div>
+                            <Text>
+                                {h.car} · {h.total_days} day{h.total_days === 1 ? '' : 's'} · {day(h.start_date)} to {day(h.end_date)}
+                            </Text>
+                            <Text className="mt-1">{h.purpose}</Text>
+                            <Text className="mt-1 text-sm text-zinc-500">
+                                {[
+                                    h.department,
+                                    h.journey_destination && `going to ${h.journey_destination}`,
+                                    h.pickup_area && `collected in ${h.pickup_area}`,
+                                    h.approval_expires_at && `lapses ${when(h.approval_expires_at)}`,
+                                ]
+                                    .filter(Boolean)
+                                    .join(' · ')}
+                            </Text>
+                        </div>
+                        <div className="text-right">
+                            <div className="text-lg font-bold">{kes(h.total_amount)}</div>
+                            <div className="text-xs text-zinc-500">+ {kes(h.security_deposit)} refundable deposit</div>
+                        </div>
+                    </div>
+                    <div className="mt-4 flex gap-2">
+                        <button className={primary} disabled={decide.isPending} onClick={() => decide.mutate({ id: h.id, approve: true })}>
+                            Approve (holds {kes(h.total_held)})
+                        </button>
+                        <button className={danger} disabled={decide.isPending} onClick={() => setRejecting(h)}>
+                            Decline
+                        </button>
+                    </div>
+                </div>
+            ))}
+            {rejecting && (
+                <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+                    <div className={`${card} w-full max-w-md`}>
+                        <Heading level={2}>Decline this car hire?</Heading>
+                        <textarea
+                            className={`${input} mt-4`}
+                            rows={3}
+                            placeholder="Reason (optional; they will see it)"
+                            value={reason}
+                            onChange={(e) => setReason(e.target.value.slice(0, 255))}
+                        />
+                        <div className="mt-4 flex justify-end gap-2">
+                            <button className={secondary} onClick={() => { setRejecting(null); setReason(''); }}>
+                                Back
+                            </button>
+                            <button
+                                className={danger}
+                                disabled={decide.isPending}
+                                onClick={() => decide.mutate({ id: rejecting.id, approve: false, note: reason })}
+                            >
+                                Decline
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
+        </>
+    );
+}
+
+function ApprovalsTab({ trips, claims, hasHires, onDone, onError }: { trips: TripRequest[]; claims: Claim[]; hasHires: boolean } & Handlers) {
     const [rejecting, setRejecting] = useState<{ id: string; claim: boolean } | null>(null);
     const [reason, setReason] = useState('');
     const decide = useMutation({
         // A trip decision returns the request, a claim decision the claim; nothing here
         // reads either (the lists are refetched), so the mutation returns nothing.
         mutationFn: async (v: { id: string; claim: boolean; approve: boolean; note?: string }): Promise<void> => {
-            if (v.claim) await decideClaim(v.id, v.approve, v.note);
-            else await decideTrip(v.id, v.approve, v.note);
+            if (v.claim) {
+                await decideClaim(v.id, v.approve, v.note);
+                return;
+            }
+            const request = await decideTrip(v.id, v.approve, v.note);
+            // Approving books the trip straight away; if that fails (no wallet, not enough
+            // in it, the rider unlinked) the request comes back "failed" with the reason.
+            // Say so, rather than "a driver is being found".
+            if (v.approve && request.status === 'failed') {
+                throw new Error(`Approved, but the trip couldn't be booked: ${request.decision_note ?? 'unknown reason'}`);
+            }
         },
         onSuccess: (_d, v) =>
             onDone(v.approve ? (v.claim ? 'Claim approved and paid to their wallet.' : 'Trip approved. A driver is being found.') : v.claim ? 'Claim rejected.' : 'Trip declined.'),
@@ -283,6 +414,7 @@ function ApprovalsTab({ trips, claims, onDone, onError }: { trips: TripRequest[]
     });
 
     if (trips.length === 0 && claims.length === 0) {
+        if (hasHires) return null;
         return (
             <div className={card}>
                 <Text>Nothing waiting for you.</Text>
@@ -606,6 +738,233 @@ function SpendingTab() {
                     ))}
                     </tbody>
                 </table>
+            )}
+        </div>
+    );
+}
+
+// ============================================================================
+// Monthly statements
+// ============================================================================
+
+const money = (n: number) =>
+    `${n < 0 ? '-' : ''}KES ${Math.abs(n).toLocaleString('en-KE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+const shortPlace = (a: string | null) => (a ?? '').split(',')[0].trim() || '—';
+
+function StatementsTab() {
+    const { data: months = [], isLoading, error } = useQuery({ queryKey: ['workStatementMonths'], queryFn: getStatementMonths });
+    const [chosen, setChosen] = useState<string | null>(null);
+    const selected = months.find((m) => `${m.year}-${m.month}` === chosen) ?? months[0];
+    const statement = useQuery({
+        queryKey: ['workStatement', selected?.year, selected?.month],
+        queryFn: () => getStatement(selected!.year, selected!.month),
+        enabled: !!selected,
+    });
+    const [file, setFile] = useState<{ filename: string; url: string } | null>(null);
+    const [preparing, setPreparing] = useState<'pdf' | 'csv' | null>(null);
+    const [fileError, setFileError] = useState<string | null>(null);
+
+    const open = async (format: 'pdf' | 'csv') => {
+        if (!selected || preparing) return;
+        setPreparing(format);
+        setFileError(null);
+        try {
+            const f = await getStatementFile(selected.year, selected.month, format);
+            if (format === 'pdf') {
+                setFile(f);
+            } else {
+                const a = document.createElement('a');
+                a.href = f.url;
+                a.download = f.filename;
+                a.click();
+                setTimeout(() => URL.revokeObjectURL(f.url), 10_000);
+            }
+        } catch (e) {
+            setFileError(workError(e));
+        } finally {
+            setPreparing(null);
+        }
+    };
+    const closeFile = () => {
+        if (file) URL.revokeObjectURL(file.url);
+        setFile(null);
+    };
+    const s = statement.data;
+
+    return (
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-[16rem_1fr]">
+            <div className={`${card} h-fit p-3`}>
+                {error && <Text className="p-2 text-[#941C3B]">{workError(error)}</Text>}
+                {isLoading && <Text className="p-2">Loading…</Text>}
+                <ul className="space-y-1">
+                    {months.map((m) => {
+                        const key = `${m.year}-${m.month}`;
+                        const active = selected && `${selected.year}-${selected.month}` === key;
+                        return (
+                            <li key={key}>
+                                <button
+                                    onClick={() => setChosen(key)}
+                                    className={`w-full rounded-md px-3 py-2 text-left text-sm ${
+                                        active ? 'bg-[#292E6F] text-white' : 'hover:bg-zinc-100 dark:hover:bg-zinc-800'
+                                    }`}
+                                >
+                                    <span className="font-semibold">{m.period}</span>
+                                    {m.in_progress && (
+                                        <span className={`ml-2 text-xs ${active ? 'text-white/80' : 'text-[#941C3B]'}`}>in progress</span>
+                                    )}
+                                    <span className={`block text-xs ${active ? 'text-white/80' : 'text-zinc-500'}`}>
+                                        {m.trips} trip{m.trips === 1 ? '' : 's'} · {kes(m.total)}
+                                    </span>
+                                </button>
+                            </li>
+                        );
+                    })}
+                </ul>
+            </div>
+
+            <div className={card}>
+                {statement.error && <Text className="text-[#941C3B]">{workError(statement.error)}</Text>}
+                {statement.isLoading && <Text>Loading…</Text>}
+                {s && (
+                    <div className="space-y-6">
+                        <div className="flex flex-wrap items-start justify-between gap-4">
+                            <div>
+                                <Heading level={2}>{s.period}</Heading>
+                                <Text className="text-sm">
+                                    Statement {s.number}
+                                    {s.organization.tax_pin ? ` · KRA PIN ${s.organization.tax_pin}` : ''}
+                                </Text>
+                                {s.in_progress && (
+                                    <div className="mt-2">
+                                        <Badge color="amber">Month in progress: it grows until the month ends</Badge>
+                                    </div>
+                                )}
+                            </div>
+                            <div className="flex gap-2">
+                                <button className={primary} onClick={() => open('pdf')} disabled={preparing !== null}>
+                                    {preparing === 'pdf' ? 'Preparing…' : 'Open PDF'}
+                                </button>
+                                <button className={secondary} onClick={() => open('csv')} disabled={preparing !== null}>
+                                    {preparing === 'csv' ? 'Preparing…' : 'Download CSV'}
+                                </button>
+                            </div>
+                        </div>
+                        {fileError && <Text className="text-[#941C3B]">{fileError}</Text>}
+
+                        <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
+                            {[
+                                ['Billed to you', `${s.summary.billed_trips} trips`, money(s.summary.billed)],
+                                ['Claims paid', `${s.summary.claims} claims`, money(s.summary.claimed)],
+                                ['Total spent', `${s.summary.distance_km.toFixed(0)} km`, money(s.summary.total)],
+                                ...(s.wallet
+                                    ? [[s.in_progress ? 'Wallet now' : 'Wallet at month end', `opened at ${money(s.wallet.opening)}`, money(s.wallet.closing)]]
+                                    : []),
+                            ].map(([label, hint, value]) => (
+                                <div key={label} className="rounded-lg bg-zinc-50 p-4 dark:bg-zinc-800">
+                                    <div className="text-xs font-semibold uppercase tracking-wider text-zinc-500">{label}</div>
+                                    <div className="mt-1 text-lg font-bold text-[#292E6F] dark:text-indigo-300">{value}</div>
+                                    <div className="text-xs text-zinc-500">{hint}</div>
+                                </div>
+                            ))}
+                        </div>
+
+                        {s.wallet && (
+                            <Text className="text-sm">
+                                Wallet: opened at {money(s.wallet.opening)}, {money(s.wallet.money_in)} in, {money(s.wallet.money_out)} out,{' '}
+                                {s.in_progress ? 'now' : 'closed at'} <span className="font-semibold">{money(s.wallet.closing)}</span>.
+                                {s.wallet.held_now ? ` ${money(s.wallet.held_now)} is held for trips not yet paid.` : ''}
+                            </Text>
+                        )}
+
+                        {s.departments.length > 0 && (
+                            <table className="min-w-full text-sm">
+                                <thead className="text-left text-zinc-500">
+                                <tr>
+                                    <th className="py-2 pr-4">Department</th>
+                                    <th className="py-2 pr-4 text-right">Trips</th>
+                                    <th className="py-2 pr-4 text-right">Billed</th>
+                                    <th className="py-2 pr-4 text-right">Claims paid</th>
+                                    <th className="py-2 text-right">Total</th>
+                                </tr>
+                                </thead>
+                                <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800">
+                                {s.departments.map((d) => (
+                                    <tr key={d.department ?? '—'}>
+                                        <td className="py-2 pr-4">{d.department ?? 'No department'}</td>
+                                        <td className="py-2 pr-4 text-right">{d.trips}</td>
+                                        <td className="py-2 pr-4 text-right">{money(d.billed)}</td>
+                                        <td className="py-2 pr-4 text-right">{money(d.claimed)}</td>
+                                        <td className="py-2 text-right font-semibold">{money(d.total)}</td>
+                                    </tr>
+                                ))}
+                                </tbody>
+                            </table>
+                        )}
+
+                        <div>
+                            <div className="mb-2 text-sm font-semibold">Trips ({s.trips.length})</div>
+                            {s.trips.length === 0 ? (
+                                <Text>No work trips were paid this month.</Text>
+                            ) : (
+                                <div className="max-h-[28rem] overflow-y-auto">
+                                    <table className="min-w-full text-sm">
+                                        <thead className="sticky top-0 bg-white text-left text-zinc-500 dark:bg-zinc-900">
+                                        <tr>
+                                            <th className="py-2 pr-4">Paid</th>
+                                            <th className="py-2 pr-4">Receipt</th>
+                                            <th className="py-2 pr-4">Rider</th>
+                                            <th className="py-2 pr-4">Department</th>
+                                            <th className="py-2 pr-4">Route</th>
+                                            <th className="py-2 text-right">Amount</th>
+                                        </tr>
+                                        </thead>
+                                        <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800">
+                                        {s.trips.map((t) => (
+                                            <tr key={`${t.kind}-${t.ride_id}`}>
+                                                <td className="py-2 pr-4 whitespace-nowrap">{when(t.paid_at)}</td>
+                                                <td className="py-2 pr-4">
+                                                    {t.receipt_number}
+                                                    {t.claim_number && <span className="block text-xs text-zinc-500">claim {t.claim_number}</span>}
+                                                    {t.ride_status === 'cancelled' && <span className="block text-xs text-zinc-500">cancellation fee</span>}
+                                                </td>
+                                                <td className="py-2 pr-4">{t.rider}</td>
+                                                <td className="py-2 pr-4">{t.department ?? '—'}</td>
+                                                <td className="py-2 pr-4">
+                                                    {shortPlace(t.pickup)} to {shortPlace(t.destination)}
+                                                </td>
+                                                <td className="py-2 text-right font-semibold">{money(t.amount)}</td>
+                                            </tr>
+                                        ))}
+                                        </tbody>
+                                    </table>
+                                </div>
+                            )}
+                            {s.truncated && (
+                                <Text className="mt-2 text-sm text-[#941C3B]">This month is long: the CSV has every row.</Text>
+                            )}
+                        </div>
+                    </div>
+                )}
+            </div>
+
+            {file && (
+                <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+                    <div className="flex h-[90vh] w-full max-w-4xl flex-col rounded-lg bg-white shadow-xl dark:bg-zinc-900">
+                        <div className="flex items-center justify-between border-b p-3 dark:border-zinc-700">
+                            <span className="font-semibold">{file.filename}</span>
+                            <div className="flex gap-2">
+                                <a href={file.url} download={file.filename} className={primary}>
+                                    Download
+                                </a>
+                                <button className={secondary} onClick={closeFile}>
+                                    Close
+                                </button>
+                            </div>
+                        </div>
+                        <iframe src={file.url} title={file.filename} className="w-full flex-1" />
+                    </div>
+                </div>
             )}
         </div>
     );
@@ -937,6 +1296,71 @@ function SettingsTab({ onDone, onError }: Handlers) {
             <button className={primary} disabled={save.isPending} onClick={() => save.mutate(form)}>
                 Save settings
             </button>
+        </div>
+    );
+}
+
+/**
+ * The organisation's KRA PIN. Kastaem's eTIMS invoices to the organisation (billed work
+ * trips, car hire, fees) carry it, so the organisation can claim the input VAT. Saving
+ * it also updates invoices not yet accepted by KRA.
+ */
+function KraPinCard({ onDone, onError }: Handlers) {
+    const queryClient = useQueryClient();
+    const { data, error } = useQuery({ queryKey: ['workKraPin'], queryFn: getKraPin });
+    const [pin, setPin] = useState('');
+    useEffect(() => {
+        if (data) setPin(data.pin ?? '');
+    }, [data]);
+    const save = useMutation({
+        mutationFn: () => saveKraPin(pin.trim().toUpperCase()),
+        onSuccess: (v) => {
+            queryClient.setQueryData(['workKraPin'], v);
+            onDone('KRA PIN saved. Your invoices will carry it.');
+        },
+        onError,
+    });
+    const typed = pin.trim().toUpperCase();
+    const valid = validKraPin(typed);
+    const changed = typed !== (data?.pin ?? '');
+
+    return (
+        <div className={`${card} max-w-2xl space-y-3`}>
+            <div>
+                <span className="font-semibold">KRA PIN for tax invoices</span>
+                <Text>
+                    Kastaem's eTIMS invoices for your work trips, car hire and fees carry this PIN, so you can claim the VAT on them.
+                </Text>
+            </div>
+            {error ? (
+                <Text className="text-red-600">{workError(error)}</Text>
+            ) : !data ? (
+                <Text>Loading…</Text>
+            ) : (
+                <>
+                    <div className="flex flex-wrap items-end gap-3">
+                        <label className="text-sm">
+                            KRA PIN
+                            <input
+                                className={`${input} mt-1 font-mono uppercase`}
+                                maxLength={11}
+                                placeholder="P051234567X"
+                                value={pin}
+                                disabled={!data.can_edit}
+                                onChange={(e) => setPin(e.target.value.replace(/\s/g, ''))}
+                            />
+                        </label>
+                        {data.can_edit && (
+                            <button className={primary} disabled={!valid || !changed || save.isPending} onClick={() => save.mutate()}>
+                                {save.isPending ? 'Saving…' : 'Save PIN'}
+                            </button>
+                        )}
+                    </div>
+                    {typed !== '' && !valid && <Text className="text-red-600">A KRA PIN is a letter, 9 digits and a letter, like P051234567X.</Text>}
+                    {!data.can_edit && <Text>Only an administrator can change the PIN.</Text>}
+                    {data.updated_at && <Text>Last changed {when(data.updated_at)}</Text>}
+                </>
+            )}
         </div>
     );
 }

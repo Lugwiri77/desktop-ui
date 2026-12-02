@@ -183,6 +183,18 @@ export const getMe = () => get<OrgMe>(`${BASE}/me`);
 export const getSettings = () => get<WorkSettings>(`${BASE}/settings`);
 export const saveSettings = (s: WorkSettings) => put<WorkSettings>(`${BASE}/settings`, s);
 
+/** The organisation's KRA PIN, put on its eTIMS invoices (work trips, car hire, fees). */
+export interface KraPin {
+    pin: string | null;
+    updated_at: string | null;
+    /** Only administrators can change it */
+    can_edit: boolean;
+}
+export const getKraPin = () => get<KraPin>(`${BASE}/kra-pin`);
+export const saveKraPin = (pin: string) => put<KraPin>(`${BASE}/kra-pin`, { pin });
+/** Shaped like P051234567X: a letter, 9 digits, a letter */
+export const validKraPin = (pin: string) => /^[A-Z]\d{9}[A-Z]$/.test(pin.trim().toUpperCase());
+
 export const listApprovers = () => get<Approver[]>(`${BASE}/approvers`);
 export const addApprover = (body: { approver_id: string; department: string | null; max_approval_amount: number | null }) =>
     post<Approver>(`${BASE}/approvers`, body);
@@ -239,6 +251,129 @@ export interface PdfFile {
 /** A work trip's receipt (the rider's copy, with our name and KRA PIN) as a PDF. */
 export async function getTripReceipt(rideId: string): Promise<{ filename: string; url: string }> {
     const file = await get<PdfFile>(`${BASE}/trips/${rideId}/receipt`);
+    const bytes = Uint8Array.from(atob(file.data_base64), (c) => c.charCodeAt(0));
+    const url = URL.createObjectURL(new Blob([bytes], { type: file.content_type }));
+    return { filename: file.filename, url };
+}
+
+// ============================================================================
+// Work car hire: staff hire a car billed to the organisation; an approver says yes
+// ============================================================================
+
+export interface WorkHire {
+    id: string;
+    hirer_name: string;
+    /** "2021 Toyota Axio" */
+    car: string;
+    pickup_area: string | null;
+    owner_first_name: string;
+    department: string | null;
+    purpose: string | null;
+    journey_destination: string | null;
+    /** self_drive | with_driver */
+    hire_type: string;
+    /** awaiting_approval | pending | approved | active | completed | cancelled | rejected | expired */
+    status: string;
+    start_date: string;
+    end_date: string;
+    total_days: number;
+    /** The rent */
+    total_amount: number;
+    security_deposit: number;
+    /** Rent + refundable deposit, held from the wallet when approved */
+    total_held: number;
+    approval_expires_at: string | null;
+    approved_by_name: string | null;
+    approval_note: string | null;
+    can_decide: boolean;
+    created_at: string;
+}
+
+export const getHireRequests = () => get<WorkHire[]>(`${BASE}/hire/requests`);
+export const getWorkHires = (status?: string) =>
+    get<WorkHire[]>(`${BASE}/hire/bookings${status ? `?status=${encodeURIComponent(status)}` : ''}`);
+export const decideHire = (id: string, approve: boolean, note?: string) =>
+    post<unknown>(`${BASE}/hire/requests/${id}/${approve ? 'approve' : 'reject'}`, { note: note?.trim() || null });
+
+// ============================================================================
+// Monthly statements
+// ============================================================================
+
+export interface StatementMonth {
+    year: number;
+    month: number;
+    /** "November 2026" */
+    period: string;
+    trips: number;
+    total: number;
+    in_progress: boolean;
+}
+
+export interface StatementTrip {
+    /** billed | claim */
+    kind: string;
+    ride_id: string;
+    receipt_number: string;
+    claim_number: string | null;
+    paid_at: string;
+    rider: string;
+    department: string | null;
+    purpose: string | null;
+    pickup: string | null;
+    destination: string | null;
+    distance_km: number;
+    amount: number;
+    /** completed | cancelled (a cancellation fee) */
+    ride_status: string;
+    approved_by: string | null;
+}
+
+export interface StatementWalletLine {
+    at: string;
+    kind: string;
+    description: string | null;
+    reference: string;
+    /** Positive in, negative out */
+    amount: number;
+    balance: number;
+}
+
+export interface OrgStatement {
+    number: string;
+    organization: { id: string; org_type: string; name: string; tax_pin: string | null };
+    year: number;
+    month: number;
+    period: string;
+    period_start: string;
+    period_end: string;
+    generated_at: string;
+    in_progress: boolean;
+    currency: string;
+    summary: { billed_trips: number; billed: number; claims: number; claimed: number; total: number; distance_km: number };
+    departments: { department: string | null; trips: number; billed: number; claimed: number; total: number }[];
+    trips: StatementTrip[];
+    wallet: {
+        opening: number;
+        money_in: number;
+        money_out: number;
+        closing: number;
+        held_now: number | null;
+        lines: StatementWalletLine[];
+    } | null;
+    truncated: boolean;
+}
+
+export const getStatementMonths = () => get<StatementMonth[]>(`${BASE}/statements`);
+
+export const getStatement = (year: number, month: number) => get<OrgStatement>(`${BASE}/statements/${year}/${month}`);
+
+/** The statement as a PDF or CSV, ready to show or save. */
+export async function getStatementFile(
+    year: number,
+    month: number,
+    format: 'pdf' | 'csv',
+): Promise<{ filename: string; url: string }> {
+    const file = await get<PdfFile>(`${BASE}/statements/${year}/${month}/file?format=${format}`);
     const bytes = Uint8Array.from(atob(file.data_base64), (c) => c.charCodeAt(0));
     const url = URL.createObjectURL(new Blob([bytes], { type: file.content_type }));
     return { filename: file.filename, url };
