@@ -6,7 +6,9 @@
  * Staff ride with the Kastaem app on their own personal account, which also has their
  * personal trips. Linking it here lets them take work trips:
  *   - billed to the organisation's wallet (above the limits, an approver says yes first)
- *   - or paid by them and claimed back (approving a claim pays them from the wallet)
+ *   - or paid by them and claimed back: approving a claim means the organisation owes
+ *     them the fare; it reimburses them itself (M-Pesa, bank, payroll, cash) and marks
+ *     the claim reimbursed here. With both Kastaem wallets, approving pays at once.
  *
  * Who sees what (from the server's permissions, not the role name):
  *   - everyone: link their own app account
@@ -34,8 +36,9 @@ import {
     paidWithLabel, removeApprover, removeBudget, revokeStaffLink, saveBudget, saveSettings,
     updateStaffLink, when, workError, getTripReceipt, Claim, StaffLink, TripRequest, WorkSettings,
     getStatement, getStatementFile, getStatementMonths, getHireRequests, decideHire, WorkHire,
-    getKraPin, saveKraPin, validKraPin,
+    getKraPin, saveKraPin, validKraPin, reimburseClaim, reimbursedLabel, REIMBURSE_METHODS, ReimburseMethod,
 } from '@/lib/work-trips-api';
+import { BillingTab} from "@/app/work-trips/billing/page";
 
 /** Opens a work trip's receipt PDF in a viewer, with a download link. */
 function useReceiptViewer() {
@@ -83,7 +86,7 @@ function useReceiptViewer() {
     return { show, loading, viewer };
 }
 
-type Tab = 'approvals' | 'trips' | 'claims' | 'spending' | 'statements' | 'staff' | 'approvers' | 'settings';
+type Tab = 'approvals' | 'trips' | 'claims' | 'spending' | 'statements' | 'billing' | 'staff' | 'approvers' | 'settings';
 
 const card = 'rounded-lg bg-white p-6 shadow-sm ring-1 ring-zinc-950/5 dark:bg-zinc-900 dark:ring-white/10';
 const input = 'w-full rounded-md border border-zinc-300 bg-white px-3 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-800';
@@ -163,6 +166,8 @@ export default function WorkTripsPage() {
         { id: 'claims', label: 'Claims', show: canSee },
         { id: 'spending', label: 'Spending', show: canSee },
         { id: 'statements', label: 'Statements', show: canSee },
+        // Postpaid: the account, monthly bills, paying them
+        { id: 'billing', label: 'Billing', show: !!me && (me.is_admin || me.can_view_spending) },
         { id: 'staff', label: 'Staff', show: canManage },
         { id: 'approvers', label: canManage ? 'Approvers & budgets' : 'Budgets', show: canSee },
         { id: 'settings', label: 'Settings', show: canManage },
@@ -205,7 +210,11 @@ export default function WorkTripsPage() {
                             {visible.map((t) => (
                                 <button
                                     key={t.id}
-                                    onClick={() => setTab(t.id)}
+                                    onClick={() => {
+                                        setTab(t.id);
+                                        // Fresh figures on every tab: trips, claims and bills change from the apps
+                                        qc.invalidateQueries({ predicate: (q) => String(q.queryKey[0]).startsWith('work') });
+                                    }}
                                     className={`${
                                         current === t.id
                                             ? 'border-indigo-500 text-indigo-600 dark:text-indigo-400'
@@ -235,9 +244,10 @@ export default function WorkTripsPage() {
                     </div>
                 )}
                 {current === 'trips' && <TripsTab />}
-                {current === 'claims' && <ClaimsTab />}
+                {current === 'claims' && <ClaimsTab onDone={done} onError={failed} />}
                 {current === 'spending' && <SpendingTab />}
                 {current === 'statements' && <StatementsTab />}
+                {current === 'billing' && <BillingTab onDone={done} onError={failed} />}
                 {current === 'staff' && <StaffTab onDone={done} onError={failed} />}
                 {current === 'approvers' && <ApproversTab canManage={canManage} onDone={done} onError={failed} />}
                 {current === 'settings' && (
@@ -390,6 +400,7 @@ function HireApprovals({ hires, onDone, onError }: { hires: WorkHire[] } & Handl
 }
 
 function ApprovalsTab({ trips, claims, hasHires, onDone, onError }: { trips: TripRequest[]; claims: Claim[]; hasHires: boolean } & Handlers) {
+    const qc = useQueryClient();
     const [rejecting, setRejecting] = useState<{ id: string; claim: boolean } | null>(null);
     const [reason, setReason] = useState('');
     const decide = useMutation({
@@ -409,8 +420,19 @@ function ApprovalsTab({ trips, claims, hasHires, onDone, onError }: { trips: Tri
             }
         },
         onSuccess: (_d, v) =>
-            onDone(v.approve ? (v.claim ? 'Claim approved and paid to their wallet.' : 'Trip approved. A driver is being found.') : v.claim ? 'Claim rejected.' : 'Trip declined.'),
+            onDone(
+                v.approve
+                    ? v.claim
+                        ? 'Claim approved. Reimburse them, then mark it reimbursed under Claims.'
+                        : 'Trip approved. A driver is being found.'
+                    : v.claim
+                        ? 'Claim rejected.'
+                        : 'Trip declined.',
+            ),
         onError,
+        // Whatever happened (booked, approved but not booked, or someone else decided it
+        // first), the request has left the list: refresh it so it can't be tapped again
+        onSettled: () => qc.invalidateQueries({ predicate: (q) => String(q.queryKey[0]).startsWith('work') }),
     });
 
     if (trips.length === 0 && claims.length === 0) {
@@ -573,8 +595,17 @@ function TripsTab() {
                                     {t.payment_method === 'organization' ? (
                                         <Badge color="blue">Billed</Badge>
                                     ) : (
-                                        <Badge color={t.claim_status === 'paid' ? 'green' : 'yellow'}>
-                                            Claim {t.claim_status === 'paid' ? 'paid' : 'waiting'} · {paidWithLabel(t.payment_method)}
+                                        <Badge color={!t.claim_status ? 'zinc' : (CLAIM_BADGE[t.claim_status] ?? 'zinc')}>
+                                            {!t.claim_status
+                                                ? 'Paid by staff, not claimed'
+                                                : t.claim_status === 'paid'
+                                                    ? 'Claim reimbursed'
+                                                    : t.claim_status === 'approved'
+                                                        ? 'Claim approved, to reimburse'
+                                                        : t.claim_status === 'submitted'
+                                                            ? 'Claim waiting'
+                                                            : `Claim ${t.claim_status}`}{' '}
+                                            · {paidWithLabel(t.payment_method)}
                                         </Badge>
                                     )}
                                     {t.status === 'cancelled' && <Badge color="zinc">Cancelled</Badge>}
@@ -600,15 +631,42 @@ function TripsTab() {
     );
 }
 
-const CLAIM_BADGE: Record<string, 'yellow' | 'green' | 'red' | 'zinc'> = {
+const CLAIM_BADGE: Record<string, 'yellow' | 'blue' | 'green' | 'red' | 'zinc'> = {
     submitted: 'yellow',
+    approved: 'blue',
     paid: 'green',
     rejected: 'red',
     cancelled: 'zinc',
 };
 
-function ClaimsTab() {
+const CLAIM_STATUS: Record<string, string> = {
+    submitted: 'Waiting',
+    approved: 'Approved · to reimburse',
+    paid: 'Reimbursed',
+    rejected: 'Rejected',
+    cancelled: 'Cancelled',
+};
+
+function ClaimsTab({ onDone, onError }: Handlers) {
     const [status, setStatus] = useState('');
+    const [paying, setPaying] = useState<Claim | null>(null);
+    const [method, setMethod] = useState<ReimburseMethod>('mpesa');
+    const [reference, setReference] = useState('');
+    const qc = useQueryClient();
+    const reimburse = useMutation({
+        mutationFn: (v: { id: string; method: ReimburseMethod; reference: string }) => reimburseClaim(v.id, v.method, v.reference),
+        onSuccess: () => {
+            setPaying(null);
+            onDone('Marked reimbursed. They have been told.');
+        },
+        onError,
+        onSettled: () => {
+            qc.invalidateQueries({ queryKey: ['workClaims'] });
+            qc.invalidateQueries({ queryKey: ['workTrips'] });
+            qc.invalidateQueries({ queryKey: ['workSpending'] });
+        },
+    });
+    const needsReference = method === 'mpesa' || method === 'bank';
     const { data = [], isLoading, error } = useQuery({
         queryKey: ['workClaims', status],
         queryFn: () => listClaims({ status, limit: 100 }),
@@ -620,8 +678,9 @@ function ClaimsTab() {
             <div className="mb-4 max-w-xs">
                 <select className={input} value={status} onChange={(e) => setStatus(e.target.value)}>
                     <option value="">All claims</option>
-                    <option value="submitted">Waiting</option>
-                    <option value="paid">Paid</option>
+                    <option value="submitted">Waiting for approval</option>
+                    <option value="approved">Approved · to reimburse</option>
+                    <option value="paid">Reimbursed</option>
                     <option value="rejected">Rejected</option>
                     <option value="cancelled">Cancelled</option>
                 </select>
@@ -665,8 +724,28 @@ function ClaimsTab() {
                             </td>
                             <td className="py-2 pr-4">{c.purpose}</td>
                             <td className="py-2 pr-4">
-                                <Badge color={CLAIM_BADGE[c.status] ?? 'zinc'}>{c.status}</Badge>
+                                <Badge color={CLAIM_BADGE[c.status] ?? 'zinc'}>{CLAIM_STATUS[c.status] ?? c.status}</Badge>
                                 {c.decision_note && <div className="text-xs text-zinc-500">{c.decision_note}</div>}
+                                {c.status === 'paid' && c.reimbursed_method && (
+                                    <div className="text-xs text-zinc-500">
+                                        {reimbursedLabel(c.reimbursed_method)}
+                                        {c.reimbursed_reference && ` · ${c.reimbursed_reference}`}
+                                        {c.paid_at && ` · ${when(c.paid_at)}`}
+                                        {c.reimbursed_by_name && ` · by ${c.reimbursed_by_name}`}
+                                    </div>
+                                )}
+                                {c.status === 'approved' && (
+                                    <button
+                                        className="mt-1 block text-xs font-semibold text-[#292E6F] underline hover:opacity-80 dark:text-indigo-300"
+                                        onClick={() => {
+                                            setPaying(c);
+                                            setMethod('mpesa');
+                                            setReference('');
+                                        }}
+                                    >
+                                        Mark reimbursed
+                                    </button>
+                                )}
                             </td>
                             <td className="py-2 pr-4">{c.decided_by_name ? `${c.decided_by_name}, ${when(c.decided_at)}` : '—'}</td>
                             <td className="py-2 text-right font-semibold">{kes(c.amount)}</td>
@@ -674,6 +753,55 @@ function ClaimsTab() {
                     ))}
                     </tbody>
                 </table>
+            )}
+
+            {paying && (
+                <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+                    <div className={`${card} w-full max-w-md space-y-4`}>
+                        <Heading level={2}>Mark claim {paying.claim_number} reimbursed</Heading>
+                        <Text>
+                            {paying.claimant_name} · {kes(paying.amount)}. Record how the organisation paid them back; they get a
+                            notification.
+                        </Text>
+                        <label className="block text-sm">
+                            How
+                            <select className={`${input} mt-1`} value={method} onChange={(e) => setMethod(e.target.value as ReimburseMethod)}>
+                                {REIMBURSE_METHODS.map((m) => (
+                                    <option key={m.value} value={m.value}>
+                                        {m.label}
+                                    </option>
+                                ))}
+                            </select>
+                        </label>
+                        <label className="block text-sm">
+                            {method === 'mpesa'
+                                ? 'M-Pesa code'
+                                : method === 'bank'
+                                    ? 'Bank reference'
+                                    : method === 'payroll'
+                                        ? 'Payroll reference (optional, e.g. the month)'
+                                        : 'Note (optional)'}
+                            <input
+                                className={`${input} mt-1`}
+                                maxLength={100}
+                                value={reference}
+                                onChange={(e) => setReference(e.target.value)}
+                            />
+                        </label>
+                        <div className="flex justify-end gap-2">
+                            <button className={secondary} onClick={() => setPaying(null)}>
+                                Cancel
+                            </button>
+                            <button
+                                className={primary}
+                                disabled={reimburse.isPending || (needsReference && !reference.trim())}
+                                onClick={() => reimburse.mutate({ id: paying.id, method, reference })}
+                            >
+                                {reimburse.isPending ? 'Saving…' : 'Mark reimbursed'}
+                            </button>
+                        </div>
+                    </div>
+                </div>
             )}
         </div>
     );
@@ -702,7 +830,7 @@ function SpendingTab() {
                     ))}
                 </select>
                 <Text>
-                    {totals.trips} trips · billed {kes(totals.billed)} · claims paid {kes(totals.claimed)} · total{' '}
+                    {totals.trips} trips · billed {kes(totals.billed)} · claims {kes(totals.claimed)} · total{' '}
                     <span className="font-bold">{kes(totals.billed + totals.claimed)}</span>
                 </Text>
             </div>
@@ -925,6 +1053,7 @@ function StatementsTab() {
                                                 <td className="py-2 pr-4 whitespace-nowrap">{when(t.paid_at)}</td>
                                                 <td className="py-2 pr-4">
                                                     {t.receipt_number}
+                                                    {t.kra_invoice_no != null && <span className="block text-xs text-zinc-500">KRA invoice {t.kra_invoice_no}</span>}
                                                     {t.claim_number && <span className="block text-xs text-zinc-500">claim {t.claim_number}</span>}
                                                     {t.ride_status === 'cancelled' && <span className="block text-xs text-zinc-500">cancellation fee</span>}
                                                 </td>
@@ -1186,7 +1315,7 @@ function ApproversTab({ canManage, onDone, onError }: { canManage: boolean } & H
             <div className={card}>
                 <Heading level={2}>Department budgets</Heading>
                 <Text className="mt-1">
-                    Billed trips can't take a department over its budget; claims count against it when paid.
+                    Billed trips can't take a department over its budget; claims count against it when approved.
                 </Text>
                 {canManage && (
                     <div className="mt-4 grid gap-3 sm:grid-cols-5">
@@ -1250,7 +1379,26 @@ function SettingsTab({ onDone, onError }: Handlers) {
                 <input type="checkbox" className="mt-1" checked={form.claims_enabled} onChange={(e) => set({ claims_enabled: e.target.checked })} />
                 <span>
           <span className="font-semibold">Staff can claim back trips they paid for</span>
-          <Text>Each claim carries the trip's receipt; approving it pays them from the wallet.</Text>
+          <Text>
+            Staff claim from their trip history; each claim carries the trip's receipt. Once approved, you reimburse them
+            (M-Pesa, bank, payroll or cash) and mark it reimbursed under Claims.
+          </Text>
+        </span>
+            </label>
+            <label className="flex items-start gap-3">
+                <input
+                    type="checkbox"
+                    className="mt-1"
+                    checked={form.auto_claim}
+                    disabled={!form.claims_enabled}
+                    onChange={(e) => set({ auto_claim: e.target.checked })}
+                />
+                <span>
+          <span className="font-semibold">Claim automatically</span>
+          <Text>
+            When staff pay for a work trip themselves, send the claim for approval straight away. Leave off if you give staff
+            cash ahead for some trips.
+          </Text>
         </span>
             </label>
             <label className="flex items-start gap-3">
@@ -1364,5 +1512,4 @@ function KraPinCard({ onDone, onError }: Handlers) {
         </div>
     );
 }
-
 

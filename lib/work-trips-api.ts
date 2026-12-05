@@ -42,6 +42,8 @@ export interface WorkSettings {
     auto_approve_limit: number | null;
     approval_timeout_minutes: number;
     claim_window_days: number;
+    /** File a claim by itself when staff pay a work trip themselves (off: they claim from history) */
+    auto_claim: boolean;
 }
 
 export interface Approver {
@@ -113,7 +115,7 @@ export interface Claim {
     currency: string;
     /** wallet | qr | cash */
     paid_with: string;
-    /** submitted | paid | rejected | cancelled */
+    /** submitted | approved (to reimburse) | paid (reimbursed) | rejected | cancelled */
     status: string;
     pickup_address: string | null;
     destination_address: string | null;
@@ -121,9 +123,26 @@ export interface Claim {
     decided_by_name: string | null;
     decided_at: string | null;
     decision_note: string | null;
+    approved_at: string | null;
     paid_at: string | null;
+    /** wallet | mpesa | bank | payroll | cash */
+    reimbursed_method: string | null;
+    reimbursed_reference: string | null;
+    reimbursed_by_name: string | null;
     created_at: string;
 }
+
+export type ReimburseMethod = 'mpesa' | 'bank' | 'payroll' | 'cash';
+
+export const REIMBURSE_METHODS: { value: ReimburseMethod; label: string }[] = [
+    { value: 'mpesa', label: 'M-Pesa' },
+    { value: 'bank', label: 'Bank transfer' },
+    { value: 'payroll', label: 'Payroll' },
+    { value: 'cash', label: 'Cash' },
+];
+
+export const reimbursedLabel = (method: string | null) =>
+    method === 'wallet' ? 'Kastaem wallet' : REIMBURSE_METHODS.find((m) => m.value === method)?.label ?? method ?? '';
 
 export interface Approvals {
     trips: TripRequest[];
@@ -223,6 +242,9 @@ export const decideTrip = (id: string, approve: boolean, note?: string) =>
     put<TripRequest>(`${BASE}/trip-requests/${id}/${approve ? 'approve' : 'reject'}`, { note: note?.trim() || null });
 export const decideClaim = (id: string, approve: boolean, note?: string) =>
     put<Claim>(`${BASE}/claims/${id}/${approve ? 'approve' : 'reject'}`, { note: note?.trim() || null });
+/** The organisation reimbursed an approved claim itself */
+export const reimburseClaim = (id: string, method: ReimburseMethod, reference?: string) =>
+    put<Claim>(`${BASE}/claims/${id}/reimburse`, { method, reference: reference?.trim() || null });
 
 export function listTrips(q: { department?: string; from?: string; to?: string; limit?: number; offset?: number } = {}) {
     const params = new URLSearchParams();
@@ -314,6 +336,8 @@ export interface StatementTrip {
     kind: string;
     ride_id: string;
     receipt_number: string;
+    /** The trip's KRA eTIMS invoice number, once KRA has accepted it */
+    kra_invoice_no: number | null;
     claim_number: string | null;
     paid_at: string;
     rider: string;
@@ -409,4 +433,102 @@ export const paidWithLabel = (m: string) =>
     ({ organization: 'Billed', wallet: 'Wallet', qr: 'Wallet (QR)', cash: 'Cash' } as Record<string, string>)[m] ?? m;
 
 export const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+// ============================================================================
+// Billing: postpaid organisations (Kastaem gives credit; one bill a month)
+// ============================================================================
+
+export interface BillingAccount {
+    postpaid: boolean;
+    credit_limit: number;
+    /** Completed trips not billed yet, and trips booked or under way */
+    unbilled: number;
+    /** Bills not paid yet */
+    outstanding: number;
+    used: number;
+    available: number;
+    overdue_since: string | null;
+    hold_reason: string | null;
+    payment_days: number;
+    /** Why staff can't bill trips now (null: they can) */
+    blocked: string | null;
+}
+
+export interface HowToPay {
+    paybill: string | null;
+    bank_name: string | null;
+    bank_branch: string | null;
+    bank_account_name: string | null;
+    bank_account_number: string | null;
+    grace_days: number;
+}
+
+export interface OrgBill {
+    id: string;
+    /** Also the paybill account number */
+    number: string;
+    organization_name: string | null;
+    period_start: string;
+    period_end: string;
+    trips: number;
+    amount: number;
+    paid: number;
+    credited: number;
+    balance: number;
+    status: 'issued' | 'paid';
+    due_on: string;
+    overdue: boolean;
+    issued_at: string;
+    paid_at: string | null;
+    etims_status: string | null;
+    etims_invoice_no: number | null;
+    /** An M-Pesa request is waiting on a phone */
+    mpesa_pending: boolean;
+}
+
+export interface BillTrip {
+    ride_id: string;
+    completed_at: string | null;
+    rider_name: string | null;
+    department: string | null;
+    purpose: string | null;
+    pickup_address: string | null;
+    destination_address: string | null;
+    amount: number;
+    adjusted_from: number | null;
+    adjust_reason: string | null;
+}
+
+export interface BillPayment {
+    id: string;
+    method: 'mpesa' | 'bank' | 'credit';
+    amount: number;
+    reference: string;
+    received_on: string;
+    created_at: string;
+}
+
+export interface Billing {
+    /** null: Kastaem gives this organisation no credit (trips are held from its wallet) */
+    account: BillingAccount | null;
+    how_to_pay: HowToPay;
+    bills: OrgBill[];
+    unbilled_trips: BillTrip[];
+    can_pay: boolean;
+}
+
+export const getBilling = () => get<Billing>(`${BASE}/billing`);
+
+export const getBill = (id: string) =>
+    get<{ bill: OrgBill; trips: BillTrip[]; payments: BillPayment[]; how_to_pay: HowToPay }>(`${BASE}/billing/bills/${id}`);
+
+/** An M-Pesa request on that phone for what's left on the bill */
+export const payBillMpesa = (id: string, phone_number: string) =>
+    post<{ ok: boolean; amount: number; message: string }>(`${BASE}/billing/bills/${id}/mpesa`, { phone_number });
+
+export const day = (iso: string | null | undefined) =>
+    iso ? new Date(iso.length === 10 ? `${iso}T00:00:00` : iso).toLocaleDateString('en-KE', { day: 'numeric', month: 'short', year: 'numeric' }) : '—';
+
+export const monthName = (iso: string) =>
+    new Date(`${iso}T00:00:00`).toLocaleDateString('en-KE', { month: 'long', year: 'numeric' });
 
