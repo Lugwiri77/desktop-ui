@@ -1,5 +1,3 @@
-'use client';
-
 /**
  * Which clock the organisation runs on, with a searchable list of every timezone and the
  * time it is there now.
@@ -243,7 +241,7 @@ export default function OrganizationTimezoneSetting() {
         return (
             <div className={card}>
                 <h3 className="text-base font-semibold text-zinc-950 dark:text-white mb-2">Timezone</h3>
-                <p className="text-sm text-red-700 dark:text-red-300">{error}</p>
+                <p className="text-sm text-danger-text dark:text-red-300">{error}</p>
             </div>
         );
     }
@@ -277,13 +275,13 @@ export default function OrganizationTimezoneSetting() {
             </div>
 
             {error && (
-                <div className="mb-4 rounded-lg bg-red-50 p-4 border border-red-200 dark:bg-red-950/30 dark:border-red-800">
-                    <p className="text-sm text-red-800 dark:text-red-200">{error}</p>
+                <div className="mb-4 rounded-lg bg-danger-soft p-4 border border-danger/20 dark:bg-red-950/30 dark:border-red-800">
+                    <p className="text-sm text-danger-text dark:text-red-200">{error}</p>
                 </div>
             )}
             {success && (
-                <div className="mb-4 rounded-lg bg-green-50 p-4 border border-green-200 dark:bg-green-950/30 dark:border-green-800">
-                    <p className="text-sm text-green-800 dark:text-green-200">{success}</p>
+                <div className="mb-4 rounded-lg bg-success-soft p-4 border border-success/20 dark:bg-green-950/30 dark:border-green-800">
+                    <p className="text-sm text-success dark:text-green-200">{success}</p>
                 </div>
             )}
 
@@ -303,7 +301,7 @@ export default function OrganizationTimezoneSetting() {
                         onChange={(e) => setQuery(e.target.value)}
                         placeholder="Search a city, country or offset, e.g. Kampala, Kenya, GMT+1"
                         autoComplete="off"
-                        className="mt-2 block w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-950 placeholder:text-zinc-400 focus:border-zinc-500 focus:outline-none focus:ring-2 focus:ring-zinc-500/20 dark:border-zinc-600 dark:bg-zinc-900 dark:text-white"
+                        className="mt-2 block w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-950 placeholder:text-zinc-400 focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20 dark:border-zinc-600 dark:bg-zinc-900 dark:text-white"
                     />
 
                     {computerZone && computerZone !== current.timeZone && !query && (
@@ -338,7 +336,7 @@ export default function OrganizationTimezoneSetting() {
                                         className={[
                                             'flex w-full items-center justify-between gap-3 px-3 py-2 text-left text-sm',
                                             isSelected
-                                                ? 'bg-zinc-900 text-white dark:bg-white dark:text-zinc-900'
+                                                ? 'bg-primary text-white '
                                                 : 'hover:bg-zinc-50 dark:hover:bg-zinc-800',
                                             isCurrent ? 'cursor-default opacity-60' : '',
                                         ].join(' ')}
@@ -388,3 +386,5 @@ export default function OrganizationTimezoneSetting() {
         </div>
     );
 }
+
+

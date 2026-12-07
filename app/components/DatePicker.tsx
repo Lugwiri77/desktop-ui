@@ -1,20 +1,18 @@
-'use client'
-
-import React, { useState, useRef, useEffect } from 'react'
-import clsx from 'clsx'
-
 /**
- * What this component hands to `onChange`.
+ * A date field with a calendar, in the brand theme. Values are always YYYY-MM-DD.
  *
- * It never emits a DOM event — the calendar synthesises this shape so callers can write
- * the same `e.target.value` they would for an `<input>`. A real `ChangeEvent` satisfies
- * it structurally, so handlers written against one still typecheck.
+ * `onChange` gets `{ target: { name, value } }`, the same shape as an input's event, so
+ * handlers written for an <input> work unchanged. (A real ChangeEvent satisfies it too.)
  *
- * `onChange` used to be declared as a *union* of this and `React.ChangeEvent`. Calling a
- * union of function types requires the argument to satisfy every member, so the
- * synthesised object was rejected here, and at each call site `e` could not be inferred
- * and fell back to an implicit `any` — nine errors from one declaration.
+ * Years run from minDate to maxDate when given; otherwise from 100 years back to 5 ahead,
+ * so both a date of birth and an upcoming visit can be picked. (It used to stop at this
+ * year, which made future dates impossible.)
  */
+
+import React, { useEffect, useRef, useState } from 'react'
+import clsx from 'clsx'
+import { CalendarDaysIcon, ChevronLeftIcon, ChevronRightIcon } from '@heroicons/react/16/solid'
+
 export interface DatePickerChangeEvent {
   target: { name: string; value: string }
 }
@@ -22,274 +20,199 @@ export interface DatePickerChangeEvent {
 interface DatePickerProps {
   label: string
   name: string
-  value: string // Format: YYYY-MM-DD
+  value: string // YYYY-MM-DD
   onChange: (e: DatePickerChangeEvent) => void
   required?: boolean
-  minDate?: string // Format: YYYY-MM-DD
-  maxDate?: string // Format: YYYY-MM-DD
+  minDate?: string // YYYY-MM-DD
+  maxDate?: string // YYYY-MM-DD
   className?: string
 }
 
-export function DatePicker({
-  label,
-  name,
-  value,
-  onChange,
-  required = false,
-  minDate,
-  maxDate,
-  className,
-}: DatePickerProps) {
-  const [isOpen, setIsOpen] = useState(false)
-  const [selectedDate, setSelectedDate] = useState<Date | null>(
-    value ? new Date(value) : null
-  )
-  const [viewMonth, setViewMonth] = useState(
-    selectedDate ? selectedDate.getMonth() : new Date().getMonth()
-  )
-  const [viewYear, setViewYear] = useState(
-    selectedDate ? selectedDate.getFullYear() : new Date().getFullYear()
-  )
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
+const DAYS = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa']
 
-  const containerRef = useRef<HTMLDivElement>(null)
+const pad = (n: number) => String(n).padStart(2, '0')
+const toValue = (y: number, m: number, d: number) => `${y}-${pad(m + 1)}-${pad(d)}`
 
-  // Close dropdown when clicking outside
+/** Reads YYYY-MM-DD as a local date (new Date('2026-01-05') would be UTC midnight). */
+function parse(value?: string): Date | null {
+  const m = value && /^(\d{4})-(\d{2})-(\d{2})$/.exec(value)
+  return m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : null
+}
+
+export function DatePicker({ label, name, value, onChange, required = false, minDate, maxDate, className }: DatePickerProps) {
+  const selected = parse(value)
+  const today = new Date()
+  const [open, setOpen] = useState(false)
+  const [viewMonth, setViewMonth] = useState((selected ?? today).getMonth())
+  const [viewYear, setViewYear] = useState((selected ?? today).getFullYear())
+  const ref = useRef<HTMLDivElement>(null)
+
+  // Show the chosen month when opened
   useEffect(() => {
-    const handleClickOutside = (event: MouseEvent) => {
-      if (containerRef.current && !containerRef.current.contains(event.target as Node)) {
-        setIsOpen(false)
-      }
+    if (!open) return
+    const d = parse(value) ?? new Date()
+    setViewMonth(d.getMonth())
+    setViewYear(d.getFullYear())
+  }, [open, value])
+
+  // Close on a click outside or Escape
+  useEffect(() => {
+    if (!open) return
+    const onDown = (e: MouseEvent) => ref.current && !ref.current.contains(e.target as Node) && setOpen(false)
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false)
+    document.addEventListener('mousedown', onDown)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('mousedown', onDown)
+      document.removeEventListener('keydown', onKey)
     }
+  }, [open])
 
-    document.addEventListener('mousedown', handleClickOutside)
-    return () => document.removeEventListener('mousedown', handleClickOutside)
-  }, [])
+  const firstYear = parse(minDate)?.getFullYear() ?? today.getFullYear() - 100
+  const lastYear = parse(maxDate)?.getFullYear() ?? today.getFullYear() + 5
+  const years = Array.from({ length: lastYear - firstYear + 1 }, (_, i) => lastYear - i)
 
-  const formatDisplayDate = (date: Date | null) => {
-    if (!date) return ''
-    return date.toLocaleDateString('en-US', {
-      year: 'numeric',
-      month: 'long',
-      day: 'numeric',
-    })
+  const emit = (v: string) => onChange({ target: { name, value: v } })
+  const pick = (day: number) => {
+    emit(toValue(viewYear, viewMonth, day))
+    setOpen(false)
+  }
+  const step = (by: number) => {
+    const d = new Date(viewYear, viewMonth + by, 1)
+    if (d.getFullYear() < firstYear || d.getFullYear() > lastYear) return
+    setViewMonth(d.getMonth())
+    setViewYear(d.getFullYear())
   }
 
-  const formatValueDate = (date: Date) => {
-    const year = date.getFullYear()
-    const month = String(date.getMonth() + 1).padStart(2, '0')
-    const day = String(date.getDate()).padStart(2, '0')
-    return `${year}-${month}-${day}`
-  }
-
-  const handleDateSelect = (day: number) => {
-    const newDate = new Date(viewYear, viewMonth, day)
-    setSelectedDate(newDate)
-    onChange({
-      target: {
-        name,
-        value: formatValueDate(newDate),
-      },
-    })
-    setIsOpen(false)
-  }
-
-  const handleClear = () => {
-    setSelectedDate(null)
-    onChange({
-      target: {
-        name,
-        value: '',
-      },
-    })
-    setIsOpen(false)
-  }
-
-  const getDaysInMonth = (month: number, year: number) => {
-    return new Date(year, month + 1, 0).getDate()
-  }
-
-  const getFirstDayOfMonth = (month: number, year: number) => {
-    return new Date(year, month, 1).getDay()
-  }
-
-  const generateYearOptions = () => {
-    const currentYear = new Date().getFullYear()
-    const years = []
-    for (let year = currentYear; year >= currentYear - 100; year--) {
-      years.push(year)
-    }
-    return years
-  }
-
-  const monthNames = [
-    'January',
-    'February',
-    'March',
-    'April',
-    'May',
-    'June',
-    'July',
-    'August',
-    'September',
-    'October',
-    'November',
-    'December',
-  ]
-
-  const dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
-
-  const renderCalendar = () => {
-    const daysInMonth = getDaysInMonth(viewMonth, viewYear)
-    const firstDay = getFirstDayOfMonth(viewMonth, viewYear)
-    const days = []
-
-    // Empty cells for days before the first day of month
-    for (let i = 0; i < firstDay; i++) {
-      days.push(<div key={`empty-${i}`} className="p-2" />)
-    }
-
-    // Days of the month
-    for (let day = 1; day <= daysInMonth; day++) {
-      const isSelected =
-        selectedDate &&
-        selectedDate.getDate() === day &&
-        selectedDate.getMonth() === viewMonth &&
-        selectedDate.getFullYear() === viewYear
-
-      const date = new Date(viewYear, viewMonth, day)
-      const dateStr = formatValueDate(date)
-
-      let isDisabled = false
-      if (minDate && dateStr < minDate) isDisabled = true
-      if (maxDate && dateStr > maxDate) isDisabled = true
-
-      days.push(
-        <button
-          key={day}
-          type="button"
-          onClick={() => !isDisabled && handleDateSelect(day)}
-          disabled={isDisabled}
-          className={clsx(
-            'p-2 text-sm rounded-md hover:bg-gray-100 transition-colors',
-            {
-              'bg-blue-600 text-white hover:bg-blue-700': isSelected,
-              'text-gray-900': !isSelected && !isDisabled,
-              'text-gray-400 cursor-not-allowed': isDisabled,
-            }
-          )}
-        >
-          {day}
-        </button>
-      )
-    }
-
-    return days
-  }
+  const daysInMonth = new Date(viewYear, viewMonth + 1, 0).getDate()
+  const leading = new Date(viewYear, viewMonth, 1).getDay()
+  const todayValue = toValue(today.getFullYear(), today.getMonth(), today.getDate())
 
   return (
-    <div ref={containerRef} className={clsx('relative', className)}>
-      <label htmlFor={name} className="block text-sm font-medium text-gray-700 mb-1">
-        {label}
-        {required && <span className="text-red-500 ml-1">*</span>}
-      </label>
+      <div ref={ref} className={clsx('relative', className)}>
+        <label htmlFor={name} className="mb-2 block text-sm/6 font-medium text-ink">
+          {label}
+          {required && <span className="ml-0.5 text-danger">*</span>}
+        </label>
 
-      <button
-        type="button"
-        onClick={() => setIsOpen(!isOpen)}
-        className={clsx(
-          'w-full px-3 py-2 text-left border rounded-md shadow-sm',
-          'focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500',
-          'hover:border-gray-400 transition-colors',
-          {
-            'border-gray-300': !isOpen,
-            'border-blue-500 ring-2 ring-blue-500': isOpen,
-          }
+        <button
+            id={name}
+            type="button"
+            onClick={() => setOpen((o) => !o)}
+            aria-haspopup="dialog"
+            aria-expanded={open}
+            className={clsx(
+                'flex w-full items-center justify-between gap-2 rounded-lg border bg-white px-3 py-1.5 text-left text-sm/6 shadow-sm transition-colors',
+                open ? 'border-primary ring-2 ring-primary/20' : 'border-zinc-950/10 hover:border-zinc-950/20',
+            )}
+        >
+        <span className={selected ? 'text-ink' : 'text-ink-faint'}>
+          {selected ? selected.toLocaleDateString('en-KE', { day: 'numeric', month: 'long', year: 'numeric' }) : 'Choose a date'}
+        </span>
+          <CalendarDaysIcon className="size-4 shrink-0 text-ink-faint" />
+        </button>
+        {/* Lets a surrounding <form> enforce `required` */}
+        {required && <input tabIndex={-1} aria-hidden="true" className="sr-only" name={name} value={value} required readOnly />}
+
+        {open && (
+            <div role="dialog" aria-label={label} className="absolute z-50 mt-2 w-80 rounded-xl bg-white p-3 shadow-lift ring-1 ring-zinc-950/10">
+              <div className="flex items-center gap-1">
+                <button type="button" onClick={() => step(-1)} className="rounded-md p-1.5 text-ink-muted hover:bg-primary-soft hover:text-primary" aria-label="Previous month">
+                  <ChevronLeftIcon className="size-4" />
+                </button>
+                <select
+                    value={viewMonth}
+                    onChange={(e) => setViewMonth(Number(e.target.value))}
+                    className="flex-1 rounded-md border-0 bg-transparent py-1 text-center text-sm font-semibold text-ink hover:bg-primary-soft focus:ring-2 focus:ring-primary/30"
+                    aria-label="Month"
+                >
+                  {MONTHS.map((m, i) => (
+                      <option key={m} value={i}>
+                        {m}
+                      </option>
+                  ))}
+                </select>
+                <select
+                    value={viewYear}
+                    onChange={(e) => setViewYear(Number(e.target.value))}
+                    className="rounded-md border-0 bg-transparent py-1 text-sm font-semibold text-ink hover:bg-primary-soft focus:ring-2 focus:ring-primary/30"
+                    aria-label="Year"
+                >
+                  {years.map((y) => (
+                      <option key={y} value={y}>
+                        {y}
+                      </option>
+                  ))}
+                </select>
+                <button type="button" onClick={() => step(1)} className="rounded-md p-1.5 text-ink-muted hover:bg-primary-soft hover:text-primary" aria-label="Next month">
+                  <ChevronRightIcon className="size-4" />
+                </button>
+              </div>
+
+              <div className="mt-3 grid grid-cols-7 gap-1 text-center">
+                {DAYS.map((d) => (
+                    <div key={d} className="py-1 text-xs font-medium text-ink-faint">
+                      {d}
+                    </div>
+                ))}
+                {Array.from({ length: leading }, (_, i) => (
+                    <div key={`blank-${i}`} />
+                ))}
+                {Array.from({ length: daysInMonth }, (_, i) => {
+                  const day = i + 1
+                  const v = toValue(viewYear, viewMonth, day)
+                  const disabled = (!!minDate && v < minDate) || (!!maxDate && v > maxDate)
+                  const isSelected = v === value
+                  return (
+                      <button
+                          key={day}
+                          type="button"
+                          disabled={disabled}
+                          onClick={() => pick(day)}
+                          className={clsx(
+                              'rounded-lg py-1.5 text-sm tabular-nums transition-colors',
+                              isSelected
+                                  ? 'bg-primary font-semibold text-white'
+                                  : disabled
+                                      ? 'cursor-not-allowed text-zinc-300'
+                                      : v === todayValue
+                                          ? 'font-semibold text-primary ring-1 ring-primary/30 hover:bg-primary-soft'
+                                          : 'text-ink hover:bg-primary-soft',
+                          )}
+                      >
+                        {day}
+                      </button>
+                  )
+                })}
+              </div>
+
+              <div className="mt-3 flex items-center justify-between border-t border-line-soft pt-3">
+                <button
+                    type="button"
+                    onClick={() => {
+                      emit('')
+                      setOpen(false)
+                    }}
+                    className="rounded-md px-2 py-1 text-sm text-ink-muted hover:bg-zinc-100"
+                >
+                  Clear
+                </button>
+                <button
+                    type="button"
+                    disabled={(!!minDate && todayValue < minDate) || (!!maxDate && todayValue > maxDate)}
+                    onClick={() => {
+                      emit(todayValue)
+                      setOpen(false)
+                    }}
+                    className="rounded-md px-2 py-1 text-sm font-medium text-primary hover:bg-primary-soft disabled:opacity-40"
+                >
+                  Today
+                </button>
+              </div>
+            </div>
         )}
-      >
-        <div className="flex items-center justify-between">
-          <span className={clsx('text-sm', { 'text-gray-400': !selectedDate })}>
-            {selectedDate ? formatDisplayDate(selectedDate) : 'Select date'}
-          </span>
-          <svg
-            className="h-5 w-5 text-gray-400"
-            fill="none"
-            stroke="currentColor"
-            viewBox="0 0 24 24"
-          >
-            <path
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              strokeWidth="2"
-              d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"
-            />
-          </svg>
-        </div>
-      </button>
-
-      {isOpen && (
-        <div className="absolute z-50 mt-2 w-80 bg-white border border-gray-200 rounded-lg shadow-lg">
-          {/* Month and Year Selectors */}
-          <div className="p-3 border-b border-gray-200 bg-gray-50">
-            <div className="flex gap-2">
-              <select
-                value={viewMonth}
-                onChange={(e) => setViewMonth(Number(e.target.value))}
-                className="flex-1 px-2 py-1 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
-              >
-                {monthNames.map((month, index) => (
-                  <option key={month} value={index}>
-                    {month}
-                  </option>
-                ))}
-              </select>
-              <select
-                value={viewYear}
-                onChange={(e) => setViewYear(Number(e.target.value))}
-                className="flex-1 px-2 py-1 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
-              >
-                {generateYearOptions().map((year) => (
-                  <option key={year} value={year}>
-                    {year}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
-
-          {/* Calendar Grid */}
-          <div className="p-3">
-            {/* Day names header */}
-            <div className="grid grid-cols-7 gap-1 mb-2">
-              {dayNames.map((day) => (
-                <div key={day} className="text-center text-xs font-semibold text-gray-600 p-2">
-                  {day}
-                </div>
-              ))}
-            </div>
-
-            {/* Calendar days */}
-            <div className="grid grid-cols-7 gap-1">{renderCalendar()}</div>
-          </div>
-
-          {/* Footer with Clear button */}
-          <div className="p-3 border-t border-gray-200 bg-gray-50 flex justify-between">
-            <button
-              type="button"
-              onClick={handleClear}
-              className="px-3 py-1 text-sm text-gray-700 hover:text-gray-900 hover:bg-gray-100 rounded-md transition-colors"
-            >
-              Clear
-            </button>
-            <button
-              type="button"
-              onClick={() => setIsOpen(false)}
-              className="px-3 py-1 text-sm bg-blue-600 text-white rounded-md hover:bg-blue-700 transition-colors"
-            >
-              Done
-            </button>
-          </div>
-        </div>
-      )}
-    </div>
+      </div>
   )
 }
+

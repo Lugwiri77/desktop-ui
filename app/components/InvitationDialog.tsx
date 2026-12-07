@@ -1,57 +1,57 @@
-'use client';
+/** Invite one person (a tenant, student, guardian, …) to register on the Kastaem app. */
 
-import { useState } from 'react';
-import { Dialog, DialogActions, DialogBody, DialogDescription, DialogTitle } from './dialog';
-import { Button } from './button';
-import { Input } from './input';
-import { Field, Label } from './fieldset';
-import { Checkbox, CheckboxField } from './checkbox';
-import { Text } from './text';
-import { createInvitation, type CreateInvitationInput, type InviteeType } from '@/lib/invitation-api';
-import { EnvelopeIcon, DevicePhoneMobileIcon, CheckCircleIcon, XCircleIcon } from '@heroicons/react/20/solid';
+import { useState } from 'react'
+import { toast } from 'sonner'
+import { CheckCircleIcon, ClipboardDocumentIcon, DevicePhoneMobileIcon, EnvelopeIcon } from '@heroicons/react/16/solid'
+import { createInvitation, type CreateInvitationInput, type InviteeType } from '@/lib/invitation-api'
+import { Button } from './button'
+import { Checkbox, CheckboxField } from './checkbox'
+import { Dialog, DialogActions, DialogBody, DialogDescription, DialogTitle } from './dialog'
+import { Description, Field, Label } from './fieldset'
+import { Input } from './input'
+import { Textarea } from './textarea'
+import { Notice } from './kastaem-kit'
 
 interface InvitationDialogProps {
-  isOpen: boolean;
-  onClose: () => void;
-  organizationType: 'business' | 'institution';
-  organizationId: string;
-  inviteeType: InviteeType;
-  inviteeId: string;
-  inviteeTableName: string;
-  inviteeName: string;
-  inviteeEmail?: string;
-  inviteePhone: string;
-  onSuccess?: () => void;
+  isOpen: boolean
+  onClose: () => void
+  organizationType: 'business' | 'institution'
+  organizationId: string
+  inviteeType: InviteeType
+  inviteeId: string
+  inviteeTableName: string
+  inviteeName: string
+  inviteeEmail?: string
+  inviteePhone: string
+  onSuccess?: () => void
 }
 
 export function InvitationDialog({
-  isOpen,
-  onClose,
-  organizationType,
-  organizationId,
-  inviteeType,
-  inviteeId,
-  inviteeTableName,
-  inviteeName,
-  inviteeEmail,
-  inviteePhone,
-  onSuccess,
-}: InvitationDialogProps) {
-  const [loading, setLoading] = useState(false);
-  const [success, setSuccess] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [registrationUrl, setRegistrationUrl] = useState<string | null>(null);
+                                   isOpen,
+                                   onClose,
+                                   organizationType,
+                                   organizationId,
+                                   inviteeType,
+                                   inviteeId,
+                                   inviteeTableName,
+                                   inviteeName,
+                                   inviteeEmail,
+                                   inviteePhone,
+                                   onSuccess,
+                                 }: InvitationDialogProps) {
+  const [sending, setSending] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [registrationUrl, setRegistrationUrl] = useState<string | null>(null)
+  const [sent, setSent] = useState(false)
 
-  // Form state
-  const [sendEmail, setSendEmail] = useState(!!inviteeEmail);
-  const [sendSms, setSendSms] = useState(true);
-  const [customMessage, setCustomMessage] = useState('');
-  const [validForDays, setValidForDays] = useState(7);
+  const [sendEmail, setSendEmail] = useState(!!inviteeEmail)
+  const [sendSms, setSendSms] = useState(true)
+  const [customMessage, setCustomMessage] = useState('')
+  const [validForDays, setValidForDays] = useState(7)
 
-  const handleSendInvitation = async () => {
-    setLoading(true);
-    setError(null);
-
+  const send = async () => {
+    setSending(true)
+    setError(null)
     try {
       const input: CreateInvitationInput = {
         organizationType,
@@ -64,211 +64,139 @@ export function InvitationDialog({
         inviteePhone,
         sendEmail,
         sendSms,
-        customMessage: customMessage || undefined,
+        customMessage: customMessage.trim() || undefined,
         validForDays,
         preferredLanguage: 'en',
-      };
-
-      const result = await createInvitation(input);
-
-      setSuccess(true);
-      setRegistrationUrl(result.registrationUrl);
-
-      if (onSuccess) {
-        onSuccess();
       }
+      const result = await createInvitation(input)
+      setRegistrationUrl(result.registrationUrl)
+      setSent(true)
+      onSuccess?.()
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to send invitation');
+      setError(err instanceof Error ? err.message : 'The invitation wasn’t sent.')
     } finally {
-      setLoading(false);
+      setSending(false)
     }
-  };
+  }
 
-  const handleClose = () => {
-    setSuccess(false);
-    setError(null);
-    setRegistrationUrl(null);
-    setCustomMessage('');
-    onClose();
-  };
+  const close = () => {
+    setSent(false)
+    setError(null)
+    setRegistrationUrl(null)
+    setCustomMessage('')
+    onClose()
+  }
 
-  const copyToClipboard = (text: string) => {
-    navigator.clipboard.writeText(text);
-  };
+  const copy = async () => {
+    if (!registrationUrl) return
+    try {
+      await navigator.clipboard.writeText(registrationUrl)
+      toast.success('Link copied.')
+    } catch {
+      toast.error('Couldn’t copy. Select the link and copy it instead.')
+    }
+  }
+
+  const via = sendEmail && sendSms ? 'email and SMS' : sendEmail ? 'email' : 'SMS'
 
   return (
-    <Dialog open={isOpen} onClose={handleClose} size="3xl">
-      <DialogTitle>
-        {success ? 'Invitation Sent Successfully' : `Invite ${inviteeName} to Mobile App`}
-      </DialogTitle>
+      <Dialog open={isOpen} onClose={close} size="xl">
+        <DialogTitle>{sent ? 'Invitation sent' : `Invite ${inviteeName} to the app`}</DialogTitle>
+        {!sent && <DialogDescription>They get a link to download Kastaem and register, with their details filled in.</DialogDescription>}
 
-      {!success ? (
-        <>
-          <DialogDescription>
-            Send an invitation to <strong>{inviteeName}</strong> to download and register on the mobile app.
-          </DialogDescription>
-
-          <DialogBody>
-            <div className="space-y-6">
-              {/* Contact Information Display */}
-              <div className="rounded-lg bg-gray-50 p-4 space-y-2">
-                <div className="flex items-center gap-2">
-                  <EnvelopeIcon className="h-5 w-5 text-gray-400" />
-                  <Text className="text-sm">
-                    Email: <strong>{inviteeEmail || 'Not provided'}</strong>
-                  </Text>
+        <DialogBody className="space-y-6">
+          {sent ? (
+              <>
+                <div className="flex items-start gap-3 rounded-xl bg-success-soft p-4 ring-1 ring-success/15">
+                  <CheckCircleIcon className="mt-0.5 size-5 shrink-0 text-success" />
+                  <p className="text-sm text-ink">
+                    <strong>{inviteeName}</strong> will get the invitation by {via}. Once they register, their account is linked to this record.
+                  </p>
                 </div>
-                <div className="flex items-center gap-2">
-                  <DevicePhoneMobileIcon className="h-5 w-5 text-gray-400" />
-                  <Text className="text-sm">
-                    Phone: <strong>{inviteePhone}</strong>
-                  </Text>
-                </div>
-              </div>
-
-              {/* Delivery Options */}
-              <div className="space-y-4">
-                <Text className="text-sm font-medium text-gray-700">Delivery Method</Text>
-                <CheckboxField>
-                  <Checkbox
-                    name="sendEmail"
-                    checked={sendEmail}
-                    onChange={setSendEmail}
-                    disabled={!inviteeEmail}
-                  />
-                  <Label>
-                    Send via Email
-                    {!inviteeEmail && (
-                      <span className="text-sm text-gray-500"> (No email provided)</span>
-                    )}
-                  </Label>
-                </CheckboxField>
-
-                <CheckboxField>
-                  <Checkbox
-                    name="sendSms"
-                    checked={sendSms}
-                    onChange={setSendSms}
-                  />
-                  <Label>Send via SMS</Label>
-                </CheckboxField>
-              </div>
-
-              {/* Custom Message */}
-              <Field>
-                <Label>Custom Message (Optional)</Label>
-                <Input
-                  name="customMessage"
-                  value={customMessage}
-                  onChange={(e) => setCustomMessage(e.target.value)}
-                  placeholder="Add a personal message to the invitation..."
-                />
-              </Field>
-
-              {/* Valid For Days */}
-              <Field>
-                <Label>Valid For (Days)</Label>
-                <Input
-                  type="number"
-                  name="validForDays"
-                  value={validForDays}
-                  onChange={(e) => setValidForDays(parseInt(e.target.value) || 7)}
-                  min="1"
-                  max="30"
-                />
-                <Text className="text-sm text-gray-500 mt-1">
-                  Invitation will expire after {validForDays} {validForDays === 1 ? 'day' : 'days'}
-                </Text>
-              </Field>
-
-              {/* Error Message */}
-              {error && (
-                <div className="rounded-lg bg-red-50 p-4 flex items-start gap-3">
-                  <XCircleIcon className="h-5 w-5 text-red-500 mt-0.5 flex-shrink-0" />
-                  <Text className="text-sm text-red-700">{error}</Text>
-                </div>
-              )}
-            </div>
-          </DialogBody>
-
-          <DialogActions>
-            <Button onClick={handleClose} plain>
-              Cancel
-            </Button>
-            <Button
-              onClick={handleSendInvitation}
-              disabled={loading || (!sendEmail && !sendSms)}
-            >
-              {loading ? 'Sending...' : 'Send Invitation'}
-            </Button>
-          </DialogActions>
-        </>
-      ) : (
-        <>
-          <DialogBody>
-            <div className="space-y-6">
-              {/* Success Message */}
-              <div className="rounded-lg bg-green-50 p-6 flex items-start gap-4">
-                <CheckCircleIcon className="h-8 w-8 text-green-500 flex-shrink-0" />
-                <div className="flex-1">
-                  <Text className="text-lg font-semibold text-green-900 mb-2">
-                    Invitation Sent!
-                  </Text>
-                  <Text className="text-sm text-green-700">
-                    {inviteeName} will receive the invitation via{' '}
-                    {sendEmail && sendSms
-                      ? 'email and SMS'
-                      : sendEmail
-                      ? 'email'
-                      : 'SMS'}
-                    .
-                  </Text>
-                </div>
-              </div>
-
-              {/* Registration URL */}
-              {registrationUrl && (
-                <Field>
-                  <Label>Registration Link</Label>
-                  <div className="flex gap-2">
-                    <Input
-                      value={registrationUrl}
-                      readOnly
-                      className="flex-1 font-mono text-sm"
-                    />
-                    <Button
-                      plain
-                      onClick={() => copyToClipboard(registrationUrl)}
-                    >
-                      Copy
-                    </Button>
+                {registrationUrl && (
+                    <Field>
+                      <Label>Registration link</Label>
+                      <Description>To share yourself, if you need to.</Description>
+                      <div className="mt-3 flex gap-2">
+                        <Input value={registrationUrl} readOnly className="flex-1 font-mono" aria-label="Registration link" />
+                        <Button outline onClick={copy}>
+                          <ClipboardDocumentIcon data-slot="icon" className="size-4" />
+                          Copy
+                        </Button>
+                      </div>
+                    </Field>
+                )}
+              </>
+          ) : (
+              <>
+                <dl className="space-y-2 rounded-xl bg-canvas p-4 text-sm ring-1 ring-line-soft">
+                  <div className="flex items-center gap-2">
+                    <EnvelopeIcon className="size-4 shrink-0 text-ink-faint" />
+                    <dt className="sr-only">Email</dt>
+                    <dd className={inviteeEmail ? 'text-ink' : 'text-ink-faint'}>{inviteeEmail || 'No email on record'}</dd>
                   </div>
-                  <Text className="text-sm text-gray-500 mt-1">
-                    You can also share this link manually if needed.
-                  </Text>
+                  <div className="flex items-center gap-2">
+                    <DevicePhoneMobileIcon className="size-4 shrink-0 text-ink-faint" />
+                    <dt className="sr-only">Phone</dt>
+                    <dd className="text-ink">{inviteePhone}</dd>
+                  </div>
+                </dl>
+
+                <fieldset className="space-y-3">
+                  <legend className="text-sm font-medium text-ink">Send by</legend>
+                  <CheckboxField>
+                    <Checkbox color="blue" checked={sendSms} onChange={setSendSms} />
+                    <Label>SMS</Label>
+                  </CheckboxField>
+                  <CheckboxField disabled={!inviteeEmail}>
+                    <Checkbox color="blue" checked={sendEmail} onChange={setSendEmail} />
+                    <Label>Email{!inviteeEmail && <span className="text-ink-faint"> (no email on record)</span>}</Label>
+                  </CheckboxField>
+                </fieldset>
+
+                <Field>
+                  <Label>Your message (optional)</Label>
+                  <Textarea rows={2} value={customMessage} onChange={(e) => setCustomMessage(e.target.value)} placeholder="A line from you, added to the invitation" />
                 </Field>
-              )}
 
-              {/* Next Steps */}
-              <div className="rounded-lg border border-gray-200 p-4 space-y-2">
-                <Text className="font-semibold">Next Steps:</Text>
-                <ul className="list-disc list-inside space-y-1 text-sm text-gray-600">
-                  <li>{inviteeName} will receive an invitation with app download links</li>
-                  <li>They can download the app from App Store or Play Store</li>
-                  <li>The registration link will pre-fill their information</li>
-                  <li>Once registered, they'll be automatically linked to their account</li>
-                </ul>
-              </div>
-            </div>
-          </DialogBody>
+                <Field>
+                  <Label>Link works for</Label>
+                  <div className="mt-3 flex items-center gap-3">
+                    <Input
+                        type="number"
+                        min={1}
+                        max={30}
+                        value={validForDays}
+                        onChange={(e) => setValidForDays(Math.min(30, Math.max(1, parseInt(e.target.value) || 7)))}
+                        className="w-24"
+                        aria-label="Days"
+                    />
+                    <span className="text-sm text-ink-muted">{validForDays === 1 ? 'day' : 'days'}</span>
+                  </div>
+                </Field>
 
-          <DialogActions>
-            <Button onClick={handleClose}>
-              Close
-            </Button>
-          </DialogActions>
-        </>
-      )}
-    </Dialog>
-  );
+                {error && <Notice tone="error">{error}</Notice>}
+              </>
+          )}
+        </DialogBody>
+
+        <DialogActions>
+          {sent ? (
+              <Button className="btn-primary" onClick={close}>
+                Done
+              </Button>
+          ) : (
+              <>
+                <Button plain onClick={close}>
+                  Cancel
+                </Button>
+                <Button className="btn-primary" onClick={send} disabled={sending || (!sendEmail && !sendSms)}>
+                  {sending ? 'Sending…' : 'Send invitation'}
+                </Button>
+              </>
+          )}
+        </DialogActions>
+      </Dialog>
+  )
 }
+

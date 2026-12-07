@@ -1,5 +1,3 @@
-'use client';
-
 /**
  * Buying tickets (§19).
  *
@@ -35,9 +33,9 @@ import {
 } from '@/lib/ticketing-api';
 
 export default function BuyTicketsDialog({
-  event,
-  onClose,
-}: {
+                                           event,
+                                           onClose,
+                                         }: {
   event: TicketingEvent | null;
   onClose: () => void;
 }) {
@@ -49,11 +47,11 @@ export default function BuyTicketsDialog({
 
   const tiers = event?.ticketTypes ?? [];
   const selected: TicketType | null =
-    tiers.find((t) => t.id === tierId) ?? tiers.find((t) => t.onSale) ?? null;
+      tiers.find((t) => t.id === tierId) ?? tiers.find((t) => t.onSale) ?? null;
 
   const maxAllowed = selected
-    ? Math.max(1, Math.min(selected.maxPerBuyer, selected.quantityAvailable))
-    : 1;
+      ? Math.max(1, Math.min(selected.maxPerBuyer, selected.quantityAvailable))
+      : 1;
 
   /**
    * What this will cost, from the server.
@@ -71,11 +69,11 @@ export default function BuyTicketsDialog({
 
   const purchase = useMutation({
     mutationFn: () =>
-      buyTickets({
-        ticketTypeId: selected!.id,
-        quantity,
-        holderNames: holderNames.filter((n) => n.trim().length > 0),
-      }),
+        buyTickets({
+          ticketTypeId: selected!.id,
+          quantity,
+          holderNames: holderNames.filter((n) => n.trim().length > 0),
+        }),
     onSuccess: (outcome) => {
       setResult({ ok: outcome.success, message: outcome.message });
       if (outcome.success) {
@@ -88,7 +86,7 @@ export default function BuyTicketsDialog({
       }
     },
     onError: (err: any) =>
-      setResult({ ok: false, message: err?.message || 'The purchase did not go through.' }),
+        setResult({ ok: false, message: err?.message || 'The purchase did not go through.' }),
   });
 
   const close = () => {
@@ -104,168 +102,171 @@ export default function BuyTicketsDialog({
   if (!event) return null;
 
   return (
-    <Dialog open={!!event} onClose={close} size="xl">
-      <DialogTitle>{event.title}</DialogTitle>
+      <Dialog open={!!event} onClose={close} size="xl">
+        <DialogTitle>{event.title}</DialogTitle>
 
-      <DialogBody>
-        <p className="mb-4 text-sm text-zinc-500 dark:text-zinc-400">
-          {formatEventWhen(event.startsAt)}
-          {event.venueName ? ` · ${event.venueName}` : ''}
-        </p>
-
-        {result && (
-          <div
-            className={[
-              'mb-4 rounded-md px-3 py-2 text-sm',
-              result.ok
-                ? 'bg-green-50 text-green-800 dark:bg-green-950/40 dark:text-green-200'
-                : 'bg-red-50 text-red-700 dark:bg-red-950/40 dark:text-red-300',
-            ].join(' ')}
-          >
-            {result.message}
-          </div>
-        )}
-
-        {result?.ok ? (
-          <p className="text-sm text-zinc-600 dark:text-zinc-300">
-            Your tickets are under <span className="font-medium">My tickets</span>, each with
-            its own code for the door.
+        <DialogBody>
+          <p className="mb-4 text-sm text-zinc-500 dark:text-zinc-400">
+            {formatEventWhen(event.startsAt)}
+            {event.venueName ? ` · ${event.venueName}` : ''}
           </p>
-        ) : nothingOnSale ? (
-          <p className="text-sm text-zinc-600 dark:text-zinc-300">
-            Nothing is on sale for this event at the moment.
-          </p>
-        ) : (
-          <div className="space-y-4">
-            <div className="space-y-2">
-              {tiers.map((tier) => {
-                const reason = tierUnavailableReason(tier);
-                const isSelected = selected?.id === tier.id;
-                return (
-                  <button
-                    key={tier.id}
-                    type="button"
-                    disabled={!!reason}
-                    onClick={() => {
-                      setTierId(tier.id);
-                      setQuantity(1);
-                      setHolderNames([]);
-                    }}
-                    className={[
-                      'flex w-full items-center justify-between gap-4 rounded-lg border p-3 text-left transition',
-                      isSelected
-                        ? 'border-blue-500 bg-blue-50 dark:border-blue-400 dark:bg-blue-950/30'
-                        : 'border-zinc-200 hover:border-zinc-300 dark:border-zinc-700',
-                      reason ? 'cursor-not-allowed opacity-60' : '',
-                    ].join(' ')}
-                  >
+
+          {result && (
+              <div
+                  className={[
+                    'mb-4 rounded-md px-3 py-2 text-sm',
+                    result.ok
+                        ? 'bg-success-soft text-success dark:bg-green-950/40 dark:text-green-200'
+                        : 'bg-danger-soft text-danger-text dark:bg-red-950/40 dark:text-red-300',
+                  ].join(' ')}
+              >
+                {result.message}
+              </div>
+          )}
+
+          {result?.ok ? (
+              <p className="text-sm text-zinc-600 dark:text-zinc-300">
+                Your tickets are under <span className="font-medium">My tickets</span>, each with
+                its own code for the door.
+              </p>
+          ) : nothingOnSale ? (
+              <p className="text-sm text-zinc-600 dark:text-zinc-300">
+                Nothing is on sale for this event at the moment.
+              </p>
+          ) : (
+              <div className="space-y-4">
+                <div className="space-y-2">
+                  {tiers.map((tier) => {
+                    const reason = tierUnavailableReason(tier);
+                    const isSelected = selected?.id === tier.id;
+                    return (
+                        <button
+                            key={tier.id}
+                            type="button"
+                            disabled={!!reason}
+                            onClick={() => {
+                              setTierId(tier.id);
+                              setQuantity(1);
+                              setHolderNames([]);
+                            }}
+                            className={[
+                              'flex w-full items-center justify-between gap-4 rounded-lg border p-3 text-left transition',
+                              isSelected
+                                  ? 'border-blue-500 bg-blue-50 dark:border-blue-400 dark:bg-blue-950/30'
+                                  : 'border-zinc-200 hover:border-zinc-300 dark:border-zinc-700',
+                              reason ? 'cursor-not-allowed opacity-60' : '',
+                            ].join(' ')}
+                        >
                     <span>
                       <span className="block text-sm font-medium text-zinc-900 dark:text-white">
                         {tier.name}
                       </span>
                       {tier.description && (
-                        <span className="block text-xs text-zinc-500">{tier.description}</span>
+                          <span className="block text-xs text-zinc-500">{tier.description}</span>
                       )}
                       <span className="block text-xs text-zinc-500">
                         {reason ?? `${tier.quantityAvailable} left`}
                       </span>
                     </span>
-                    <span className="text-sm font-semibold text-zinc-900 dark:text-white">
+                          <span className="text-sm font-semibold text-zinc-900 dark:text-white">
                       {formatKes(tier.priceKes)}
                     </span>
-                  </button>
-                );
-              })}
-            </div>
+                        </button>
+                    );
+                  })}
+                </div>
 
-            {selected && (
-              <>
-                <Field>
-                  <Label>How many</Label>
-                  <Description>
-                    Up to {maxAllowed} on this tier.
-                  </Description>
-                  <Input
-                    type="number"
-                    min={1}
-                    max={maxAllowed}
-                    value={quantity}
-                    onChange={(e) => {
-                      const next = Math.max(
-                        1,
-                        Math.min(maxAllowed, parseInt(e.target.value, 10) || 1)
-                      );
-                      setQuantity(next);
-                      setHolderNames((names) => names.slice(0, next));
-                    }}
-                  />
-                </Field>
-
-                {quantity > 1 && (
-                  <Field>
-                    <Label>Who they are for</Label>
-                    <Description>
-                      Optional — leave blank and a name can be taken at the door. Naming
-                      somebody with a Kastaem account puts the ticket in their own app.
-                    </Description>
-                    <div className="mt-2 space-y-2">
-                      {Array.from({ length: quantity }).map((_, index) => (
+                {selected && (
+                    <>
+                      <Field>
+                        <Label>How many</Label>
+                        <Description>
+                          Up to {maxAllowed} on this tier.
+                        </Description>
                         <Input
-                          key={index}
-                          value={holderNames[index] ?? ''}
-                          placeholder={index === 0 ? 'You' : `Guest ${index + 1}`}
-                          onChange={(e) => {
-                            const next = [...holderNames];
-                            next[index] = e.target.value;
-                            setHolderNames(next);
-                          }}
+                            type="number"
+                            min={1}
+                            max={maxAllowed}
+                            value={quantity}
+                            onChange={(e) => {
+                              const next = Math.max(
+                                  1,
+                                  Math.min(maxAllowed, parseInt(e.target.value, 10) || 1)
+                              );
+                              setQuantity(next);
+                              setHolderNames((names) => names.slice(0, next));
+                            }}
                         />
-                      ))}
-                    </div>
-                  </Field>
-                )}
+                      </Field>
 
-                <div className="rounded-md border border-zinc-200 p-3 text-sm dark:border-zinc-700">
-                  <div className="flex items-center justify-between">
+                      {quantity > 1 && (
+                          <Field>
+                            <Label>Who they are for</Label>
+                            <Description>
+                              Optional — leave blank and a name can be taken at the door. Naming
+                              somebody with a Kastaem account puts the ticket in their own app.
+                            </Description>
+                            <div className="mt-2 space-y-2">
+                              {Array.from({ length: quantity }).map((_, index) => (
+                                  <Input
+                                      key={index}
+                                      value={holderNames[index] ?? ''}
+                                      placeholder={index === 0 ? 'You' : `Guest ${index + 1}`}
+                                      onChange={(e) => {
+                                        const next = [...holderNames];
+                                        next[index] = e.target.value;
+                                        setHolderNames(next);
+                                      }}
+                                  />
+                              ))}
+                            </div>
+                          </Field>
+                      )}
+
+                      <div className="rounded-md border border-zinc-200 p-3 text-sm dark:border-zinc-700">
+                        <div className="flex items-center justify-between">
                     <span className="text-zinc-600 dark:text-zinc-300">
                       {quantity} × {selected.name}
                     </span>
-                    <span className="font-semibold text-zinc-900 dark:text-white">
+                          <span className="font-semibold text-zinc-900 dark:text-white">
                       {breakdown ? formatKes(breakdown.buyerPaysKes) : '…'}
                     </span>
-                  </div>
-                  {breakdown && breakdown.commissionBorneBy === 'buyer' && (
-                    <p className="mt-1 text-xs text-zinc-500">
-                      Includes a {parseFloat(breakdown.commissionPercent)}% service fee of{' '}
-                      {formatKes(breakdown.commissionKes)}.
-                    </p>
-                  )}
-                  <p className="mt-2 flex items-center gap-1.5 text-xs text-zinc-500">
-                    <Wallet className="size-3.5" />
-                    Paid from your Kastaem wallet. Top it up under Wallet if the balance is
-                    short.
-                  </p>
-                </div>
-              </>
-            )}
-          </div>
-        )}
-      </DialogBody>
+                        </div>
+                        {breakdown && breakdown.commissionBorneBy === 'buyer' && (
+                            <p className="mt-1 text-xs text-zinc-500">
+                              Includes a {parseFloat(breakdown.commissionPercent)}% service fee of{' '}
+                              {formatKes(breakdown.commissionKes)}.
+                            </p>
+                        )}
+                        <p className="mt-2 flex items-center gap-1.5 text-xs text-zinc-500">
+                          <Wallet className="size-3.5" />
+                          Paid from your Kastaem wallet. Top it up under Wallet if the balance is
+                          short.
+                        </p>
+                      </div>
+                    </>
+                )}
+              </div>
+          )}
+        </DialogBody>
 
-      <DialogActions>
-        <Button plain onClick={close}>
-          {result?.ok ? 'Done' : 'Cancel'}
-        </Button>
-        {!result?.ok && !nothingOnSale && (
-          <Button
-            disabled={!selected || purchase.isPending}
-            onClick={() => purchase.mutate()}
-          >
-            {purchase.isPending && <Loader2 className="size-4 animate-spin" />}
-            Pay {breakdown ? formatKes(breakdown.buyerPaysKes) : ''}
+        <DialogActions>
+          <Button plain onClick={close}>
+            {result?.ok ? 'Done' : 'Cancel'}
           </Button>
-        )}
-      </DialogActions>
-    </Dialog>
+          {!result?.ok && !nothingOnSale && (
+              <Button
+                  disabled={!selected || purchase.isPending}
+                  onClick={() => purchase.mutate()}
+              >
+                {purchase.isPending && <Loader2 className="size-4 animate-spin" />}
+                Pay {breakdown ? formatKes(breakdown.buyerPaysKes) : ''}
+              </Button>
+          )}
+        </DialogActions>
+      </Dialog>
   );
 }
+
+
+

@@ -1,961 +1,526 @@
-'use client';
+'use client'
 
-import { useEffect, useState } from 'react';
-import { useRouter } from 'next/navigation';
-import { ApplicationLayout } from '../components/application-layout';
-import { Heading } from '../components/heading';
-import { Text } from '../components/text';
-import { Button } from '../components/button';
-import { Field, Label, Description } from '../components/fieldset';
-import { Input } from '../components/input';
-import { Select } from '../components/select';
-import { Radio, RadioField, RadioGroup } from '../components/radio';
-import { isAuthenticated, get, put, post } from '@/lib/api';
-import { graphql } from '@/lib/graphql';
-import {
-  loadUserInfo,
-  isAdministrator,
-  getUserRoleDisplayName,
-  isEducationInstitution,
-  UserInfo,
-  AccountType,
-} from '@/lib/roles';
-import { createLayoutUserInfo } from '@/lib/layout-utils';
-import dynamic from 'next/dynamic';
+/**
+ * Settings: administrators of business and institution accounts only.
+ *
+ *   Where data lives    database strategy, the organisation's own database, migration
+ *   Own file storage    an S3 bucket for meeting recordings
+ *   Timezone            the clock the gate and bookings run on
+ *   Features            visit requests, appointments, ticketing
+ *   Visitor OTP         whether the gate texts visitors a code
+ *   School settings     educational institutions only
+ */
 
-import OwnFileStorageSettings from '../components/OwnFileStorageSettings';
-import OrganizationFeaturesSettings from '../components/OrganizationFeaturesSettings';
+import { useCallback, useEffect, useState } from 'react'
+import dynamic from 'next/dynamic'
+import { ArrowPathIcon, CircleStackIcon } from '@heroicons/react/16/solid'
+import { get, put, post } from '@/lib/api'
+import { graphql } from '@/lib/graphql'
+import { isAdministrator, isEducationInstitution, AccountType, UserInfo } from '@/lib/roles'
+import { Alert, AlertActions, AlertDescription, AlertTitle } from '../components/alert'
+import { Button } from '../components/button'
+import { Description, Field, Label } from '../components/fieldset'
+import { Input } from '../components/input'
+import { Radio, RadioField, RadioGroup } from '../components/radio'
+import { Select } from '../components/select'
+import { DesktopPage } from '../components/desktop-page'
+import { LoadingRows, Notice, PageHeader, Panel } from '../components/kastaem-kit'
+import OwnFileStorageSettings from '../components/OwnFileStorageSettings'
+import OrganizationFeaturesSettings from '../components/OrganizationFeaturesSettings'
 import OrganizationTimezoneSetting from './org/OrganizationTimezoneSetting'
 
-// Dynamically import InstitutionSettingsSection to avoid SSR issues with Material-UI
-const InstitutionSettingsSection = dynamic(
-    () => import('../components/institution/InstitutionSettingsSection'),
-    { ssr: false }
-);
+// Client-only: it uses browser-only components
+const InstitutionSettingsSection = dynamic(() => import('../components/institution/InstitutionSettingsSection'), { ssr: false })
 
-type DatabaseStrategy = 'kastaem_only' | 'own_db_only' | 'dual_db';
+type DatabaseStrategy = 'kastaem_only' | 'own_db_only' | 'dual_db'
+
+const STRATEGY: Record<DatabaseStrategy, { label: string; text: string }> = {
+  kastaem_only: { label: 'Kastaem’s database (default)', text: 'Your data is kept in Kastaem’s cloud database, with backups. Right for most organisations.' },
+  own_db_only: { label: 'Your own database only', text: 'Your data is kept only in a database you run. You have full control, and full responsibility.' },
+  dual_db: { label: 'Your database, backed up to Kastaem', text: 'Your data is kept in your database and copied to Kastaem’s as a backup.' },
+}
 
 interface DatabaseConfig {
-  database_strategy: DatabaseStrategy;
-  own_database_type?: string;
-  own_database_host?: string;
-  own_database_port?: number;
-  own_database_name?: string;
-  own_database_username?: string;
-  database_connection_status?: string;
-  last_database_connection_test?: string;
-  database_connection_error?: string;
-  is_using_default_strategy: boolean;
+  database_strategy: DatabaseStrategy
+  own_database_type?: string
+  own_database_host?: string
+  own_database_port?: number
+  own_database_name?: string
+  own_database_username?: string
+  database_connection_status?: string
+  is_using_default_strategy: boolean
 }
 
 interface QueryMetrics {
-  strategy: string;
-  total_queries: number;
-  total_duration_ms: number;
-  avg_duration_ms: number;
-  min_duration_ms: number;
-  max_duration_ms: number;
-  error_count: number;
-  last_updated: string;
+  total_queries: number
+  avg_duration_ms: number
+  min_duration_ms: number
+  max_duration_ms: number
+  error_count: number
 }
 
 interface StorageStats {
-  organization_id: string;
-  total_size_bytes: number;
-  total_files: number;
-  last_checked: string;
-}
-
-interface DatabaseConfigResponse {
-  status: string;
-  message: string;
-  data: DatabaseConfig;
+  total_size_bytes: number
+  total_files: number
+  last_checked: string
 }
 
 interface OtpSettings {
-  requireVisitorOtp: boolean;
-  otpExpiryMinutes: number;
-  otpDigitLength: number;
+  requireVisitorOtp: boolean
+  otpExpiryMinutes: number
+  otpDigitLength: number
 }
+
+const message = (e: unknown, fallback: string) => (e instanceof Error && e.message) || fallback
+const when = (iso: string) => new Date(iso).toLocaleString('en-KE', { dateStyle: 'medium', timeStyle: 'short' })
+const size = (bytes: number) => (bytes >= 1024 ** 3 ? `${(bytes / 1024 ** 3).toFixed(2)} GB` : `${Math.round(bytes / 1024 ** 2)} MB`)
 
 export default function SettingsPage() {
-  const router = useRouter();
-  const [userInfo, setUserInfo] = useState<UserInfo | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
-  const [testing, setTesting] = useState(false);
-  const [error, setError] = useState('');
-  const [success, setSuccess] = useState('');
+  return (
+      <DesktopPage allow={(u) => isAdministrator(u.userRole) && u.accountType !== AccountType.Personal}>
+        {(user) => <Settings user={user} />}
+      </DesktopPage>
+  )
+}
 
-  const [databaseStrategy, setDatabaseStrategy] = useState<DatabaseStrategy>('kastaem_only');
-  const [databaseType, setDatabaseType] = useState('postgresql');
-  const [databaseHost, setDatabaseHost] = useState('');
-  const [databasePort, setDatabasePort] = useState('5432');
-  const [databaseName, setDatabaseName] = useState('');
-  const [databaseUsername, setDatabaseUsername] = useState('');
-  const [databasePassword, setDatabasePassword] = useState('');
-  const [connectionStatus, setConnectionStatus] = useState<string>('');
-  const [isUsingDefault, setIsUsingDefault] = useState(true);
-  const [metrics, setMetrics] = useState<Record<string, QueryMetrics>>({});
-  const [migrating, setMigrating] = useState(false);
-  const [originalStrategy, setOriginalStrategy] = useState<DatabaseStrategy>('kastaem_only');
-  const [storageStats, setStorageStats] = useState<StorageStats | null>(null);
-  const [cleaningUp, setCleaningUp] = useState(false);
-  const [needsMigration, setNeedsMigration] = useState(false);
-  const [migrationSource, setMigrationSource] = useState<DatabaseStrategy>('kastaem_only');
+function Settings({ user }: { user: UserInfo }) {
+  return (
+      <div className="space-y-8">
+        <PageHeader title="Settings" description="How your organisation is set up on Kastaem." />
+        <DatabaseSettings />
+        <OwnFileStorageSettings />
+        {/* Timezone before the visit rules: they all run on this clock */}
+        <OrganizationTimezoneSetting />
+        <OrganizationFeaturesSettings />
+        <OtpSettingsPanel />
+        {isEducationInstitution(user.accountType, user.organizationType) && (
+            <InstitutionSettingsSection
+                institutionId={user.organizationId || ''}
+                organizationType={user.organizationType}
+                educationalInstitutionSubcategory={user.educationalInstitutionSubcategory}
+            />
+        )}
+      </div>
+  )
+}
 
-  // OTP Settings state
-  const [otpSettings, setOtpSettings] = useState<OtpSettings>({
-    requireVisitorOtp: false,
-    otpExpiryMinutes: 10,
-    otpDigitLength: 6,
-  });
-  const [otpLoading, setOtpLoading] = useState(false);
-  const [otpSaving, setOtpSaving] = useState(false);
-  const [otpError, setOtpError] = useState('');
-  const [otpSuccess, setOtpSuccess] = useState('');
+// ==================== Where data lives ====================
 
-  useEffect(() => {
-    if (!isAuthenticated()) {
-      router.push('/login');
-      return;
-    }
+function DatabaseSettings() {
+  const [loading, setLoading] = useState(true)
+  const [saving, setSaving] = useState(false)
+  const [testing, setTesting] = useState(false)
+  const [migrating, setMigrating] = useState(false)
+  const [cleaning, setCleaning] = useState(false)
+  const [confirmMigrate, setConfirmMigrate] = useState(false)
+  const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null)
 
-    const info = loadUserInfo();
-    if (!info) {
-      router.push('/login');
-      return;
-    }
+  const [strategy, setStrategy] = useState<DatabaseStrategy>('kastaem_only')
+  const [saved, setSaved] = useState<DatabaseStrategy>('kastaem_only')
+  const [isDefault, setIsDefault] = useState(true)
+  const [db, setDb] = useState({ type: 'postgresql', host: '', port: '5432', name: '', username: '', password: '' })
+  const [status, setStatus] = useState('not_configured')
+  /** Set after saving a new strategy: the existing data still has to be moved */
+  const [migrateFrom, setMigrateFrom] = useState<DatabaseStrategy | null>(null)
+  const [metrics, setMetrics] = useState<Record<string, QueryMetrics>>({})
+  const [storage, setStorage] = useState<StorageStats | null>(null)
 
-    // Only administrators can access settings
-    // Personal accounts cannot configure database settings
-    if (!isAdministrator(info.userRole) || info.accountType === AccountType.Personal) {
-      router.push('/dashboard');
-      return;
-    }
-
-    setUserInfo(info);
-    fetchDatabaseConfig();
-    fetchMetrics();
-    fetchOtpSettings();
-  }, [router]);
-
-  // Fetch storage stats when configuration changes
-  useEffect(() => {
-    if (!isUsingDefault) {
-      fetchStorageStats();
-    }
-  }, [isUsingDefault, databaseStrategy]);
-
-  const fetchDatabaseConfig = async () => {
+  const load = useCallback(async () => {
+    setLoading(true)
     try {
-      setLoading(true);
-      const response = await get<DatabaseConfigResponse>('/auth/organization/database-settings');
-      const config = response.data;
-
-      setDatabaseStrategy(config.database_strategy);
-      setOriginalStrategy(config.database_strategy);
-      setDatabaseType(config.own_database_type || 'postgresql');
-      setDatabaseHost(config.own_database_host || '');
-      setDatabasePort(String(config.own_database_port || 5432));
-      setDatabaseName(config.own_database_name || '');
-      setDatabaseUsername(config.own_database_username || '');
-      setConnectionStatus(config.database_connection_status || 'not_configured');
-      setIsUsingDefault(config.is_using_default_strategy);
-    } catch (err: any) {
-      console.error('Error fetching database config:', err);
-      setError('Failed to load database configuration. Please try again.');
+      const { data: c } = await get<{ data: DatabaseConfig }>('/auth/organization/database-settings')
+      setStrategy(c.database_strategy)
+      setSaved(c.database_strategy)
+      setIsDefault(c.is_using_default_strategy)
+      setStatus(c.database_connection_status || 'not_configured')
+      setDb({
+        type: c.own_database_type || 'postgresql',
+        host: c.own_database_host || '',
+        port: String(c.own_database_port || 5432),
+        name: c.own_database_name || '',
+        username: c.own_database_username || '',
+        password: '',
+      })
+    } catch (e) {
+      setNotice({ ok: false, text: message(e, 'Couldn’t load the database settings.') })
     } finally {
-      setLoading(false);
+      setLoading(false)
     }
-  };
+    // Figures are a nice-to-have: failures are ignored
+    get<{ data: Record<string, QueryMetrics> }>('/auth/organization/query-metrics')
+        .then((r) => setMetrics(r.data || {}))
+        .catch(() => undefined)
+  }, [])
 
-  const fetchMetrics = async () => {
-    try {
-      const response = await get<{ status: string; data: Record<string, QueryMetrics> }>('/auth/organization/query-metrics');
-      setMetrics(response.data || {});
-    } catch (err: any) {
-      console.error('Error fetching metrics:', err);
-      // Don't show error for metrics, it's not critical
-    }
-  };
+  useEffect(() => {
+    void load()
+  }, [load])
 
-  const fetchStorageStats = async () => {
-    // Only fetch storage stats if not using default configuration
-    if (isUsingDefault) return;
+  useEffect(() => {
+    if (isDefault) return setStorage(null)
+    get<{ data: StorageStats }>('/auth/organization/storage-stats')
+        .then((r) => setStorage(r.data))
+        .catch(() => undefined)
+  }, [isDefault])
 
-    try {
-      const response = await get<{ status: string; data: StorageStats }>('/auth/organization/storage-stats');
-      setStorageStats(response.data);
-    } catch (err: any) {
-      console.error('Error fetching storage stats:', err);
-      // Don't show error for storage stats, it's not critical
-    }
-  };
+  const own = strategy !== 'kastaem_only'
+  const set = (k: keyof typeof db) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setDb((d) => ({ ...d, [k]: e.target.value }))
 
-  const handleTestConnection = async () => {
-    setError('');
-    setSuccess('');
-    setTesting(true);
-
+  const test = async () => {
+    setTesting(true)
+    setNotice(null)
     try {
       await post('/auth/organization/test-database-connection', {
-        database_type: databaseType,
-        host: databaseHost,
-        port: parseInt(databasePort),
-        database: databaseName,
-        username: databaseUsername,
-        password: databasePassword || undefined,
-      });
-
-      setSuccess('Database connection test successful!');
-      setConnectionStatus('connected');
-    } catch (err: any) {
-      setError(err.message || 'Database connection test failed. Please check your credentials.');
-      setConnectionStatus('failed');
+        database_type: db.type,
+        host: db.host,
+        port: parseInt(db.port, 10),
+        database: db.name,
+        username: db.username,
+        password: db.password || undefined,
+      })
+      setStatus('connected')
+      setNotice({ ok: true, text: 'Connected to your database.' })
+    } catch (e) {
+      setStatus('failed')
+      setNotice({ ok: false, text: message(e, 'Couldn’t connect. Check the details and the password.') })
     } finally {
-      setTesting(false);
+      setTesting(false)
     }
-  };
-
-  const handleMigrate = async () => {
-    const confirmMsg = `Are you sure you want to migrate data from ${migrationSource} to ${databaseStrategy}? This may take some time.`;
-
-    if (!window.confirm(confirmMsg)) {
-      return;
-    }
-
-    setMigrating(true);
-    setError('');
-    setSuccess('');
-
-    try {
-      const response = await post<{ status: string; message: string; details: any }>('/auth/organization/migrate-data', {
-        source_strategy: migrationSource,
-        target_strategy: databaseStrategy,
-      });
-
-      const details = response.details;
-      const successMsg = `Migration completed! Tables: ${details.tables_migrated.join(', ')}, Rows: ${details.total_rows_copied}, Duration: ${details.duration_seconds.toFixed(2)}s`;
-      setSuccess(successMsg);
-
-      // Clear migration flag after successful migration
-      setNeedsMigration(false);
-      fetchDatabaseConfig();
-    } catch (err: any) {
-      console.error('Migration error:', err);
-      setError(err.message || 'Migration failed. Please try again.');
-    } finally {
-      setMigrating(false);
-    }
-  };
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError('');
-    setSuccess('');
-    setSaving(true);
-
-    try {
-      await put('/auth/organization/database-settings', {
-        database_strategy: databaseStrategy,
-        own_database_type: databaseType,
-        own_database_host: databaseHost,
-        own_database_port: parseInt(databasePort),
-        own_database_name: databaseName,
-        own_database_username: databaseUsername,
-        own_database_password: databasePassword || undefined,
-      });
-
-      // Mark that migration is needed if strategy changed
-      if (originalStrategy !== databaseStrategy) {
-        setNeedsMigration(true);
-        setMigrationSource(originalStrategy);
-        const successMsg = 'Database configuration updated successfully! Click "Migrate Data" below to transfer your existing data.';
-        setSuccess(successMsg);
-        setOriginalStrategy(databaseStrategy); // Update original to current
-        // Don't fetch config again as it would reset our migration state
-        fetchMetrics();
-      } else {
-        setSuccess('Database configuration updated successfully!');
-        setOriginalStrategy(databaseStrategy); // Update original to current
-        fetchDatabaseConfig();
-        fetchMetrics();
-      }
-
-      setDatabasePassword(''); // Clear password field after saving
-    } catch (err: any) {
-      setError(err.message || 'Failed to update database configuration. Please try again.');
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const handleCleanupTempFiles = async () => {
-    setCleaningUp(true);
-    setError('');
-    setSuccess('');
-
-    try {
-      const response = await post<{ status: string; message: string; files_deleted: number }>(
-          '/auth/organization/cleanup-temp-files',
-          { older_than_hours: 24 }
-      );
-
-      setSuccess(`${response.message} - ${response.files_deleted} files removed.`);
-      // Refresh storage stats after cleanup
-      fetchStorageStats();
-    } catch (err: any) {
-      setError(err.message || 'Failed to cleanup temporary files.');
-    } finally {
-      setCleaningUp(false);
-    }
-  };
-
-  const fetchOtpSettings = async () => {
-    try {
-      setOtpLoading(true);
-      const data = await graphql<{ organizationOtpSettings: OtpSettings }>(`
-        query {
-          organizationOtpSettings {
-            requireVisitorOtp
-            otpExpiryMinutes
-            otpDigitLength
-          }
-        }
-      `);
-      setOtpSettings(data.organizationOtpSettings);
-    } catch (err: any) {
-      console.error('Failed to fetch OTP settings:', err);
-      setOtpError(err.message || 'Failed to load OTP settings');
-    } finally {
-      setOtpLoading(false);
-    }
-  };
-
-  const handleOtpSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setOtpError('');
-    setOtpSuccess('');
-    setOtpSaving(true);
-
-    try {
-      await graphql<{ updateOtpSettings: boolean }>(`
-        mutation($input: UpdateOtpSettingsInput!) {
-          updateOtpSettings(input: $input)
-        }
-      `, {
-        input: {
-          requireVisitorOtp: otpSettings.requireVisitorOtp,
-          otpExpiryMinutes: otpSettings.otpExpiryMinutes,
-          otpDigitLength: otpSettings.otpDigitLength,
-        },
-      });
-
-      setOtpSuccess('OTP settings updated successfully!');
-    } catch (err: any) {
-      setOtpError(err.message || 'Failed to update OTP settings');
-    } finally {
-      setOtpSaving(false);
-    }
-  };
-
-  const handleLogout = async () => {
-    localStorage.clear();
-    router.push('/login');
-  };
-
-  if (!userInfo || loading) {
-    return (
-        <div className="flex items-center justify-center min-h-screen">
-          <div className="text-gray-600">Loading...</div>
-        </div>
-    );
   }
 
-  const isAdmin = isAdministrator(userInfo.userRole);
-  const roleDisplayName = getUserRoleDisplayName(userInfo.userRole);
+  const save = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setSaving(true)
+    setNotice(null)
+    try {
+      await put('/auth/organization/database-settings', {
+        database_strategy: strategy,
+        own_database_type: db.type,
+        own_database_host: db.host,
+        own_database_port: parseInt(db.port, 10),
+        own_database_name: db.name,
+        own_database_username: db.username,
+        own_database_password: db.password || undefined,
+      })
+      setDb((d) => ({ ...d, password: '' }))
+      if (strategy !== saved) {
+        setMigrateFrom(saved)
+        setSaved(strategy)
+        setNotice({ ok: true, text: 'Saved. Now move your existing data across with “Move my data”.' })
+      } else {
+        setNotice({ ok: true, text: 'Saved.' })
+        void load()
+      }
+    } catch (e) {
+      setNotice({ ok: false, text: message(e, 'Couldn’t save the database settings.') })
+    } finally {
+      setSaving(false)
+    }
+  }
 
-  // Create layout user info with all required fields including subcategories
-  const layoutUserInfo = createLayoutUserInfo(userInfo);
+  const migrate = async () => {
+    if (!migrateFrom) return
+    setConfirmMigrate(false)
+    setMigrating(true)
+    setNotice(null)
+    try {
+      const r = await post<{ details: { tables_migrated: string[]; total_rows_copied: number; duration_seconds: number } }>(
+          '/auth/organization/migrate-data',
+          { source_strategy: migrateFrom, target_strategy: strategy },
+      )
+      const d = r.details
+      setNotice({
+        ok: true,
+        text: `Moved ${d.total_rows_copied.toLocaleString()} rows from ${d.tables_migrated.length} tables in ${d.duration_seconds.toFixed(1)} s.`,
+      })
+      setMigrateFrom(null)
+      void load()
+    } catch (e) {
+      setNotice({ ok: false, text: message(e, 'The data wasn’t moved. Nothing was changed; you can try again.') })
+    } finally {
+      setMigrating(false)
+    }
+  }
 
-  const showDatabaseFields = databaseStrategy !== 'kastaem_only';
-  const strategyChanged = databaseStrategy !== originalStrategy;
+  const cleanUp = async () => {
+    setCleaning(true)
+    setNotice(null)
+    try {
+      const r = await post<{ message: string; files_deleted: number }>('/auth/organization/cleanup-temp-files', { older_than_hours: 24 })
+      setNotice({ ok: true, text: `${r.message} ${r.files_deleted} files removed.` })
+      get<{ data: StorageStats }>('/auth/organization/storage-stats')
+          .then((s) => setStorage(s.data))
+          .catch(() => undefined)
+    } catch (e) {
+      setNotice({ ok: false, text: message(e, 'Temporary files weren’t cleared.') })
+    } finally {
+      setCleaning(false)
+    }
+  }
+
+  if (loading) {
+    return (
+        <Panel title="Where your data lives">
+          <LoadingRows />
+        </Panel>
+    )
+  }
 
   return (
-      <ApplicationLayout
-          userInfo={layoutUserInfo}
-          onLogout={handleLogout}
-          roleDisplayName={roleDisplayName}
-          isAdmin={isAdmin}
-      >
-        <div className="max-w-4xl space-y-6">
-          <div>
-            <Heading>Settings</Heading>
-            <Text className="mt-2">Configure your organization settings and preferences</Text>
-          </div>
-
-          {/* Default Configuration Badge */}
-          {isUsingDefault && (
-              <div className="rounded-lg bg-blue-50 p-4 border-2 border-blue-200 dark:bg-blue-950/30 dark:border-blue-800">
-                <div className="flex items-start gap-3">
-                  <div className="flex-shrink-0 mt-0.5">
-                    <svg className="h-6 w-6 text-blue-600 dark:text-blue-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
-                    </svg>
-                  </div>
-                  <div className="flex-1">
-                    <h4 className="text-sm font-semibold text-blue-900 dark:text-blue-100 mb-1">
-                      ✓ Using Default Configuration
-                    </h4>
-                    <p className="text-sm text-blue-800 dark:text-blue-200">
-                      You are currently using the default Kastaem database. All your data is securely stored in our cloud infrastructure with automatic backups and high availability. You can configure your own database below if needed.
-                    </p>
-                  </div>
-                </div>
-              </div>
+      <Panel title="Where your data lives">
+        <form onSubmit={save} className="space-y-6">
+          {notice && (
+              <Notice tone={notice.ok ? 'success' : 'error'} onDismiss={() => setNotice(null)}>
+                {notice.text}
+              </Notice>
           )}
 
-          {/* Query Performance Metrics */}
-          {Object.keys(metrics).length > 0 && (
-              <div className="rounded-lg bg-white p-6 shadow-sm ring-1 ring-zinc-950/5 dark:bg-zinc-900 dark:ring-white/10">
-                <h3 className="text-base font-semibold text-zinc-950 dark:text-white mb-4">
-                  Query Performance Metrics
-                </h3>
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                  {Object.entries(metrics).map(([strategy, metric]) => (
-                      <div key={strategy} className="rounded-lg bg-zinc-50 p-4 dark:bg-zinc-800">
-                        <div className="text-sm font-medium text-zinc-600 dark:text-zinc-400 mb-2">
-                          {strategy.replace(/([A-Z])/g, ' $1').trim()}
-                        </div>
-                        <div className="text-2xl font-bold text-zinc-900 dark:text-white mb-2">
-                          {metric.total_queries.toLocaleString()}
-                        </div>
-                        <div className="text-xs text-zinc-500 dark:text-zinc-400 space-y-1">
-                          <div>Avg: {metric.avg_duration_ms.toFixed(2)}ms</div>
-                          <div>Min/Max: {metric.min_duration_ms}ms / {metric.max_duration_ms}ms</div>
-                          <div>Errors: {metric.error_count}</div>
-                        </div>
-                      </div>
-                  ))}
+          <RadioGroup value={strategy} onChange={(v) => setStrategy(v as DatabaseStrategy)}>
+            {(Object.keys(STRATEGY) as DatabaseStrategy[]).map((s) => (
+                <RadioField key={s}>
+                  <Radio value={s} color="blue" />
+                  <Label>{STRATEGY[s].label}</Label>
+                  <Description>{STRATEGY[s].text}</Description>
+                </RadioField>
+            ))}
+          </RadioGroup>
+
+          {own && (
+              <div className="space-y-5 rounded-xl bg-canvas p-5 ring-1 ring-line-soft">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="eyebrow">Your database</p>
+                  <span className="flex items-center gap-1.5 text-xs font-medium">
+                <span
+                    className={
+                      status === 'connected' ? 'size-2 rounded-full bg-success' : status === 'failed' ? 'size-2 rounded-full bg-danger' : 'size-2 rounded-full bg-zinc-300'
+                    }
+                />
+                <span className={status === 'connected' ? 'text-success' : status === 'failed' ? 'text-danger' : 'text-ink-faint'}>
+                  {status === 'connected' ? 'Connected' : status === 'failed' ? 'Couldn’t connect' : 'Not checked yet'}
+                </span>
+              </span>
                 </div>
-              </div>
-          )}
-
-          {/* Storage Statistics */}
-          {!isUsingDefault && storageStats && (
-              <div className="rounded-lg bg-white p-6 shadow-sm ring-1 ring-zinc-950/5 dark:bg-zinc-900 dark:ring-white/10">
-                <div className="flex items-center justify-between mb-4">
-                  <h3 className="text-base font-semibold text-zinc-950 dark:text-white">
-                    Storage Statistics
-                  </h3>
-                  <Button
-                      type="button"
-                      onClick={handleCleanupTempFiles}
-                      disabled={cleaningUp}
-                      className="text-sm bg-zinc-600 hover:bg-zinc-700"
-                  >
-                    {cleaningUp ? 'Cleaning...' : 'Cleanup Temp Files (24h+)'}
-                  </Button>
-                </div>
-
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                  <div className="rounded-lg bg-gradient-to-br from-blue-50 to-blue-100 dark:from-blue-950/30 dark:to-blue-900/30 p-4 border border-blue-200 dark:border-blue-800">
-                    <div className="text-sm font-medium text-blue-900 dark:text-blue-100 mb-2">
-                      Total Files
-                    </div>
-                    <div className="text-3xl font-bold text-blue-950 dark:text-blue-50">
-                      {storageStats.total_files.toLocaleString()}
-                    </div>
-                    <div className="text-xs text-blue-700 dark:text-blue-300 mt-1">
-                      Across all directories
-                    </div>
-                  </div>
-
-                  <div className="rounded-lg bg-gradient-to-br from-green-50 to-green-100 dark:from-green-950/30 dark:to-green-900/30 p-4 border border-green-200 dark:border-green-800">
-                    <div className="text-sm font-medium text-green-900 dark:text-green-100 mb-2">
-                      Total Size
-                    </div>
-                    <div className="text-3xl font-bold text-green-950 dark:text-green-50">
-                      {(storageStats.total_size_bytes / (1024 * 1024 * 1024)).toFixed(2)} GB
-                    </div>
-                    <div className="text-xs text-green-700 dark:text-green-300 mt-1">
-                      {(storageStats.total_size_bytes / (1024 * 1024)).toFixed(0)} MB
-                    </div>
-                  </div>
-
-                  <div className="rounded-lg bg-gradient-to-br from-purple-50 to-purple-100 dark:from-purple-950/30 dark:to-purple-900/30 p-4 border border-purple-200 dark:border-purple-800">
-                    <div className="text-sm font-medium text-purple-900 dark:text-purple-100 mb-2">
-                      Last Checked
-                    </div>
-                    <div className="text-lg font-semibold text-purple-950 dark:text-purple-50">
-                      {new Date(storageStats.last_checked).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short', hour12: true })}
-                    </div>
-                    <div className="text-xs text-purple-700 dark:text-purple-300 mt-1">
-                      Organization: {storageStats.organization_id.substring(0, 8)}...
-                    </div>
-                  </div>
-                </div>
-
-                <div className="mt-4 pt-4 border-t border-zinc-200 dark:border-zinc-700">
-                  <div className="text-xs text-zinc-500 dark:text-zinc-400">
-                    <strong>Note:</strong> Storage statistics include profile pictures, documents (PDF, DOCX, Excel), videos, QR codes, chat media, and all other uploaded files in your organization-specific storage.
-                  </div>
-                </div>
-              </div>
-          )}
-
-          {/* An organisation's own object storage (§17.11).
-            Placed here on purpose: the page already lets an administrator say "we keep
-            our own data" through database strategy, and reports on the files we hold
-            above. This is the third piece of the same intention, so it belongs in the
-            same visit rather than on a screen of its own.
-            Unlike Storage Statistics it is not gated on `!isUsingDefault` — an
-            organisation on kastaem_only may still want its interview recordings in its
-            own bucket, and those are two separate decisions. */}
-          {isAdmin && <OwnFileStorageSettings />}
-
-          {error && (
-              <div className="rounded-lg bg-red-50 p-4 text-sm text-red-800 dark:bg-red-950 dark:text-red-200">
-                <strong>Error:</strong> {error}
-              </div>
-          )}
-
-          {success && (
-              <div className="rounded-lg bg-green-50 p-4 text-sm text-green-800 dark:bg-green-950 dark:text-green-200">
-                <strong>Success:</strong> {success}
-              </div>
-          )}
-
-          <form onSubmit={handleSubmit} className="space-y-8">
-            {/* Database Configuration Section */}
-            <div className="rounded-lg bg-white p-6 shadow-sm ring-1 ring-zinc-950/5 dark:bg-zinc-900 dark:ring-white/10">
-              <h3 className="text-base font-semibold text-zinc-950 dark:text-white mb-4">
-                Database Configuration
-              </h3>
-              <p className="text-sm text-zinc-500 dark:text-zinc-400 mb-6">
-                Choose how and where your organization's data is stored. Only administrators of business and institution accounts can configure this.
-              </p>
-
-              <div className="space-y-6">
-                <Field>
-                  <Label>Database Storage Strategy</Label>
-                  <Description>
-                    Select where you want to store your organization's data
-                  </Description>
-                  <RadioGroup value={databaseStrategy} onChange={(value) => setDatabaseStrategy(value as DatabaseStrategy)} className="mt-3">
-                    <RadioField>
-                      <Radio value="kastaem_only" />
-                      <Label>Kastaem Database Only (Default)</Label>
-                      <Description>
-                        All your data is securely stored in Kastaem's cloud database. Recommended for most users.
-                      </Description>
-                    </RadioField>
-
-                    <RadioField>
-                      <Radio value="own_db_only" />
-                      <Label>Your Own Database Only</Label>
-                      <Description>
-                        All your data is stored exclusively in your own database. You have full control over your data.
-                      </Description>
-                    </RadioField>
-
-                    <RadioField>
-                      <Radio value="dual_db" />
-                      <Label>Dual Database (Your DB + Kastaem Backup)</Label>
-                      <Description>
-                        Data is stored in your database with automatic backup to Kastaem's cloud. Best of both worlds.
-                      </Description>
-                    </RadioField>
-                  </RadioGroup>
-                </Field>
-
-                {showDatabaseFields && (
-                    <>
-                      <div className="border-t border-zinc-200 dark:border-zinc-700 pt-6">
-                        <h4 className="text-sm font-semibold text-zinc-950 dark:text-white mb-4">
-                          Your Database Connection Details
-                        </h4>
-
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                          <Field>
-                            <Label>Database Type</Label>
-                            <Select
-                                value={databaseType}
-                                onChange={(e) => setDatabaseType(e.target.value)}
-                                required
-                            >
-                              <option value="postgresql">PostgreSQL</option>
-                              <option value="mysql">MySQL</option>
-                              <option value="mongodb">MongoDB</option>
-                              <option value="mariadb">MariaDB</option>
-                            </Select>
-                          </Field>
-
-                          <Field>
-                            <Label>Database Host</Label>
-                            <Input
-                                type="text"
-                                value={databaseHost}
-                                onChange={(e) => setDatabaseHost(e.target.value)}
-                                placeholder="localhost or db.example.com"
-                                required={showDatabaseFields}
-                            />
-                          </Field>
-
-                          <Field>
-                            <Label>Database Port</Label>
-                            <Input
-                                type="number"
-                                value={databasePort}
-                                onChange={(e) => setDatabasePort(e.target.value)}
-                                placeholder="5432"
-                                required={showDatabaseFields}
-                            />
-                          </Field>
-
-                          <Field>
-                            <Label>Database Name</Label>
-                            <Input
-                                type="text"
-                                value={databaseName}
-                                onChange={(e) => setDatabaseName(e.target.value)}
-                                placeholder="my_organization_db"
-                                required={showDatabaseFields}
-                            />
-                          </Field>
-
-                          <Field>
-                            <Label>Database Username</Label>
-                            <Input
-                                type="text"
-                                value={databaseUsername}
-                                onChange={(e) => setDatabaseUsername(e.target.value)}
-                                placeholder="db_user"
-                                required={showDatabaseFields}
-                            />
-                          </Field>
-
-                          <Field>
-                            <Label>Database Password</Label>
-                            <Input
-                                type="password"
-                                value={databasePassword}
-                                onChange={(e) => setDatabasePassword(e.target.value)}
-                                placeholder="Leave empty to keep current password"
-                            />
-                            <Description>
-                              Password is encrypted before storage. Leave empty if not changing.
-                            </Description>
-                          </Field>
-                        </div>
-
-                        {connectionStatus && (
-                            <div className="mt-4">
-                              <p className="text-sm">
-                                <span className="font-medium">Connection Status: </span>
-                                <span
-                                    className={
-                                      connectionStatus === 'connected'
-                                          ? 'text-green-600 dark:text-green-400'
-                                          : connectionStatus === 'failed'
-                                              ? 'text-red-600 dark:text-red-400'
-                                              : 'text-zinc-500 dark:text-zinc-400'
-                                    }
-                                >
-                            {connectionStatus === 'connected' && '✓ Connected'}
-                                  {connectionStatus === 'failed' && '✗ Failed'}
-                                  {connectionStatus === 'not_configured' && 'Not Configured'}
-                          </span>
-                              </p>
-                            </div>
-                        )}
-
-                        <div className="mt-4">
-                          <Button
-                              type="button"
-                              onClick={handleTestConnection}
-                              disabled={testing || !databaseHost || !databaseName}
-                              className="bg-zinc-600 hover:bg-zinc-700"
-                          >
-                            {testing ? 'Testing Connection...' : 'Test Connection'}
-                          </Button>
-                        </div>
-                      </div>
-                    </>
-                )}
-              </div>
-            </div>
-
-            {/* Migration Warning */}
-            {strategyChanged && (
-                <div className="rounded-lg bg-amber-50 p-4 border-2 border-amber-200 dark:bg-amber-950/30 dark:border-amber-800">
-                  <div className="flex items-start gap-3">
-                    <div className="flex-shrink-0 mt-0.5">
-                      <svg className="h-6 w-6 text-amber-600 dark:text-amber-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
-                      </svg>
-                    </div>
-                    <div className="flex-1">
-                      <h4 className="text-sm font-semibold text-amber-900 dark:text-amber-100 mb-1">
-                        Database Strategy Changed
-                      </h4>
-                      <p className="text-sm text-amber-800 dark:text-amber-200 mb-2">
-                        You have changed the database strategy from <strong>{originalStrategy}</strong> to <strong>{databaseStrategy}</strong>.
-                        You need to save the configuration first, then migrate your existing data.
-                      </p>
-                    </div>
-                  </div>
-                </div>
-            )}
-
-            {/* Migration Required Notice */}
-            {needsMigration && (
-                <div className="rounded-lg bg-blue-50 p-4 border-2 border-blue-200 dark:bg-blue-950/30 dark:border-blue-800">
-                  <div className="flex items-start gap-3">
-                    <div className="flex-shrink-0 mt-0.5">
-                      <svg className="h-6 w-6 text-blue-600 dark:text-blue-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-                      </svg>
-                    </div>
-                    <div className="flex-1">
-                      <h4 className="text-sm font-semibold text-blue-900 dark:text-blue-100 mb-1">
-                        Migration Required
-                      </h4>
-                      <p className="text-sm text-blue-800 dark:text-blue-200 mb-2">
-                        Your configuration has been saved. You need to migrate your data from <strong>{migrationSource}</strong> to <strong>{databaseStrategy}</strong>.
-                        Click the "Migrate Data" button below to start the migration process.
-                      </p>
-                    </div>
-                  </div>
-                </div>
-            )}
-
-            <div className="flex gap-4">
-              <Button type="submit" disabled={saving}>
-                {saving ? 'Saving...' : 'Save Configuration'}
-              </Button>
-
-              <Button
-                  type="button"
-                  onClick={() => fetchDatabaseConfig()}
-                  className="bg-zinc-500 hover:bg-zinc-600"
-              >
-                Reset to Current
-              </Button>
-            </div>
-          </form>
-
-          {/* Migration button OUTSIDE the form */}
-          {needsMigration && (
-              <div className="mt-4">
-                <button
-                    onClick={async () => {
-                      setMigrating(true);
-                      setError('');
-                      setSuccess('');
-
-                      try {
-                        const response = await post<{ status: string; message: string; details: any }>('/auth/organization/migrate-data', {
-                          source_strategy: migrationSource,
-                          target_strategy: databaseStrategy,
-                        });
-
-                        const details = response.details;
-                        const successMsg = `Migration completed! Tables: ${details.tables_migrated.join(', ')}, Rows: ${details.total_rows_copied}, Duration: ${details.duration_seconds.toFixed(2)}s`;
-                        setSuccess(successMsg);
-                        setNeedsMigration(false);
-                        fetchDatabaseConfig();
-                      } catch (err: any) {
-                        console.error('❌ Migration error:', err);
-                        setError(err.message || 'Migration failed');
-                      } finally {
-                        setMigrating(false);
-                      }
-                    }}
-                    disabled={migrating}
-                    style={{ cursor: 'pointer', pointerEvents: 'auto' }}
-                    className="inline-flex items-center gap-2 rounded-md bg-blue-600 py-1.5 px-3 text-sm font-semibold text-white shadow-inner hover:bg-blue-700 disabled:opacity-50"
-                >
-                  {migrating ? 'Migrating Data...' : 'Migrate Data'}
-                </button>
-              </div>
-          )}
-
-          {/* Organisation features.
-
-            Above OTP on purpose: OTP configures *how* the gate checks a visitor, and this
-            decides whether the gate, appointments and ticketing are switched on at all.
-            Reading the narrower setting first invites configuring something that is off. */}
-          {/* Timezone first: the visit, gate and booking settings below all run on this
-            clock, so a wrong zone makes every one of them misbehave. */}
-          <OrganizationTimezoneSetting />
-
-          <OrganizationFeaturesSettings />
-
-          {/* OTP Settings */}
-          <div className="rounded-lg bg-white p-6 shadow-sm ring-1 ring-zinc-950/5 dark:bg-zinc-900 dark:ring-white/10">
-            <div className="mb-6">
-              <h3 className="text-base font-semibold text-zinc-950 dark:text-white mb-2">
-                Visitor OTP Settings
-              </h3>
-              <p className="text-sm text-zinc-500 dark:text-zinc-400">
-                Configure whether visitors must verify a One-Time Password (OTP) before being routed within your organization.
-              </p>
-            </div>
-
-            {otpLoading ? (
-                <div className="text-center py-8">
-                  <div className="text-zinc-600 dark:text-zinc-400">Loading OTP settings...</div>
-                </div>
-            ) : (
-                <form onSubmit={handleOtpSubmit} className="space-y-6">
-                  {/* Error Message */}
-                  {otpError && (
-                      <div className="rounded-lg bg-red-50 p-4 border border-red-200 dark:bg-red-950/30 dark:border-red-800">
-                        <p className="text-sm text-red-800 dark:text-red-200">{otpError}</p>
-                      </div>
-                  )}
-
-                  {/* Success Message */}
-                  {otpSuccess && (
-                      <div className="rounded-lg bg-green-50 p-4 border border-green-200 dark:bg-green-950/30 dark:border-green-800">
-                        <p className="text-sm text-green-800 dark:text-green-200">{otpSuccess}</p>
-                      </div>
-                  )}
-
-                  {/* Require OTP Toggle */}
+                <div className="grid gap-5 sm:grid-cols-2">
                   <Field>
-                    <Label>Require Visitor OTP</Label>
-                    <Description>
-                      When enabled, visitors must verify an OTP code sent to their phone before being routed.
-                      When disabled, QR code encryption and ID verification are sufficient.
-                    </Description>
-                    <div className="mt-3">
-                      <RadioGroup
-                          value={otpSettings.requireVisitorOtp ? 'enabled' : 'disabled'}
-                          onChange={(value) =>
-                              setOtpSettings({ ...otpSettings, requireVisitorOtp: value === 'enabled' })
-                          }
-                      >
-                        <RadioField>
-                          <Radio value="enabled" />
-                          <Label>Enabled (Require OTP verification)</Label>
-                          <Description>
-                            Higher security: Visitors must verify their phone number with an OTP code.
-                          </Description>
-                        </RadioField>
-                        <RadioField>
-                          <Radio value="disabled" />
-                          <Label>Disabled (QR code + ID check only)</Label>
-                          <Description>
-                            Faster check-in: Visitors can proceed immediately after QR scan and ID verification.
-                          </Description>
-                        </RadioField>
-                      </RadioGroup>
-                    </div>
-                  </Field>
-
-                  {/* OTP Expiry Minutes */}
-                  <Field>
-                    <Label>OTP Expiry Time (minutes)</Label>
-                    <Description>
-                      How long the OTP code remains valid before expiring (5-60 minutes).
-                    </Description>
-                    <Select
-                        value={String(otpSettings.otpExpiryMinutes)}
-                        onChange={(e) =>
-                            setOtpSettings({ ...otpSettings, otpExpiryMinutes: parseInt(e.target.value) })
-                        }
-                    >
-                      <option value="5">5 minutes</option>
-                      <option value="10">10 minutes (recommended)</option>
-                      <option value="15">15 minutes</option>
-                      <option value="30">30 minutes</option>
-                      <option value="60">60 minutes</option>
+                    <Label>Type</Label>
+                    <Select value={db.type} onChange={set('type')}>
+                      <option value="postgresql">PostgreSQL</option>
+                      <option value="mysql">MySQL</option>
+                      <option value="mariadb">MariaDB</option>
+                      <option value="mongodb">MongoDB</option>
                     </Select>
                   </Field>
-
-                  {/* OTP Digit Length */}
                   <Field>
-                    <Label>OTP Code Length</Label>
-                    <Description>
-                      Number of digits in the OTP code. Longer codes are more secure but harder to type.
-                    </Description>
-                    <RadioGroup
-                        value={String(otpSettings.otpDigitLength)}
-                        onChange={(value) =>
-                            setOtpSettings({ ...otpSettings, otpDigitLength: parseInt(value) })
-                        }
-                    >
-                      <RadioField>
-                        <Radio value="4" />
-                        <Label>4 digits</Label>
-                        <Description>Easiest to type, lower security</Description>
-                      </RadioField>
-                      <RadioField>
-                        <Radio value="6" />
-                        <Label>6 digits (recommended)</Label>
-                        <Description>Good balance between security and usability</Description>
-                      </RadioField>
-                      <RadioField>
-                        <Radio value="8" />
-                        <Label>8 digits</Label>
-                        <Description>Highest security, harder to type</Description>
-                      </RadioField>
-                    </RadioGroup>
+                    <Label>Host</Label>
+                    <Input value={db.host} onChange={set('host')} placeholder="db.example.co.ke" required />
                   </Field>
-
-                  {/* Info Notice */}
-                  <div className="rounded-lg bg-blue-50 p-4 border border-blue-200 dark:bg-blue-950/30 dark:border-blue-800">
-                    <div className="flex items-start gap-3">
-                      <div className="flex-shrink-0 mt-0.5">
-                        <svg className="h-5 w-5 text-blue-600 dark:text-blue-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-                        </svg>
-                      </div>
-                      <div className="flex-1">
-                        <h4 className="text-sm font-semibold text-blue-900 dark:text-blue-100 mb-1">
-                          How OTP Works
-                        </h4>
-                        <ul className="text-sm text-blue-800 dark:text-blue-200 space-y-1 list-disc list-inside">
-                          <li>When a visitor scans their QR code at the gate, an OTP is sent to their registered phone number</li>
-                          <li>The visitor provides the OTP to security staff for verification</li>
-                          <li>Once verified, the visitor is automatically routed to their destination (if applicable)</li>
-                          <li>If OTP is disabled, visitors proceed immediately after QR scan and ID check</li>
-                        </ul>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Submit Button */}
-                  <div className="flex gap-4">
-                    <Button type="submit" disabled={otpSaving}>
-                      {otpSaving ? 'Saving...' : 'Save OTP Settings'}
-                    </Button>
-                    <Button
-                        type="button"
-                        onClick={fetchOtpSettings}
-                        className="bg-zinc-500 hover:bg-zinc-600"
-                    >
-                      Reset to Current
-                    </Button>
-                  </div>
-                </form>
-            )}
-          </div>
-
-          {/* Institution Settings - Only for Educational Institution Administrators */}
-          {isEducationInstitution(userInfo.accountType, userInfo.organizationType) && (
-              <div className="mt-8">
-                <InstitutionSettingsSection
-                    institutionId={userInfo.organizationId || ''}
-                    organizationType={userInfo.organizationType}
-                    educationalInstitutionSubcategory={userInfo.educationalInstitutionSubcategory}
-                />
+                  <Field>
+                    <Label>Port</Label>
+                    <Input type="number" value={db.port} onChange={set('port')} required />
+                  </Field>
+                  <Field>
+                    <Label>Database name</Label>
+                    <Input value={db.name} onChange={set('name')} placeholder="my_organisation" required />
+                  </Field>
+                  <Field>
+                    <Label>Username</Label>
+                    <Input value={db.username} onChange={set('username')} autoComplete="off" required />
+                  </Field>
+                  <Field>
+                    <Label>Password</Label>
+                    <Input type="password" value={db.password} onChange={set('password')} autoComplete="new-password" placeholder="Leave empty to keep the current one" />
+                    <Description>Encrypted before it’s stored.</Description>
+                  </Field>
+                </div>
+                <Button outline type="button" onClick={test} disabled={testing || !db.host || !db.name}>
+                  <CircleStackIcon data-slot="icon" className="size-4" />
+                  {testing ? 'Testing…' : 'Test the connection'}
+                </Button>
               </div>
           )}
-        </div>
-      </ApplicationLayout>
-  );
+
+          {strategy !== saved && (
+              <Notice tone="attention">
+                You’re changing from <strong>{STRATEGY[saved].label}</strong> to <strong>{STRATEGY[strategy].label}</strong>. Save first, then move your existing data.
+              </Notice>
+          )}
+
+          <div className="flex flex-wrap items-center gap-2">
+            <Button type="submit" className="btn-primary" disabled={saving}>
+              {saving ? 'Saving…' : 'Save'}
+            </Button>
+            <Button type="button" plain onClick={load}>
+              Undo changes
+            </Button>
+            {migrateFrom && (
+                <Button type="button" className="btn-accent ml-auto" disabled={migrating} onClick={() => setConfirmMigrate(true)}>
+                  {migrating ? 'Moving your data…' : 'Move my data'}
+                </Button>
+            )}
+          </div>
+        </form>
+
+        {Object.keys(metrics).length > 0 && (
+            <div className="mt-8 border-t border-line-soft pt-6">
+              <p className="eyebrow mb-3">Queries so far</p>
+              <div className="grid gap-3 md:grid-cols-3">
+                {Object.entries(metrics).map(([name, m]) => (
+                    <div key={name} className="rounded-xl bg-canvas p-4 ring-1 ring-line-soft">
+                      <p className="text-sm font-medium text-ink-muted">{name.replace(/([A-Z])/g, ' $1').trim()}</p>
+                      <p className="mt-1 font-display text-2xl font-semibold tabular-nums text-ink">{m.total_queries.toLocaleString()}</p>
+                      <p className="mt-1 text-xs text-ink-faint">
+                        Average {m.avg_duration_ms.toFixed(1)} ms · {m.min_duration_ms}–{m.max_duration_ms} ms · {m.error_count} errors
+                      </p>
+                    </div>
+                ))}
+              </div>
+            </div>
+        )}
+
+        {storage && (
+            <div className="mt-8 border-t border-line-soft pt-6">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                <p className="eyebrow">Files we hold for you</p>
+                <Button outline onClick={cleanUp} disabled={cleaning}>
+                  <ArrowPathIcon data-slot="icon" className="size-4" />
+                  {cleaning ? 'Clearing…' : 'Clear temporary files over a day old'}
+                </Button>
+              </div>
+              <dl className="grid gap-3 md:grid-cols-3">
+                {[
+                  ['Files', storage.total_files.toLocaleString()],
+                  ['Size', size(storage.total_size_bytes)],
+                  ['Counted', when(storage.last_checked)],
+                ].map(([label, value]) => (
+                    <div key={label} className="rounded-xl bg-canvas p-4 ring-1 ring-line-soft">
+                      <dt className="text-sm text-ink-muted">{label}</dt>
+                      <dd className="mt-1 font-display text-xl font-semibold tabular-nums text-ink">{value}</dd>
+                    </div>
+                ))}
+              </dl>
+              <p className="mt-2 text-xs text-ink-faint">Profile pictures, documents, videos, QR codes, chat media and every other upload.</p>
+            </div>
+        )}
+
+        <Alert open={confirmMigrate} onClose={() => setConfirmMigrate(false)}>
+          <AlertTitle>Move your data now?</AlertTitle>
+          <AlertDescription>
+            From {migrateFrom ? STRATEGY[migrateFrom].label : ''} to {STRATEGY[strategy].label}. It can take a while; keep the app open until it
+            finishes.
+          </AlertDescription>
+          <AlertActions>
+            <Button plain onClick={() => setConfirmMigrate(false)}>
+              Not now
+            </Button>
+            <Button className="btn-primary" onClick={migrate}>
+              Move my data
+            </Button>
+          </AlertActions>
+        </Alert>
+      </Panel>
+  )
 }
+
+// ==================== Visitor OTP ====================
+
+function OtpSettingsPanel() {
+  const [otp, setOtp] = useState<OtpSettings | null>(null)
+  const [saving, setSaving] = useState(false)
+  const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null)
+
+  const load = useCallback(async () => {
+    try {
+      const data = await graphql<{ organizationOtpSettings: OtpSettings }>(
+          `query { organizationOtpSettings { requireVisitorOtp otpExpiryMinutes otpDigitLength } }`,
+      )
+      setOtp(data.organizationOtpSettings)
+    } catch (e) {
+      setNotice({ ok: false, text: message(e, 'Couldn’t load the OTP settings.') })
+    }
+  }, [])
+
+  useEffect(() => {
+    void load()
+  }, [load])
+
+  const save = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!otp) return
+    setSaving(true)
+    setNotice(null)
+    try {
+      await graphql(`mutation($input: UpdateOtpSettingsInput!) { updateOtpSettings(input: $input) }`, { input: otp })
+      setNotice({ ok: true, text: 'Saved.' })
+    } catch (e) {
+      setNotice({ ok: false, text: message(e, 'Couldn’t save the OTP settings.') })
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+      <Panel title="Visitor codes (OTP)">
+        <p className="-mt-3 mb-6 text-sm text-ink-muted">
+          Whether a visitor must read back a code texted to their phone before the gate sends them on. Without it, their QR code and ID are
+          enough.
+        </p>
+        {notice && (
+            <Notice tone={notice.ok ? 'success' : 'error'} onDismiss={() => setNotice(null)} className="mb-5">
+              {notice.text}
+            </Notice>
+        )}
+        {!otp ? (
+            !notice && <LoadingRows />
+        ) : (
+            <form onSubmit={save} className="space-y-6">
+              <RadioGroup value={otp.requireVisitorOtp ? 'on' : 'off'} onChange={(v) => setOtp({ ...otp, requireVisitorOtp: v === 'on' })}>
+                <RadioField>
+                  <Radio value="on" color="blue" />
+                  <Label>Ask for a code</Label>
+                  <Description>Safer: the visitor proves the phone number is theirs.</Description>
+                </RadioField>
+                <RadioField>
+                  <Radio value="off" color="blue" />
+                  <Label>QR code and ID only</Label>
+                  <Description>Faster: visitors go through straight after the scan and ID check.</Description>
+                </RadioField>
+              </RadioGroup>
+
+              {otp.requireVisitorOtp && (
+                  <div className="grid gap-5 sm:grid-cols-2">
+                    <Field>
+                      <Label>Code works for</Label>
+                      <Select value={String(otp.otpExpiryMinutes)} onChange={(e) => setOtp({ ...otp, otpExpiryMinutes: parseInt(e.target.value, 10) })}>
+                        <option value="5">5 minutes</option>
+                        <option value="10">10 minutes (recommended)</option>
+                        <option value="15">15 minutes</option>
+                        <option value="30">30 minutes</option>
+                        <option value="60">An hour</option>
+                      </Select>
+                    </Field>
+                    <Field>
+                      <Label>Code length</Label>
+                      <Select value={String(otp.otpDigitLength)} onChange={(e) => setOtp({ ...otp, otpDigitLength: parseInt(e.target.value, 10) })}>
+                        <option value="4">4 digits: easiest to type</option>
+                        <option value="6">6 digits (recommended)</option>
+                        <option value="8">8 digits: hardest to guess</option>
+                      </Select>
+                    </Field>
+                  </div>
+              )}
+
+              <div className="flex gap-2">
+                <Button type="submit" className="btn-primary" disabled={saving}>
+                  {saving ? 'Saving…' : 'Save'}
+                </Button>
+                <Button type="button" plain onClick={load}>
+                  Undo changes
+                </Button>
+              </div>
+            </form>
+        )}
+      </Panel>
+  )
+}
+
+

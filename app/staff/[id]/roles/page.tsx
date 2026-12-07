@@ -1,1194 +1,488 @@
-'use client';
+'use client'
 
-import { useState, useEffect } from 'react';
-import { useRouter, useParams } from 'next/navigation';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { ApplicationLayout } from '@/app/components/application-layout';
-import { Heading } from '@/app/components/heading';
-import { Text } from '@/app/components/text';
-import { Button } from '@/app/components/button';
-import { Field, Label, Description } from '@/app/components/fieldset';
-import { Radio, RadioField, RadioGroup } from '@/app/components/radio';
-import { Select } from '@/app/components/select';
-import { Checkbox, CheckboxField } from '@/app/components/checkbox';
-import { isAuthenticated } from '@/lib/api';
-import {
-  getStaffRBACRole,
-  getDepartments,
-  updateStaffRBACRole,
-  type StaffRBACRole,
-  type Department,
-  type GranularPermissions,
-} from '@/lib/graphql';
-import {
-  loadUserInfo,
-  isAdministrator,
-  getUserRoleDisplayName,
-  UserInfo,
-} from '@/lib/roles';
-import {createLayoutUserInfo} from "@/lib/layout-utils";
+/**
+ * A staff member's role and permissions. Administrators only.
+ *
+ * Choosing a role fills in that role's usual permissions; any of them can then be turned
+ * on or off for this one person. Every permission that is saved is shown here, grouped by
+ * what it is for. (Before, about twenty were saved from the role's defaults but never
+ * shown, so nobody could see or change them.)
+ */
 
-// RBAC Role Types (for form state)
-type StaffRoleType = 'Administrator' | 'CEO' | 'HRManager' | 'ITAdministrator' | 'DepartmentManager' | 'Staff';
+import { useEffect, useMemo, useState } from 'react'
+import { useParams, useRouter } from 'next/navigation'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { toast } from 'sonner'
+import { isAdministrator } from '@/lib/roles'
+import { getDepartments, getStaffRBACRole, updateStaffRBACRole, type Department } from '@/lib/graphql'
+import { DesktopPage } from '@/app/components/desktop-page'
+import { LoadingRows, Notice, PageHeader, Panel } from '@/app/components/kastaem-kit'
+import { Button } from '@/app/components/button'
+import { Checkbox, CheckboxField } from '@/app/components/checkbox'
+import { Description, Field, Label } from '@/app/components/fieldset'
+import { Radio, RadioField, RadioGroup } from '@/app/components/radio'
+import { Select } from '@/app/components/select'
 
-const roleDescriptions: Record<StaffRoleType, string> = {
-  Administrator: 'Full system access - Can manage all aspects of the organization',
-  CEO: 'Chief Executive Officer - Executive leadership with full system access',
-  HRManager: 'Human Resources - Manage staff, departments, and assign roles',
-  ITAdministrator: 'IT System Admin - Manage database config, integrations, and system settings',
-  DepartmentManager: 'Department Manager - Scoped access to manage a specific department',
-  Staff: 'Regular Employee - Basic access with limited permissions',
-};
+// ---------------------------------------------------------------------------
+// Roles and what each turns on
+// ---------------------------------------------------------------------------
 
-const defaultPermissions: Record<StaffRoleType, GranularPermissions> = {
-  Administrator: {
-    can_update_org_settings: true,
-    can_manage_database_config: true,
-    can_view_org_info: true,
-    can_update_org_info: true,
-    can_register_staff: true,
-    can_update_staff_info: true,
-    can_deactivate_staff: true,
-    can_view_staff_list: true,
-    can_view_staff_details: true,
-    can_assign_roles: true,
-    can_manage_permissions: true,
-    can_reset_staff_passwords: true,
-    can_create_departments: true,
-    can_update_departments: true,
-    can_delete_departments: true,
-    can_view_departments: true,
-    can_assign_department_managers: true,
-    can_view_department_staff: true,
-    can_update_department_staff: true,
-    can_approve_department_requests: true,
-    can_manage_integrations: true,
-    can_view_system_logs: true,
-    can_manage_security_settings: true,
-    can_configure_backups: true,
-    can_manage_api_keys: true,
-    can_view_audit_logs: true,
-    can_export_reports: true,
-    can_view_compliance_data: true,
-    can_create: true,
-    can_update: true,
-    can_approve: true,
-    can_delete: true,
-    can_write: true,
-    can_read: true,
-    can_publish: true,
-    // Visitor Management - Administrator has all permissions
-    can_scan_visitor_entry: true,
-    can_scan_visitor_exit: true,
-    can_view_visitor_logs: true,
-    can_manage_security_alerts: true,
-    can_route_visitors: true,
-    can_assign_visitor_destination: true,
-    can_update_visitor_status: true,
-    can_send_visitor_notifications: true,
-    can_view_assigned_visitors: true,
-    can_mark_visitor_served: true,
-    can_transfer_visitors: true,
-    can_view_visitor_history: true,
-    can_view_visitor_analytics: true,
-    can_export_visitor_reports: true,
-    can_generate_visitor_insights: true,
-    is_chief_executive_officer: false,
-    is_secretary: false,
-    is_executive_assistant: false,
-    is_personal_assistant: false,
-  },
-  CEO: {
-    can_update_org_settings: true,
-    can_manage_database_config: true,
-    can_view_org_info: true,
-    can_update_org_info: true,
-    can_register_staff: true,
-    can_update_staff_info: true,
-    can_deactivate_staff: true,
-    can_view_staff_list: true,
-    can_view_staff_details: true,
-    can_assign_roles: true,
-    can_manage_permissions: true,
-    can_reset_staff_passwords: true,
-    can_create_departments: true,
-    can_update_departments: true,
-    can_delete_departments: true,
-    can_view_departments: true,
-    can_assign_department_managers: true,
-    can_view_department_staff: true,
-    can_update_department_staff: true,
-    can_approve_department_requests: true,
-    can_manage_integrations: true,
-    can_view_system_logs: true,
-    can_manage_security_settings: true,
-    can_configure_backups: true,
-    can_manage_api_keys: true,
-    can_view_audit_logs: true,
-    can_export_reports: true,
-    can_view_compliance_data: true,
-    can_create: true,
-    can_update: true,
-    can_approve: true,
-    can_delete: true,
-    can_write: true,
-    can_read: true,
-    can_publish: true,
-    can_scan_visitor_entry: true,
-    can_scan_visitor_exit: true,
-    can_view_visitor_logs: true,
-    can_manage_security_alerts: true,
-    can_route_visitors: true,
-    can_assign_visitor_destination: true,
-    can_update_visitor_status: true,
-    can_send_visitor_notifications: true,
-    can_view_assigned_visitors: true,
-    can_mark_visitor_served: true,
-    can_transfer_visitors: true,
-    can_view_visitor_history: true,
-    can_view_visitor_analytics: true,
-    can_export_visitor_reports: true,
-    can_generate_visitor_insights: true,
-    is_chief_executive_officer: false,
-    is_secretary: false,
-    is_executive_assistant: false,
-    is_personal_assistant: false,
-  },
-  HRManager: {
-    can_update_org_settings: false,
-    can_manage_database_config: false,
-    can_view_org_info: true,
-    can_update_org_info: false,
-    can_register_staff: true,
-    can_update_staff_info: true,
-    can_deactivate_staff: true,
-    can_view_staff_list: true,
-    can_view_staff_details: true,
-    can_assign_roles: true,
-    can_manage_permissions: true,
-    can_reset_staff_passwords: true,
-    can_create_departments: true,
-    can_update_departments: true,
-    can_delete_departments: true,
-    can_view_departments: true,
-    can_assign_department_managers: true,
-    can_view_department_staff: true,
-    can_update_department_staff: true,
-    can_approve_department_requests: false,
-    can_manage_integrations: false,
-    can_view_system_logs: false,
-    can_manage_security_settings: false,
-    can_configure_backups: false,
-    can_manage_api_keys: false,
-    can_view_audit_logs: true,
-    can_export_reports: true,
-    can_view_compliance_data: true,
-    can_create: false,
-    can_update: false,
-    can_approve: false,
-    can_delete: false,
-    can_write: false,
-    can_read: true,
-    can_publish: false,
-    // Visitor Management - HR Manager has routing and analytics permissions
-    can_scan_visitor_entry: false,
-    can_scan_visitor_exit: false,
-    can_view_visitor_logs: true,
-    can_manage_security_alerts: false,
-    can_route_visitors: true,
-    can_assign_visitor_destination: true,
-    can_update_visitor_status: true,
-    can_send_visitor_notifications: false,
-    can_view_assigned_visitors: true,
-    can_mark_visitor_served: false,
-    can_transfer_visitors: true,
-    can_view_visitor_history: true,
-    can_view_visitor_analytics: true,
-    can_export_visitor_reports: true,
-    can_generate_visitor_insights: true,
-    is_chief_executive_officer: false,
-    is_secretary: false,
-    is_executive_assistant: false,
-    is_personal_assistant: false,
-  },
-  ITAdministrator: {
-    can_update_org_settings: false,
-    can_manage_database_config: true,
-    can_view_org_info: true,
-    can_update_org_info: false,
-    can_register_staff: false,
-    can_update_staff_info: false,
-    can_deactivate_staff: false,
-    can_view_staff_list: true,
-    can_view_staff_details: true,
-    can_assign_roles: false,
-    can_manage_permissions: false,
-    can_reset_staff_passwords: false,
-    can_create_departments: false,
-    can_update_departments: false,
-    can_delete_departments: false,
-    can_view_departments: true,
-    can_assign_department_managers: false,
-    can_view_department_staff: false,
-    can_update_department_staff: false,
-    can_approve_department_requests: false,
-    can_manage_integrations: true,
-    can_view_system_logs: true,
-    can_manage_security_settings: true,
-    can_configure_backups: true,
-    can_manage_api_keys: true,
-    can_view_audit_logs: true,
-    can_export_reports: false,
-    can_view_compliance_data: false,
-    can_create: false,
-    can_update: false,
-    can_approve: false,
-    can_delete: false,
-    can_write: false,
-    can_read: true,
-    can_publish: false,
-    // Visitor Management - IT Admin has view-only analytics for system monitoring
-    can_scan_visitor_entry: false,
-    can_scan_visitor_exit: false,
-    can_view_visitor_logs: true,
-    can_manage_security_alerts: false,
-    can_route_visitors: false,
-    can_assign_visitor_destination: false,
-    can_update_visitor_status: false,
-    can_send_visitor_notifications: false,
-    can_view_assigned_visitors: false,
-    can_mark_visitor_served: false,
-    can_transfer_visitors: false,
-    can_view_visitor_history: false,
-    can_view_visitor_analytics: true,
-    can_export_visitor_reports: false,
-    can_generate_visitor_insights: false,
-    is_chief_executive_officer: false,
-    is_secretary: false,
-    is_executive_assistant: false,
-    is_personal_assistant: false,
-  },
-  DepartmentManager: {
-    can_update_org_settings: false,
-    can_manage_database_config: false,
-    can_view_org_info: true,
-    can_update_org_info: false,
-    can_register_staff: false,
-    can_update_staff_info: false,
-    can_deactivate_staff: false,
-    can_view_staff_list: true,
-    can_view_staff_details: true,
-    can_assign_roles: false,
-    can_manage_permissions: false,
-    can_reset_staff_passwords: false,
-    can_create_departments: false,
-    can_update_departments: false,
-    can_delete_departments: false,
-    can_view_departments: true,
-    can_assign_department_managers: false,
-    can_view_department_staff: true,
-    can_update_department_staff: true,
-    can_approve_department_requests: true,
-    can_manage_integrations: false,
-    can_view_system_logs: false,
-    can_manage_security_settings: false,
-    can_configure_backups: false,
-    can_manage_api_keys: false,
-    can_view_audit_logs: false,
-    can_export_reports: true,
-    can_view_compliance_data: false,
-    can_create: false,
-    can_update: true,
-    can_approve: true,
-    can_delete: false,
-    can_write: true,
-    can_read: true,
-    can_publish: false,
-    // Visitor Management - Department Manager has service permissions + analytics
-    can_scan_visitor_entry: false,
-    can_scan_visitor_exit: false,
-    can_view_visitor_logs: true,
-    can_manage_security_alerts: false,
-    can_route_visitors: false,
-    can_assign_visitor_destination: false,
-    can_update_visitor_status: true,
-    can_send_visitor_notifications: false,
-    can_view_assigned_visitors: true,
-    can_mark_visitor_served: true,
-    can_transfer_visitors: true,
-    can_view_visitor_history: true,
-    can_view_visitor_analytics: true,
-    can_export_visitor_reports: true,
-    can_generate_visitor_insights: false,
-    is_chief_executive_officer: false,
-    is_secretary: false,
-    is_executive_assistant: false,
-    is_personal_assistant: false,
-  },
-  Staff: {
-    can_update_org_settings: false,
-    can_manage_database_config: false,
-    can_view_org_info: true,
-    can_update_org_info: false,
-    can_register_staff: false,
-    can_update_staff_info: false,
-    can_deactivate_staff: false,
-    can_view_staff_list: false,
-    can_view_staff_details: false,
-    can_assign_roles: false,
-    can_manage_permissions: false,
-    can_reset_staff_passwords: false,
-    can_create_departments: false,
-    can_update_departments: false,
-    can_delete_departments: false,
-    can_view_departments: false,
-    can_assign_department_managers: false,
-    can_view_department_staff: false,
-    can_update_department_staff: false,
-    can_approve_department_requests: false,
-    can_manage_integrations: false,
-    can_view_system_logs: false,
-    can_manage_security_settings: false,
-    can_configure_backups: false,
-    can_manage_api_keys: false,
-    can_view_audit_logs: false,
-    can_export_reports: false,
-    can_view_compliance_data: false,
-    can_create: false,
-    can_update: false,
-    can_approve: false,
-    can_delete: false,
-    can_write: false,
-    can_read: true,
-    can_publish: false,
-    // Visitor Management - Staff has no visitor permissions by default (can be customized)
-    can_scan_visitor_entry: false,
-    can_scan_visitor_exit: false,
-    can_view_visitor_logs: false,
-    can_manage_security_alerts: false,
-    can_route_visitors: false,
-    can_assign_visitor_destination: false,
-    can_update_visitor_status: false,
-    can_send_visitor_notifications: false,
-    can_view_assigned_visitors: false,
-    can_mark_visitor_served: false,
-    can_transfer_visitors: false,
-    can_view_visitor_history: false,
-    can_view_visitor_analytics: false,
-    can_export_visitor_reports: false,
-    can_generate_visitor_insights: false,
-    is_chief_executive_officer: false,
-    is_secretary: false,
-    is_executive_assistant: false,
-    is_personal_assistant: false,
-  },
-};
+type Role = 'Administrator' | 'CEO' | 'HRManager' | 'ITAdministrator' | 'DepartmentManager' | 'Staff'
 
-// Work trips (staff rides billed to the organisation). Kept beside GranularPermissions
-// so the shared type doesn't need changing; they're saved in the same JSON.
-type WorkTripPermission = 'can_manage_work_trips' | 'can_view_work_trip_spending';
-type WithWorkTrips = GranularPermissions & Partial<Record<WorkTripPermission, boolean>>;
+const ROLES: { id: Role; label: string; text: string }[] = [
+  { id: 'Staff', label: 'Staff', text: 'An ordinary employee. Sees the organisation and little else until given more.' },
+  { id: 'DepartmentManager', label: 'Department manager', text: 'Runs one department: its people, its requests and its visitors.' },
+  { id: 'HRManager', label: 'HR manager', text: 'Registers staff, sets their roles and manages departments.' },
+  { id: 'ITAdministrator', label: 'IT administrator', text: 'The database, integrations, security settings and backups.' },
+  { id: 'CEO', label: 'Chief executive', text: 'Everything an administrator can do.' },
+  { id: 'Administrator', label: 'Administrator', text: 'Everything.' },
+]
 
-/** Administrators and IT administrators set up work trips by role; anyone else is granted it. */
-const workTripDefaults = (role: StaffRoleType): Record<WorkTripPermission, boolean> => {
-  const manage = role === 'Administrator' || role === 'CEO' || role === 'ITAdministrator';
-  return { can_manage_work_trips: manage, can_view_work_trip_spending: manage };
-};
+type Perms = Record<string, boolean>
 
-// Visitor Management Permission Presets
-// These are applied to Staff or DepartmentManager roles based on their department
-const visitorPermissionPresets = {
-  securityOfficer: {
-    can_scan_visitor_entry: true,
-    can_scan_visitor_exit: true,
-    can_view_visitor_logs: true,
-    can_manage_security_alerts: true,
-    can_route_visitors: false,
-    can_assign_visitor_destination: false,
-    can_update_visitor_status: false,
-    can_send_visitor_notifications: false,
-    can_view_assigned_visitors: false,
-    can_mark_visitor_served: false,
-    can_transfer_visitors: false,
-    can_view_visitor_history: true,
-    can_view_visitor_analytics: false,
-    can_export_visitor_reports: false,
-    can_generate_visitor_insights: false,
+interface Item {
+  key: string
+  label: string
+  text?: string
+}
+interface Group {
+  title: string
+  text?: string
+  sections: { title?: string; items: Item[] }[]
+}
+
+const GROUPS: Group[] = [
+  {
+    title: 'Organisation',
+    sections: [
+      {
+        items: [
+          { key: 'can_view_org_info', label: 'See the organisation’s details' },
+          { key: 'can_update_org_info', label: 'Change the organisation’s details' },
+          { key: 'can_update_org_settings', label: 'Change organisation settings' },
+          { key: 'can_manage_database_config', label: 'Manage the database', text: 'Where the organisation’s data is kept' },
+        ],
+      },
+    ],
   },
-  customerCareOfficer: {
-    can_scan_visitor_entry: false,
-    can_scan_visitor_exit: false,
-    can_view_visitor_logs: true,
-    can_manage_security_alerts: false,
-    can_route_visitors: true,
-    can_assign_visitor_destination: true,
-    can_update_visitor_status: true,
-    can_send_visitor_notifications: true,
-    can_view_assigned_visitors: true,
-    can_mark_visitor_served: false,
-    can_transfer_visitors: true,
-    can_view_visitor_history: true,
-    can_view_visitor_analytics: false,
-    can_export_visitor_reports: false,
-    can_generate_visitor_insights: false,
+  {
+    title: 'Staff',
+    sections: [
+      {
+        items: [
+          { key: 'can_view_staff_list', label: 'See the staff list' },
+          { key: 'can_view_staff_details', label: 'See a person’s details' },
+          { key: 'can_register_staff', label: 'Register staff' },
+          { key: 'can_update_staff_info', label: 'Change a person’s details' },
+          { key: 'can_deactivate_staff', label: 'Deactivate staff' },
+          { key: 'can_reset_staff_passwords', label: 'Set new passwords' },
+          { key: 'can_assign_roles', label: 'Give people roles' },
+          { key: 'can_manage_permissions', label: 'Change people’s permissions' },
+        ],
+      },
+    ],
   },
-  externalSecurity: {
-    can_scan_visitor_entry: true,
-    can_scan_visitor_exit: true,
-    can_view_visitor_logs: false,
-    can_manage_security_alerts: false,
-    can_route_visitors: false,
-    can_assign_visitor_destination: false,
-    can_update_visitor_status: false,
-    can_send_visitor_notifications: false,
-    can_view_assigned_visitors: false,
-    can_mark_visitor_served: false,
-    can_transfer_visitors: false,
-    can_view_visitor_history: false,
-    can_view_visitor_analytics: false,
-    can_export_visitor_reports: false,
-    can_generate_visitor_insights: false,
+  {
+    title: 'Departments',
+    sections: [
+      {
+        items: [
+          { key: 'can_view_departments', label: 'See departments' },
+          { key: 'can_create_departments', label: 'Create departments' },
+          { key: 'can_update_departments', label: 'Change departments' },
+          { key: 'can_delete_departments', label: 'Remove departments' },
+          { key: 'can_assign_department_managers', label: 'Choose department managers' },
+          { key: 'can_view_department_staff', label: 'See a department’s staff' },
+          { key: 'can_update_department_staff', label: 'Move staff between departments' },
+          { key: 'can_approve_department_requests', label: 'Approve a department’s requests' },
+        ],
+      },
+    ],
   },
-  departmentStaff: {
-    can_scan_visitor_entry: false,
-    can_scan_visitor_exit: false,
-    can_view_visitor_logs: false,
-    can_manage_security_alerts: false,
-    can_route_visitors: false,
-    can_assign_visitor_destination: false,
-    can_update_visitor_status: true,
-    can_send_visitor_notifications: false,
-    can_view_assigned_visitors: true,
-    can_mark_visitor_served: true,
-    can_transfer_visitors: true,
-    can_view_visitor_history: false,
-    can_view_visitor_analytics: false,
-    can_export_visitor_reports: false,
-    can_generate_visitor_insights: false,
+  {
+    title: 'Visitors',
+    text: 'Pick a starting point, then adjust. A starting point changes only the permissions in this box.',
+    sections: [
+      {
+        title: 'At the gate',
+        items: [
+          { key: 'can_scan_visitor_entry', label: 'Check visitors in', text: 'Scan their code or check the one sent to them' },
+          { key: 'can_scan_visitor_exit', label: 'Check visitors out' },
+          { key: 'can_view_visitor_logs', label: 'See who is on the premises', text: 'And every entry and exit' },
+          { key: 'can_manage_security_alerts', label: 'Receive security alerts' },
+        ],
+      },
+      {
+        title: 'At reception',
+        items: [
+          { key: 'can_route_visitors', label: 'Send visitors to someone' },
+          { key: 'can_assign_visitor_destination', label: 'Choose the office or person' },
+          { key: 'can_update_visitor_status', label: 'Change a visitor’s status' },
+          { key: 'can_send_visitor_notifications', label: 'Text visitors updates' },
+        ],
+      },
+      {
+        title: 'Seeing visitors',
+        items: [
+          { key: 'can_view_assigned_visitors', label: 'See the department’s visitors', text: 'Visitors sent to a person always reach them' },
+          { key: 'can_mark_visitor_served', label: 'Mark a visitor done' },
+          { key: 'can_transfer_visitors', label: 'Pass a visitor on' },
+          { key: 'can_view_visitor_history', label: 'See where a visitor has been' },
+        ],
+      },
+      {
+        title: 'Reports',
+        items: [
+          { key: 'can_view_visitor_analytics', label: 'See visitor figures' },
+          { key: 'can_export_visitor_reports', label: 'Download visitor reports' },
+          { key: 'can_generate_visitor_insights', label: 'Visitor trends' },
+        ],
+      },
+    ],
   },
-  securityManager: {
-    can_scan_visitor_entry: true,
-    can_scan_visitor_exit: true,
-    can_view_visitor_logs: true,
-    can_manage_security_alerts: true,
-    can_route_visitors: false,
-    can_assign_visitor_destination: false,
-    can_update_visitor_status: false,
-    can_send_visitor_notifications: false,
-    can_view_assigned_visitors: false,
-    can_mark_visitor_served: false,
-    can_transfer_visitors: false,
-    can_view_visitor_history: true,
-    can_view_visitor_analytics: true,
-    can_export_visitor_reports: true,
-    can_generate_visitor_insights: false,
+  {
+    title: 'VIP visitors',
+    text: 'Visitors asking for the chief executive are sent to these people first.',
+    sections: [
+      {
+        items: [
+          { key: 'is_chief_executive_officer', label: 'Is the chief executive' },
+          { key: 'is_secretary', label: 'Is the secretary' },
+          { key: 'is_executive_assistant', label: 'Is an executive assistant' },
+          { key: 'is_personal_assistant', label: 'Is a personal assistant' },
+        ],
+      },
+    ],
   },
-  customerCareManager: {
-    can_scan_visitor_entry: false,
-    can_scan_visitor_exit: false,
-    can_view_visitor_logs: true,
-    can_manage_security_alerts: false,
-    can_route_visitors: true,
-    can_assign_visitor_destination: true,
-    can_update_visitor_status: true,
-    can_send_visitor_notifications: true,
-    can_view_assigned_visitors: true,
-    can_mark_visitor_served: false,
-    can_transfer_visitors: true,
-    can_view_visitor_history: true,
-    can_view_visitor_analytics: true,
-    can_export_visitor_reports: true,
-    can_generate_visitor_insights: false,
+  {
+    title: 'Work trips',
+    text: 'Who approves trips and claims is set per person under Work trips → Approvers.',
+    sections: [
+      {
+        items: [
+          { key: 'can_manage_work_trips', label: 'Manage work trips', text: 'Settings, approvers, budgets and the fleet; sees all trips and spending' },
+          { key: 'can_view_work_trip_spending', label: 'See work-trip spending', text: 'Read only, for finance and audit' },
+        ],
+      },
+    ],
   },
-};
+  {
+    title: 'System',
+    sections: [
+      {
+        items: [
+          { key: 'can_manage_integrations', label: 'Manage integrations' },
+          { key: 'can_manage_api_keys', label: 'Manage API keys' },
+          { key: 'can_manage_security_settings', label: 'Change security settings' },
+          { key: 'can_configure_backups', label: 'Set up backups' },
+          { key: 'can_view_system_logs', label: 'See system logs' },
+          { key: 'can_view_audit_logs', label: 'See the audit log' },
+          { key: 'can_view_compliance_data', label: 'See compliance data' },
+          { key: 'can_export_reports', label: 'Download reports' },
+        ],
+      },
+    ],
+  },
+  {
+    title: 'Records in general',
+    sections: [
+      {
+        items: [
+          { key: 'can_read', label: 'Read' },
+          { key: 'can_create', label: 'Create' },
+          { key: 'can_update', label: 'Update' },
+          { key: 'can_write', label: 'Write and edit content' },
+          { key: 'can_approve', label: 'Approve' },
+          { key: 'can_publish', label: 'Publish' },
+          { key: 'can_delete', label: 'Delete permanently' },
+        ],
+      },
+    ],
+  },
+]
+
+const ALL_KEYS = GROUPS.flatMap((g) => g.sections.flatMap((s) => s.items.map((i) => i.key)))
+const VISITOR_KEYS = GROUPS.find((g) => g.title === 'Visitors')!.sections.flatMap((s) => s.items.map((i) => i.key))
+
+/** The permissions each role turns on; everything not listed is off. */
+const ROLE_GRANTS: Record<Exclude<Role, 'Administrator' | 'CEO'>, string[]> = {
+  HRManager: [
+    'can_view_org_info', 'can_register_staff', 'can_update_staff_info', 'can_deactivate_staff', 'can_view_staff_list',
+    'can_view_staff_details', 'can_assign_roles', 'can_manage_permissions', 'can_reset_staff_passwords',
+    'can_create_departments', 'can_update_departments', 'can_delete_departments', 'can_view_departments',
+    'can_assign_department_managers', 'can_view_department_staff', 'can_update_department_staff', 'can_view_audit_logs',
+    'can_export_reports', 'can_view_compliance_data', 'can_read', 'can_view_visitor_logs', 'can_route_visitors',
+    'can_assign_visitor_destination', 'can_update_visitor_status', 'can_view_assigned_visitors', 'can_transfer_visitors',
+    'can_view_visitor_history', 'can_view_visitor_analytics', 'can_export_visitor_reports', 'can_generate_visitor_insights',
+  ],
+  ITAdministrator: [
+    'can_manage_database_config', 'can_view_org_info', 'can_view_staff_list', 'can_view_staff_details', 'can_view_departments',
+    'can_manage_integrations', 'can_view_system_logs', 'can_manage_security_settings', 'can_configure_backups',
+    'can_manage_api_keys', 'can_view_audit_logs', 'can_read', 'can_view_visitor_logs', 'can_view_visitor_analytics',
+    'can_manage_work_trips', 'can_view_work_trip_spending',
+  ],
+  DepartmentManager: [
+    'can_view_org_info', 'can_view_staff_list', 'can_view_staff_details', 'can_view_departments', 'can_view_department_staff',
+    'can_update_department_staff', 'can_approve_department_requests', 'can_export_reports', 'can_update', 'can_approve',
+    'can_write', 'can_read', 'can_view_visitor_logs', 'can_update_visitor_status', 'can_view_assigned_visitors',
+    'can_mark_visitor_served', 'can_transfer_visitors', 'can_view_visitor_history', 'can_view_visitor_analytics',
+    'can_export_visitor_reports',
+  ],
+  Staff: ['can_view_org_info', 'can_read'],
+}
+
+function defaultsFor(role: Role): Perms {
+  // Administrators and chief executives get every permission; the VIP flags describe a
+  // person rather than grant anything, so they stay off
+  const on =
+      role === 'Administrator' || role === 'CEO' ? new Set(ALL_KEYS.filter((k) => k.startsWith('can_'))) : new Set(ROLE_GRANTS[role])
+  return Object.fromEntries(ALL_KEYS.map((k) => [k, on.has(k)]))
+}
+
+/** Starting points for the Visitors box. Each sets every visitor permission, on or off. */
+const VISITOR_PRESETS: { label: string; text: string; on: string[] }[] = [
+  {
+    label: 'Gate officer',
+    text: 'Check in and out, logs, alerts',
+    on: ['can_scan_visitor_entry', 'can_scan_visitor_exit', 'can_view_visitor_logs', 'can_manage_security_alerts', 'can_view_visitor_history'],
+  },
+  {
+    label: 'Head of security',
+    text: 'The gate, plus figures and reports',
+    on: [
+      'can_scan_visitor_entry', 'can_scan_visitor_exit', 'can_view_visitor_logs', 'can_manage_security_alerts',
+      'can_view_visitor_history', 'can_view_visitor_analytics', 'can_export_visitor_reports',
+    ],
+  },
+  {
+    label: 'Receptionist',
+    text: 'Sends visitors where they’re going',
+    on: [
+      'can_view_visitor_logs', 'can_route_visitors', 'can_assign_visitor_destination', 'can_update_visitor_status',
+      'can_send_visitor_notifications', 'can_view_assigned_visitors', 'can_transfer_visitors', 'can_view_visitor_history',
+    ],
+  },
+  {
+    label: 'Head of reception',
+    text: 'Reception, plus figures and reports',
+    on: [
+      'can_view_visitor_logs', 'can_route_visitors', 'can_assign_visitor_destination', 'can_update_visitor_status',
+      'can_send_visitor_notifications', 'can_view_assigned_visitors', 'can_transfer_visitors', 'can_view_visitor_history',
+      'can_view_visitor_analytics', 'can_export_visitor_reports',
+    ],
+  },
+  {
+    label: 'Sees visitors',
+    text: 'Takes, finishes and passes on',
+    on: ['can_update_visitor_status', 'can_view_assigned_visitors', 'can_mark_visitor_served', 'can_transfer_visitors'],
+  },
+  {
+    label: 'Contracted guard',
+    text: 'Check in and out only',
+    on: ['can_scan_visitor_entry', 'can_scan_visitor_exit'],
+  },
+]
+
+// ---------------------------------------------------------------------------
+// The screen
+// ---------------------------------------------------------------------------
 
 export default function StaffRBACRolesPage() {
-  const router = useRouter();
-  const params = useParams();
-  const staffId = params.id as string;
-  const queryClient = useQueryClient();
+  return <DesktopPage allow={(u) => isAdministrator(u.userRole)}>{() => <StaffRole />}</DesktopPage>
+}
 
-  const [userInfo, setUserInfo] = useState<UserInfo | null>(null);
-  const [selectedRole, setSelectedRole] = useState<StaffRoleType>('Staff');
-  const [selectedDepartmentId, setSelectedDepartmentId] = useState<string>('');
-  const [permissions, setPermissions] = useState<GranularPermissions>({} as GranularPermissions);
-  const [error, setError] = useState('');
-  const [success, setSuccess] = useState('');
+function StaffRole() {
+  const router = useRouter()
+  const queryClient = useQueryClient()
+  const staffId = useParams().id as string
+
+  const staff = useQuery({ queryKey: ['staff-rbac', staffId], queryFn: () => getStaffRBACRole(staffId) })
+  const { data: departments = [] } = useQuery<Department[]>({ queryKey: ['departments'], queryFn: getDepartments })
+
+  const [role, setRole] = useState<Role>('Staff')
+  const [departmentId, setDepartmentId] = useState('')
+  const [perms, setPerms] = useState<Perms>({})
+  const [error, setError] = useState('')
 
   useEffect(() => {
-    if (!isAuthenticated()) {
-      router.push('/login');
-      return;
+    const s = staff.data
+    if (!s) return
+    const r = (s.staffRoleType as Role) || 'Staff'
+    setRole(r)
+    setDepartmentId(s.departmentId ?? '')
+    let saved: Perms | null = null
+    try {
+      saved = s.granularPermissions ? (JSON.parse(s.granularPermissions) as Perms) : null
+    } catch {
+      saved = null
     }
+    setPerms(saved ?? defaultsFor(r))
+  }, [staff.data])
 
-    const info = loadUserInfo();
-    if (!info) {
-      router.push('/login');
-      return;
-    }
-
-    if (!isAdministrator(info.userRole)) {
-      router.push('/dashboard');
-      return;
-    }
-
-    setUserInfo(info);
-  }, [router]);
-
-  // Fetch staff RBAC data using GraphQL
-  const { data: staffData, isLoading: staffLoading } = useQuery<StaffRBACRole | null>({
-    queryKey: ['staff-rbac', staffId],
-    queryFn: async () => {
-      return await getStaffRBACRole(staffId);
+  const save = useMutation({
+    mutationFn: () =>
+        updateStaffRBACRole({
+          staffId,
+          staffRoleType: role,
+          departmentId: role === 'DepartmentManager' ? departmentId : undefined,
+          granularPermissions: JSON.stringify(perms),
+        }),
+    onSuccess: (r) => {
+      if (!r.success) return setError(r.message || 'Could not save. Try again.')
+      queryClient.invalidateQueries({ queryKey: ['staff-rbac', staffId] })
+      queryClient.invalidateQueries({ queryKey: ['staff'] })
+      toast.success(r.message || 'Role and permissions saved.')
+      router.push('/staff')
     },
-    enabled: !!userInfo && !!staffId,
-  });
+    onError: (e: Error) => setError(e.message || 'Could not save. Try again.'),
+  })
 
-  // Fetch departments list using GraphQL
-  const { data: departmentsData } = useQuery<Department[]>({
-    queryKey: ['departments'],
-    queryFn: async () => {
-      return await getDepartments();
-    },
-    enabled: !!userInfo,
-  });
-
-  // Update when data is loaded
-  useEffect(() => {
-    if (staffData) {
-      if (staffData.staffRoleType) {
-        setSelectedRole(staffData.staffRoleType as StaffRoleType);
-      }
-      if (staffData.departmentId) {
-        setSelectedDepartmentId(staffData.departmentId);
-      }
-      if (staffData.granularPermissions) {
-        // Parse JSON string to object
-        const parsed = JSON.parse(staffData.granularPermissions);
-        setPermissions(parsed);
-      } else {
-        // Set default permissions based on role
-        const role = (staffData.staffRoleType as StaffRoleType) || 'Staff';
-        const defaults = defaultPermissions[role];
-        setPermissions({ ...({} as GranularPermissions), ...defaults, ...workTripDefaults(role) } as GranularPermissions);
-      }
-    }
-  }, [staffData]);
-
-  // Update mutation using GraphQL
-  const updateMutation = useMutation({
-    mutationFn: async (data: {
-      staff_role_type: StaffRoleType;
-      department_id?: string;
-      granular_permissions: GranularPermissions;
-    }) => {
-      return await updateStaffRBACRole({
-        staffId,
-        staffRoleType: data.staff_role_type,
-        departmentId: data.department_id,
-        granularPermissions: JSON.stringify(data.granular_permissions),
-      });
-    },
-    onSuccess: (response) => {
-      if (response.success) {
-        queryClient.invalidateQueries({ queryKey: ['staff-rbac', staffId] });
-        queryClient.invalidateQueries({ queryKey: ['staff'] });
-        setSuccess(response.message || 'Staff role and permissions updated successfully!');
-        setTimeout(() => {
-          router.push('/staff');
-        }, 2000);
-      } else {
-        setError(response.message || 'Failed to update roles. Please try again.');
-        setTimeout(() => setError(''), 5000);
-      }
-    },
-    onError: (error: any) => {
-      setError(error.message || 'Failed to update roles. Please try again.');
-      setTimeout(() => setError(''), 5000);
-    },
-  });
-
-  const handleRoleChange = (role: StaffRoleType) => {
-    setSelectedRole(role);
-    // Auto-fill default permissions for the role
-    const defaults = defaultPermissions[role];
-    setPermissions({ ...({} as GranularPermissions), ...defaults, ...workTripDefaults(role) } as GranularPermissions);
-  };
-
-  const workTrips = permissions as WithWorkTrips;
-  const toggleWorkTrip = (key: WorkTripPermission) => {
-    setPermissions((prev) => ({ ...prev, [key]: !(prev as WithWorkTrips)[key] }) as GranularPermissions);
-  };
-
-  const handlePermissionChange = (key: keyof GranularPermissions) => {
-    setPermissions(prev => ({ ...prev, [key]: !prev[key] }));
-  };
-
-  const applyVisitorPreset = (presetName: keyof typeof visitorPermissionPresets) => {
-    const preset = visitorPermissionPresets[presetName];
-    setPermissions(prev => ({ ...prev, ...preset }));
-  };
-
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-
-    if (selectedRole === 'DepartmentManager' && !selectedDepartmentId) {
-      setError('Please select a department for the Department Manager role');
-      setTimeout(() => setError(''), 3000);
-      return;
-    }
-
-    updateMutation.mutate({
-      staff_role_type: selectedRole,
-      department_id: selectedRole === 'DepartmentManager' ? selectedDepartmentId : undefined,
-      granular_permissions: permissions,
-    });
-  };
-
-  const handleLogout = async () => {
-    localStorage.clear();
-    router.push('/login');
-  };
-
-  if (!userInfo || staffLoading) {
-    return (
-        <div className="flex items-center justify-center min-h-screen">
-          <div className="text-gray-600">Loading...</div>
-        </div>
-    );
+  const submit = () => {
+    setError('')
+    if (role === 'DepartmentManager' && !departmentId) return setError('Choose the department they manage.')
+    save.mutate()
   }
 
-  const isAdmin = isAdministrator(userInfo.userRole);
-  const roleDisplayName = getUserRoleDisplayName(userInfo.userRole);
-  const layoutUserInfo = {
-    username: userInfo.username,
-    email: userInfo.email,
-    profilePicUrl: userInfo.profilePicUrl,
-    logoUrl: userInfo.logoUrl,
-    organizationName: userInfo.organizationName,
-    accountType: userInfo.accountType,
-    organizationType: userInfo.organizationType,
-    isAdministrator: isAdmin,
-    staffRole: userInfo.staffRole,
-    department: userInfo.department,
-  };
+  const changeRole = (r: Role) => {
+    setRole(r)
+    setPerms(defaultsFor(r))
+  }
+
+  const s = staff.data
 
   return (
-      <ApplicationLayout
-          userInfo={createLayoutUserInfo(userInfo)}
-          onLogout={handleLogout}
-          roleDisplayName={roleDisplayName}
-          isAdmin={isAdmin}
+      <div className="max-w-4xl space-y-6">
+        <PageHeader
+            eyebrow="Staff"
+            title={s ? `${s.firstName} ${s.lastName}` : 'Role and permissions'}
+            description={s ? `@${s.username}${s.departmentName ? ` · ${s.departmentName}` : ''}` : undefined}
+        />
+
+        {staff.isError && <Notice tone="error">{(staff.error as Error)?.message || 'Could not load their role.'}</Notice>}
+        {error && (
+            <Notice tone="error" onDismiss={() => setError('')}>
+              {error}
+            </Notice>
+        )}
+
+        {staff.isLoading ? (
+            <Panel>
+              <LoadingRows rows={5} />
+            </Panel>
+        ) : (
+            s && (
+                <>
+                  <Panel title="Role">
+                    <p className="mb-5 text-sm text-ink-muted">Choosing a role fills in its usual permissions below. You can change any of them afterwards.</p>
+                    <RadioGroup value={role} onChange={(v) => changeRole(v as Role)} className="grid grid-cols-1 gap-x-8 gap-y-5 sm:grid-cols-2 *:mb-0">
+                      {ROLES.map((r) => (
+                          <RadioField key={r.id}>
+                            <Radio value={r.id} color="blue" />
+                            <Label>{r.label}</Label>
+                            <Description>{r.text}</Description>
+                          </RadioField>
+                      ))}
+                    </RadioGroup>
+
+                    {role === 'DepartmentManager' && (
+                        <Field className="mt-6 max-w-sm">
+                          <Label>Department they manage</Label>
+                          <Select value={departmentId} onChange={(e) => setDepartmentId(e.target.value)}>
+                            <option value="">Choose a department</option>
+                            {departments.map((d) => (
+                                <option key={d.id} value={d.id}>
+                                  {d.name}
+                                </option>
+                            ))}
+                          </Select>
+                        </Field>
+                    )}
+                  </Panel>
+
+                  {GROUPS.map((g) => (
+                      <PermissionGroup
+                          key={g.title}
+                          group={g}
+                          perms={perms}
+                          onToggle={(key, on) => setPerms((p) => ({ ...p, [key]: on }))}
+                          presets={
+                              g.title === 'Visitors' && (
+                                  <div className="mb-6 grid grid-cols-2 gap-2 sm:grid-cols-3">
+                                    {VISITOR_PRESETS.map((p) => (
+                                        <button
+                                            key={p.label}
+                                            type="button"
+                                            onClick={() => setPerms((cur) => ({ ...cur, ...Object.fromEntries(VISITOR_KEYS.map((k) => [k, p.on.includes(k)])) }))}
+                                            className="rounded-lg px-3 py-2 text-left ring-1 ring-line transition-colors hover:bg-primary-soft hover:ring-primary/20"
+                                        >
+                                          <span className="block text-sm font-medium text-ink">{p.label}</span>
+                                          <span className="block text-xs text-ink-faint">{p.text}</span>
+                                        </button>
+                                    ))}
+                                  </div>
+                              )
+                          }
+                      />
+                  ))}
+
+                  <div className="sticky bottom-0 -mx-1 flex gap-3 border-t border-line bg-canvas/95 px-1 py-4 backdrop-blur">
+                    <Button className="btn-primary" onClick={submit} disabled={save.isPending}>
+                      {save.isPending ? 'Saving…' : 'Save'}
+                    </Button>
+                    <Button plain onClick={() => router.push('/staff')}>
+                      Cancel
+                    </Button>
+                  </div>
+                </>
+            )
+        )}
+      </div>
+  )
+}
+
+function PermissionGroup({
+                           group,
+                           perms,
+                           onToggle,
+                           presets,
+                         }: {
+  group: Group
+  perms: Perms
+  onToggle: (key: string, on: boolean) => void
+  presets?: React.ReactNode
+}) {
+  const keys = useMemo(() => group.sections.flatMap((s) => s.items.map((i) => i.key)), [group])
+  const on = keys.filter((k) => perms[k]).length
+
+  return (
+      <Panel
+          title={group.title}
+          actions={
+            <span className="text-xs tabular-nums text-ink-faint">
+          {on} of {keys.length} on
+        </span>
+          }
       >
-        <div className="max-w-4xl space-y-6">
-          <div>
-            <Button onClick={() => router.push('/staff')} className="mb-4">
-              ← Back to Staff List
-            </Button>
-            <Heading>Manage Staff Role & Permissions</Heading>
-            {staffData && (
-                <Text className="mt-2">
-                  {staffData.firstName} {staffData.lastName} (@{staffData.username})
-                </Text>
-            )}
-            {staffData?.departmentName && (
-                <Text className="text-sm text-gray-500">
-                  Department: {staffData.departmentName}
-                </Text>
-            )}
-          </div>
-
-          {error && (
-              <div className="rounded-lg bg-red-50 p-4 text-sm text-red-800 dark:bg-red-950 dark:text-red-200">
-                <strong>Error:</strong> {error}
-              </div>
-          )}
-
-          {success && (
-              <div className="rounded-lg bg-green-50 p-4 text-sm text-green-800 dark:bg-green-950 dark:text-green-200">
-                <strong>Success:</strong> {success}
-              </div>
-          )}
-
-          <form onSubmit={handleSubmit} className="space-y-8">
-            {/* Role Selection */}
-            <div className="rounded-lg bg-white p-6 shadow-sm ring-1 ring-zinc-950/5 dark:bg-zinc-900 dark:ring-white/10">
-              <h3 className="text-base font-semibold text-zinc-950 dark:text-white mb-4">
-                Staff Role
-              </h3>
-              <Text className="text-sm mb-6">
-                Select the role that defines this staff member's level of access and responsibilities in the system.
-              </Text>
-
-              <RadioGroup value={selectedRole} onChange={(value) => handleRoleChange(value as StaffRoleType)}>
-                <div className="space-y-4">
-                  {(Object.keys(roleDescriptions) as StaffRoleType[]).map((role) => (
-                      <RadioField key={role}>
-                        <Radio value={role} />
-                        <Label>{role.replace(/([A-Z])/g, ' $1').trim()}</Label>
-                        <Description>{roleDescriptions[role]}</Description>
-                      </RadioField>
+        {group.text && <p className="mb-5 text-sm text-ink-muted">{group.text}</p>}
+        {presets}
+        <div className="space-y-6">
+          {group.sections.map((section, i) => (
+              <div key={section.title ?? i}>
+                {section.title && <p className="mb-3 text-xs font-semibold tracking-wide text-ink-faint uppercase">{section.title}</p>}
+                <div className="grid grid-cols-1 gap-x-8 gap-y-4 sm:grid-cols-2">
+                  {section.items.map((item) => (
+                      <CheckboxField key={item.key}>
+                        <Checkbox color="blue" checked={!!perms[item.key]} onChange={(v) => onToggle(item.key, v)} />
+                        <Label>{item.label}</Label>
+                        {item.text && <Description>{item.text}</Description>}
+                      </CheckboxField>
                   ))}
                 </div>
-              </RadioGroup>
-
-              {/* Department Selection for Department Manager */}
-              {selectedRole === 'DepartmentManager' && (
-                  <Field className="mt-6">
-                    <Label>Managed Department *</Label>
-                    <Description>Select which department this manager will oversee</Description>
-                    <Select
-                        value={selectedDepartmentId}
-                        onChange={(e) => setSelectedDepartmentId(e.target.value)}
-                        className="mt-2"
-                    >
-                      <option value="">Select a department</option>
-                      {departmentsData?.map((dept) => (
-                          <option key={dept.id} value={dept.id}>
-                            {dept.name}
-                          </option>
-                      ))}
-                    </Select>
-                  </Field>
-              )}
-            </div>
-
-            {/* Granular Permissions */}
-            <div className="rounded-lg bg-white p-6 shadow-sm ring-1 ring-zinc-950/5 dark:bg-zinc-900 dark:ring-white/10">
-              <h3 className="text-base font-semibold text-zinc-950 dark:text-white mb-4">
-                Granular Permissions
-              </h3>
-              <Text className="text-sm mb-6">
-                Fine-tune specific permissions for this staff member. These are pre-filled based on the selected role but can be customized.
-              </Text>
-
-              <div className="space-y-6">
-                {/* Organization Permissions */}
-                <div>
-                  <h4 className="text-sm font-medium text-zinc-900 dark:text-zinc-100 mb-3">
-                    Organization & Settings
-                  </h4>
-                  <div className="space-y-2">
-                    <CheckboxField>
-                      <Checkbox
-                          checked={permissions.can_update_org_settings || false}
-                          onChange={() => handlePermissionChange('can_update_org_settings')}
-                      />
-                      <Label>Can update organization settings</Label>
-                    </CheckboxField>
-                    <CheckboxField>
-                      <Checkbox
-                          checked={permissions.can_manage_database_config || false}
-                          onChange={() => handlePermissionChange('can_manage_database_config')}
-                      />
-                      <Label>Can manage database configuration</Label>
-                    </CheckboxField>
-                    <CheckboxField>
-                      <Checkbox
-                          checked={permissions.can_view_org_info || false}
-                          onChange={() => handlePermissionChange('can_view_org_info')}
-                      />
-                      <Label>Can view organization information</Label>
-                    </CheckboxField>
-                  </div>
-                </div>
-
-                {/* Staff Management Permissions */}
-                <div>
-                  <h4 className="text-sm font-medium text-zinc-900 dark:text-zinc-100 mb-3">
-                    Staff Management
-                  </h4>
-                  <div className="space-y-2">
-                    <CheckboxField>
-                      <Checkbox
-                          checked={permissions.can_register_staff || false}
-                          onChange={() => handlePermissionChange('can_register_staff')}
-                      />
-                      <Label>Can register new staff</Label>
-                    </CheckboxField>
-                    <CheckboxField>
-                      <Checkbox
-                          checked={permissions.can_update_staff_info || false}
-                          onChange={() => handlePermissionChange('can_update_staff_info')}
-                      />
-                      <Label>Can update staff information</Label>
-                    </CheckboxField>
-                    <CheckboxField>
-                      <Checkbox
-                          checked={permissions.can_view_staff_list || false}
-                          onChange={() => handlePermissionChange('can_view_staff_list')}
-                      />
-                      <Label>Can view staff list</Label>
-                    </CheckboxField>
-                    <CheckboxField>
-                      <Checkbox
-                          checked={permissions.can_assign_roles || false}
-                          onChange={() => handlePermissionChange('can_assign_roles')}
-                      />
-                      <Label>Can assign roles to staff</Label>
-                    </CheckboxField>
-                    <CheckboxField>
-                      <Checkbox
-                          checked={permissions.can_reset_staff_passwords || false}
-                          onChange={() => handlePermissionChange('can_reset_staff_passwords')}
-                      />
-                      <Label>Can reset staff passwords</Label>
-                    </CheckboxField>
-                  </div>
-                </div>
-
-                {/* Department Management Permissions */}
-                <div>
-                  <h4 className="text-sm font-medium text-zinc-900 dark:text-zinc-100 mb-3">
-                    Department Management
-                  </h4>
-                  <div className="space-y-2">
-                    <CheckboxField>
-                      <Checkbox
-                          checked={permissions.can_create_departments || false}
-                          onChange={() => handlePermissionChange('can_create_departments')}
-                      />
-                      <Label>Can create departments</Label>
-                    </CheckboxField>
-                    <CheckboxField>
-                      <Checkbox
-                          checked={permissions.can_update_departments || false}
-                          onChange={() => handlePermissionChange('can_update_departments')}
-                      />
-                      <Label>Can update departments</Label>
-                    </CheckboxField>
-                    <CheckboxField>
-                      <Checkbox
-                          checked={permissions.can_view_departments || false}
-                          onChange={() => handlePermissionChange('can_view_departments')}
-                      />
-                      <Label>Can view departments</Label>
-                    </CheckboxField>
-                  </div>
-                </div>
-
-                {/* Visitor Management Permissions */}
-                <div>
-                  <h4 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100 mb-2">
-                    🎫 Visitor Management
-                  </h4>
-                  <Text className="text-xs text-zinc-600 dark:text-zinc-400 mb-4">
-                    Control access to visitor tracking, security gate, customer care routing, and department service operations.
-                  </Text>
-
-                  {/* Quick Presets for Visitor Permissions */}
-                  <div className="mb-6 p-4 bg-zinc-50 dark:bg-zinc-800/50 rounded-lg border border-zinc-200 dark:border-zinc-700">
-                    <h5 className="text-xs font-semibold text-zinc-800 dark:text-zinc-200 mb-3">
-                      Quick Presets (Apply common permission sets)
-                    </h5>
-                    <Text className="text-xs text-zinc-600 dark:text-zinc-400 mb-3">
-                      Select the appropriate department first, then apply the matching preset. These presets only affect visitor management permissions.
-                    </Text>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                      <button
-                          type="button"
-                          onClick={() => applyVisitorPreset('securityOfficer')}
-                          className="px-3 py-2 text-xs text-left bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-600 rounded hover:bg-zinc-50 dark:hover:bg-zinc-800 transition-colors"
-                      >
-                        <div className="font-medium text-zinc-900 dark:text-zinc-100">Security Officer</div>
-                        <div className="text-zinc-500 dark:text-zinc-400">Entry/exit scanning + logs + alerts</div>
-                        <div className="text-[10px] text-zinc-400 mt-1">For: Security Dept Staff</div>
-                      </button>
-                      <button
-                          type="button"
-                          onClick={() => applyVisitorPreset('securityManager')}
-                          className="px-3 py-2 text-xs text-left bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-600 rounded hover:bg-zinc-50 dark:hover:bg-zinc-800 transition-colors"
-                      >
-                        <div className="font-medium text-zinc-900 dark:text-zinc-100">Security Manager</div>
-                        <div className="text-zinc-500 dark:text-zinc-400">Security ops + analytics + reports</div>
-                        <div className="text-[10px] text-zinc-400 mt-1">For: Security Dept Manager</div>
-                      </button>
-                      <button
-                          type="button"
-                          onClick={() => applyVisitorPreset('customerCareOfficer')}
-                          className="px-3 py-2 text-xs text-left bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-600 rounded hover:bg-zinc-50 dark:hover:bg-zinc-800 transition-colors"
-                      >
-                        <div className="font-medium text-zinc-900 dark:text-zinc-100">Customer Care Officer</div>
-                        <div className="text-zinc-500 dark:text-zinc-400">Route visitors + assign destinations</div>
-                        <div className="text-[10px] text-zinc-400 mt-1">For: Customer Management Dept Staff</div>
-                      </button>
-                      <button
-                          type="button"
-                          onClick={() => applyVisitorPreset('customerCareManager')}
-                          className="px-3 py-2 text-xs text-left bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-600 rounded hover:bg-zinc-50 dark:hover:bg-zinc-800 transition-colors"
-                      >
-                        <div className="font-medium text-zinc-900 dark:text-zinc-100">Customer Care Manager</div>
-                        <div className="text-zinc-500 dark:text-zinc-400">Routing ops + analytics + reports</div>
-                        <div className="text-[10px] text-zinc-400 mt-1">For: Customer Management Dept Manager</div>
-                      </button>
-                      <button
-                          type="button"
-                          onClick={() => applyVisitorPreset('departmentStaff')}
-                          className="px-3 py-2 text-xs text-left bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-600 rounded hover:bg-zinc-50 dark:hover:bg-zinc-800 transition-colors"
-                      >
-                        <div className="font-medium text-zinc-900 dark:text-zinc-100">Department Staff</div>
-                        <div className="text-zinc-500 dark:text-zinc-400">View assigned + mark served + transfer</div>
-                        <div className="text-[10px] text-zinc-400 mt-1">For: Any Dept Staff serving visitors</div>
-                      </button>
-                      <button
-                          type="button"
-                          onClick={() => applyVisitorPreset('externalSecurity')}
-                          className="px-3 py-2 text-xs text-left bg-red-50 dark:bg-red-950/20 border border-red-300 dark:border-red-700 rounded hover:bg-red-100 dark:hover:bg-red-950/30 transition-colors"
-                      >
-                        <div className="font-medium text-red-900 dark:text-red-200">⚠️ External Security</div>
-                        <div className="text-red-700 dark:text-red-400">Entry/exit scanning ONLY</div>
-                        <div className="text-[10px] text-red-600 dark:text-red-500 mt-1">MINIMAL access for contractors</div>
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Security Operations */}
-                  <div className="mb-4">
-                    <h5 className="text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-2">
-                      Security Operations (Security Department)
-                    </h5>
-                    <div className="space-y-2 pl-2">
-                      <CheckboxField>
-                        <Checkbox
-                            checked={permissions.can_scan_visitor_entry || false}
-                            onChange={() => handlePermissionChange('can_scan_visitor_entry')}
-                        />
-                        <Label>Can scan visitor entry</Label>
-                        <Description>Scan QR codes and verify OTP at entry gate</Description>
-                      </CheckboxField>
-                      <CheckboxField>
-                        <Checkbox
-                            checked={permissions.can_scan_visitor_exit || false}
-                            onChange={() => handlePermissionChange('can_scan_visitor_exit')}
-                        />
-                        <Label>Can scan visitor exit</Label>
-                        <Description>Process visitor checkout at exit gate</Description>
-                      </CheckboxField>
-                      <CheckboxField>
-                        <Checkbox
-                            checked={permissions.can_view_visitor_logs || false}
-                            onChange={() => handlePermissionChange('can_view_visitor_logs')}
-                        />
-                        <Label>Can view visitor logs</Label>
-                        <Description>Access complete visitor entry/exit records</Description>
-                      </CheckboxField>
-                      <CheckboxField>
-                        <Checkbox
-                            checked={permissions.can_manage_security_alerts || false}
-                            onChange={() => handlePermissionChange('can_manage_security_alerts')}
-                        />
-                        <Label>Can manage security alerts</Label>
-                        <Description>Receive and manage visitor security notifications</Description>
-                      </CheckboxField>
-                    </div>
-                  </div>
-
-                  {/* Customer Care Operations */}
-                  <div className="mb-4">
-                    <h5 className="text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-2">
-                      Customer Care Operations (Customer Management Department)
-                    </h5>
-                    <div className="space-y-2 pl-2">
-                      <CheckboxField>
-                        <Checkbox
-                            checked={permissions.can_route_visitors || false}
-                            onChange={() => handlePermissionChange('can_route_visitors')}
-                        />
-                        <Label>Can route visitors</Label>
-                        <Description>Assign visitors to departments and staff</Description>
-                      </CheckboxField>
-                      <CheckboxField>
-                        <Checkbox
-                            checked={permissions.can_assign_visitor_destination || false}
-                            onChange={() => handlePermissionChange('can_assign_visitor_destination')}
-                        />
-                        <Label>Can assign visitor destination</Label>
-                        <Description>Set office location and specific staff member</Description>
-                      </CheckboxField>
-                      <CheckboxField>
-                        <Checkbox
-                            checked={permissions.can_update_visitor_status || false}
-                            onChange={() => handlePermissionChange('can_update_visitor_status')}
-                        />
-                        <Label>Can update visitor status</Label>
-                        <Description>Change visitor workflow status</Description>
-                      </CheckboxField>
-                      <CheckboxField>
-                        <Checkbox
-                            checked={permissions.can_send_visitor_notifications || false}
-                            onChange={() => handlePermissionChange('can_send_visitor_notifications')}
-                        />
-                        <Label>Can send visitor notifications</Label>
-                        <Description>Send SMS updates to visitors</Description>
-                      </CheckboxField>
-                    </div>
-                  </div>
-
-                  {/* Department Operations */}
-                  <div className="mb-4">
-                    <h5 className="text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-2">
-                      Department Operations (Service Providers)
-                    </h5>
-                    <div className="space-y-2 pl-2">
-                      <CheckboxField>
-                        <Checkbox
-                            checked={permissions.can_view_assigned_visitors || false}
-                            onChange={() => handlePermissionChange('can_view_assigned_visitors')}
-                        />
-                        <Label>Can view assigned visitors</Label>
-                        <Description>See visitors assigned to their department/person</Description>
-                      </CheckboxField>
-                      <CheckboxField>
-                        <Checkbox
-                            checked={permissions.can_mark_visitor_served || false}
-                            onChange={() => handlePermissionChange('can_mark_visitor_served')}
-                        />
-                        <Label>Can mark visitor served</Label>
-                        <Description>Complete service and mark visitor as served</Description>
-                      </CheckboxField>
-                      <CheckboxField>
-                        <Checkbox
-                            checked={permissions.can_transfer_visitors || false}
-                            onChange={() => handlePermissionChange('can_transfer_visitors')}
-                        />
-                        <Label>Can transfer visitors</Label>
-                        <Description>Transfer visitor to another department/staff</Description>
-                      </CheckboxField>
-                      <CheckboxField>
-                        <Checkbox
-                            checked={permissions.can_view_visitor_history || false}
-                            onChange={() => handlePermissionChange('can_view_visitor_history')}
-                        />
-                        <Label>Can view visitor history</Label>
-                        <Description>Access historical visitor records and journey logs</Description>
-                      </CheckboxField>
-                    </div>
-                  </div>
-
-                  {/* Analytics & Reports */}
-                  <div className="mb-4">
-                    <h5 className="text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-2">
-                      Analytics & Reports
-                    </h5>
-                    <div className="space-y-2 pl-2">
-                      <CheckboxField>
-                        <Checkbox
-                            checked={permissions.can_view_visitor_analytics || false}
-                            onChange={() => handlePermissionChange('can_view_visitor_analytics')}
-                        />
-                        <Label>Can view visitor analytics</Label>
-                        <Description>Access visitor statistics and metrics</Description>
-                      </CheckboxField>
-                      <CheckboxField>
-                        <Checkbox
-                            checked={permissions.can_export_visitor_reports || false}
-                            onChange={() => handlePermissionChange('can_export_visitor_reports')}
-                        />
-                        <Label>Can export visitor reports</Label>
-                        <Description>Generate and download visitor reports</Description>
-                      </CheckboxField>
-                      <CheckboxField>
-                        <Checkbox
-                            checked={permissions.can_generate_visitor_insights || false}
-                            onChange={() => handlePermissionChange('can_generate_visitor_insights')}
-                        />
-                        <Label>Can generate visitor insights</Label>
-                        <Description>Create advanced analytics and trends</Description>
-                      </CheckboxField>
-                    </div>
-                  </div>
-
-                  {/* Executive/VIP Roles */}
-                  <div className="mb-4">
-                    <h5 className="text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-2">
-                      Executive/VIP Roles (for CEO visitor auto-routing)
-                    </h5>
-                    <div className="space-y-2 pl-2">
-                      <CheckboxField>
-                        <Checkbox
-                            checked={permissions.is_chief_executive_officer || false}
-                            onChange={() => handlePermissionChange('is_chief_executive_officer')}
-                        />
-                        <Label>Is Chief Executive Officer</Label>
-                        <Description>CEO role - visitors requesting CEO are routed here</Description>
-                      </CheckboxField>
-                      <CheckboxField>
-                        <Checkbox
-                            checked={permissions.is_secretary || false}
-                            onChange={() => handlePermissionChange('is_secretary')}
-                        />
-                        <Label>Is Secretary</Label>
-                        <Description>VIP visitors are auto-routed to secretary first</Description>
-                      </CheckboxField>
-                      <CheckboxField>
-                        <Checkbox
-                            checked={permissions.is_executive_assistant || false}
-                            onChange={() => handlePermissionChange('is_executive_assistant')}
-                        />
-                        <Label>Is Executive Assistant</Label>
-                        <Description>VIP visitors are auto-routed to executive assistant</Description>
-                      </CheckboxField>
-                      <CheckboxField>
-                        <Checkbox
-                            checked={permissions.is_personal_assistant || false}
-                            onChange={() => handlePermissionChange('is_personal_assistant')}
-                        />
-                        <Label>Is Personal Assistant</Label>
-                        <Description>VIP visitors are auto-routed to personal assistant</Description>
-                      </CheckboxField>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Work Trips */}
-                <div>
-                  <h4 className="text-sm font-medium text-zinc-900 dark:text-zinc-100 mb-3">
-                    🚕 Work Trips
-                  </h4>
-                  <Text className="text-xs mb-3">
-                    For a transport administrator (in any department) and for finance. Approving trips and
-                    claims is set separately, per person, under Work Trips → Approvers.
-                  </Text>
-                  <div className="space-y-2">
-                    <CheckboxField>
-                      <Checkbox
-                          checked={workTrips.can_manage_work_trips || false}
-                          onChange={() => toggleWorkTrip('can_manage_work_trips')}
-                      />
-                      <Label>Can manage work trips</Label>
-                      <Description>
-                        Settings, linked staff, approvers, department budgets and the fleet; also sees all trips,
-                        claims and spending
-                      </Description>
-                    </CheckboxField>
-                    <CheckboxField>
-                      <Checkbox
-                          checked={workTrips.can_view_work_trip_spending || false}
-                          onChange={() => toggleWorkTrip('can_view_work_trip_spending')}
-                      />
-                      <Label>Can view work trip spending</Label>
-                      <Description>All work trips, claims, budgets and spending, read only (finance, audit)</Description>
-                    </CheckboxField>
-                  </div>
-                </div>
               </div>
-            </div>
-
-            <div className="flex gap-4">
-              <Button type="submit" disabled={updateMutation.isPending}>
-                {updateMutation.isPending ? 'Saving...' : 'Save Changes'}
-              </Button>
-              <Button
-                  type="button"
-                  onClick={() => router.push('/staff')}
-                  outline
-              >
-                Cancel
-              </Button>
-            </div>
-          </form>
+          ))}
         </div>
-      </ApplicationLayout>
-  );
+      </Panel>
+  )
 }
+
 

@@ -1,188 +1,94 @@
-'use client';
+'use client'
 
-import { useState, useEffect } from 'react';
-import { Heading } from './heading';
-import { Text } from './text';
-import { Badge } from './badge';
-import { getInvitationStats, type InvitationStats as StatsType } from '@/lib/invitation-api';
-import {
-  EnvelopeIcon,
-  ClockIcon,
-  CheckCircleIcon,
-  XCircleIcon,
-  ChartBarIcon,
-} from '@heroicons/react/20/solid';
+/** How the invitations to the mobile app are going: sent, waiting, accepted, expired. */
+
+import { useEffect, useState } from 'react'
+import { CheckCircleIcon, ClockIcon, EnvelopeIcon, XCircleIcon } from '@heroicons/react/16/solid'
+import { getInvitationStats, type InvitationStats as StatsType } from '@/lib/invitation-api'
+import { Notice } from './kastaem-kit'
 
 interface InvitationStatsProps {
-  organizationType: 'business' | 'institution';
-  organizationId: string;
+  organizationType: 'business' | 'institution'
+  organizationId: string
 }
 
-export function InvitationStatsCard({
-  organizationType,
-  organizationId,
-}: InvitationStatsProps) {
-  const [stats, setStats] = useState<StatsType | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+export function InvitationStatsCard({ organizationType, organizationId }: InvitationStatsProps) {
+  const [stats, setStats] = useState<StatsType | null>(null)
+  const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
-    loadStats();
-  }, [organizationType, organizationId]);
-
-  const loadStats = async () => {
-    setLoading(true);
-    try {
-      const data = await getInvitationStats(organizationType, organizationId);
-      setStats(data);
-      setError(null);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load statistics');
-    } finally {
-      setLoading(false);
+    let live = true
+    setStats(null)
+    setError(null)
+    getInvitationStats(organizationType, organizationId)
+        .then((s) => live && setStats(s))
+        .catch((e: unknown) => live && setError(e instanceof Error ? e.message : 'Couldn’t load the invitation figures.'))
+    return () => {
+      live = false
     }
-  };
+  }, [organizationType, organizationId])
 
-  if (loading) {
-    return (
-      <div className="rounded-lg border border-gray-200 bg-white p-6">
-        <div className="animate-pulse space-y-4">
-          <div className="h-6 bg-gray-200 rounded w-48"></div>
-          <div className="grid grid-cols-2 gap-4">
-            <div className="h-20 bg-gray-100 rounded"></div>
-            <div className="h-20 bg-gray-100 rounded"></div>
-            <div className="h-20 bg-gray-100 rounded"></div>
-            <div className="h-20 bg-gray-100 rounded"></div>
-          </div>
-        </div>
-      </div>
-    );
-  }
+  if (error) return <Notice tone="error">{error}</Notice>
 
-  if (error || !stats) {
-    return (
-      <div className="rounded-lg border border-gray-200 bg-white p-6">
-        <div className="flex items-center gap-3 text-red-600">
-          <XCircleIcon className="h-5 w-5" />
-          <Text className="text-sm">
-            {error || 'Failed to load invitation statistics'}
-          </Text>
-        </div>
-      </div>
-    );
-  }
-
-  const statItems = [
-    {
-      label: 'Total Invitations',
-      value: stats.totalInvitations,
-      icon: EnvelopeIcon,
-      color: 'bg-blue-50 text-blue-600',
-    },
-    {
-      label: 'Pending',
-      value: stats.pendingInvitations,
-      icon: ClockIcon,
-      color: 'bg-yellow-50 text-yellow-600',
-    },
-    {
-      label: 'Accepted',
-      value: stats.acceptedInvitations,
-      icon: CheckCircleIcon,
-      color: 'bg-green-50 text-green-600',
-    },
-    {
-      label: 'Expired',
-      value: stats.expiredInvitations,
-      icon: XCircleIcon,
-      color: 'bg-gray-50 text-gray-600',
-    },
-  ];
-
-  const getAcceptanceRateColor = (rate: number) => {
-    if (rate >= 70) return 'bg-green-100 text-green-800';
-    if (rate >= 50) return 'bg-yellow-100 text-yellow-800';
-    return 'bg-red-100 text-red-800';
-  };
+  const items = [
+    { label: 'Sent', value: stats?.totalInvitations, icon: EnvelopeIcon, tone: 'bg-primary-soft text-primary' },
+    { label: 'Waiting', value: stats?.pendingInvitations, icon: ClockIcon, tone: 'bg-accent-soft text-accent-text' },
+    { label: 'Accepted', value: stats?.acceptedInvitations, icon: CheckCircleIcon, tone: 'bg-success-soft text-success' },
+    { label: 'Expired', value: stats?.expiredInvitations, icon: XCircleIcon, tone: 'bg-zinc-100 text-ink-muted' },
+  ]
+  const rate = stats?.acceptanceRate ?? 0
+  const share = stats && stats.totalInvitations > 0 ? (stats.acceptedInvitations / stats.totalInvitations) * 100 : 0
 
   return (
-    <div className="rounded-lg border border-gray-200 bg-white p-6 space-y-6">
-      {/* Header */}
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <div className="rounded-lg bg-indigo-50 p-2">
-            <ChartBarIcon className="h-6 w-6 text-indigo-600" />
-          </div>
+      <section className="card space-y-6 p-6">
+        <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
-            <Heading level={3}>Invitation Statistics</Heading>
-            <Text className="text-sm text-gray-500">User registration metrics</Text>
+            <h2 className="font-display text-base font-semibold text-ink">App invitations</h2>
+            <p className="mt-0.5 text-sm text-ink-muted">People invited to register on the Kastaem app.</p>
           </div>
-        </div>
-
-        {/* Acceptance Rate Badge */}
-        <div className="text-right">
-          <Text className="text-xs text-gray-500 uppercase tracking-wide mb-1">
-            Acceptance Rate
-          </Text>
-          <Badge className={getAcceptanceRateColor(stats.acceptanceRate)}>
-            {stats.acceptanceRate.toFixed(1)}%
-          </Badge>
-        </div>
-      </div>
-
-      {/* Stats Grid */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        {statItems.map((item) => (
-          <div
-            key={item.label}
-            className="rounded-lg border border-gray-100 p-4 hover:border-gray-200 transition-colors"
-          >
-            <div className="flex items-center gap-3 mb-2">
-              <div className={`rounded-lg p-2 ${item.color}`}>
-                <item.icon className="h-5 w-5" />
+          {stats && stats.totalInvitations > 0 && (
+              <div className="text-right">
+                <p className="text-xs font-medium text-ink-faint">Accepted</p>
+                <p className={rate >= 70 ? 'font-display text-xl font-semibold text-success' : rate >= 50 ? 'font-display text-xl font-semibold text-accent-text' : 'font-display text-xl font-semibold text-danger'}>
+                  {rate.toFixed(0)}%
+                </p>
               </div>
-              <Text className="text-sm text-gray-500">{item.label}</Text>
-            </div>
-            <Text className="text-2xl font-semibold">{item.value}</Text>
-          </div>
-        ))}
-      </div>
-
-      {/* Summary Bar */}
-      {stats.totalInvitations > 0 && (
-        <div className="pt-4 border-t border-gray-100">
-          <div className="flex items-center justify-between mb-2">
-            <Text className="text-sm font-medium text-gray-700">
-              Registration Progress
-            </Text>
-            <Text className="text-sm text-gray-500">
-              {stats.acceptedInvitations} of {stats.totalInvitations} registered
-            </Text>
-          </div>
-
-          {/* Progress Bar */}
-          <div className="h-2 bg-gray-100 rounded-full overflow-hidden">
-            <div
-              className="h-full bg-green-500 transition-all duration-500"
-              style={{
-                width: `${
-                  (stats.acceptedInvitations / stats.totalInvitations) * 100
-                }%`,
-              }}
-            />
-          </div>
+          )}
         </div>
-      )}
 
-      {/* No Data Message */}
-      {stats.totalInvitations === 0 && (
-        <div className="text-center py-8 border-t border-gray-100">
-          <EnvelopeIcon className="h-12 w-12 text-gray-300 mx-auto mb-3" />
-          <Text className="text-sm text-gray-500">
-            No invitations sent yet. Start inviting users to register on the mobile app.
-          </Text>
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          {items.map((it) => (
+              <div key={it.label} className="rounded-xl p-4 ring-1 ring-line-soft">
+                <div className="flex items-center gap-2">
+              <span className={`flex size-7 items-center justify-center rounded-lg ${it.tone}`}>
+                <it.icon className="size-4" />
+              </span>
+                  <span className="text-sm text-ink-muted">{it.label}</span>
+                </div>
+                <p className="mt-2 font-display text-2xl font-semibold tabular-nums text-ink">
+                  {stats ? it.value : <span className="inline-block h-7 w-10 animate-pulse rounded bg-line-soft align-middle" />}
+                </p>
+              </div>
+          ))}
         </div>
-      )}
-    </div>
-  );
+
+        {stats &&
+            (stats.totalInvitations > 0 ? (
+                <div>
+                  <div className="mb-1.5 flex justify-between text-xs text-ink-muted">
+                    <span>Registered</span>
+                    <span className="tabular-nums">
+                {stats.acceptedInvitations} of {stats.totalInvitations}
+              </span>
+                  </div>
+                  <div className="h-2 overflow-hidden rounded-full bg-line-soft">
+                    <div className="h-full rounded-full bg-success transition-all duration-500" style={{ width: `${share}%` }} />
+                  </div>
+                </div>
+            ) : (
+                <p className="border-t border-line-soft pt-5 text-center text-sm text-ink-faint">No invitations yet. Invite people from their records to register on the app.</p>
+            ))}
+      </section>
+  )
 }
+

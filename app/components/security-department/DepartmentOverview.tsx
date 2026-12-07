@@ -1,119 +1,46 @@
-'use client';
+'use client'
 
-import { Users, UserCheck, Eye, AlertTriangle, TrendingUp, TrendingDown } from 'lucide-react';
-import { useSecurityDepartmentOverview } from '@/hooks/use-security-department';
+import clsx from 'clsx'
+import { ArrowTrendingDownIcon, ArrowTrendingUpIcon } from '@heroicons/react/16/solid'
+import { useSecurityDepartmentOverview } from '@/hooks/use-security-department'
+import { Notice, StatGrid } from '../kastaem-kit'
 
+/** The security department's figures for today, with the change on the last period. */
 export function DepartmentOverview() {
-  const { data: overview, isLoading } = useSecurityDepartmentOverview();
+  const { data: overview, isLoading } = useSecurityDepartmentOverview()
 
-  if (isLoading) {
-    return (
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        {[...Array(4)].map((_, i) => (
-          <div key={i} className="rounded-xl border border-white/10 bg-zinc-900 p-6 animate-pulse">
-            <div className="h-12 w-12 bg-zinc-800 rounded-lg mb-4" />
-            <div className="h-4 bg-zinc-800 rounded w-24 mb-2" />
-            <div className="h-8 bg-zinc-800 rounded w-16" />
-          </div>
-        ))}
-      </div>
-    );
-  }
+  if (!isLoading && !overview) return <Notice tone="error">Couldn’t load the department’s figures.</Notice>
 
-  if (!overview) {
-    return (
-      <div className="rounded-xl border border-red-500/50 bg-red-500/10 p-6 text-center">
-        <AlertTriangle className="h-12 w-12 text-red-400 mx-auto mb-3" />
-        <p className="text-red-300">Failed to load department overview</p>
-      </div>
-    );
-  }
+  // More incidents is bad news, so their colours are the other way round
+  const trend = (n?: number, worseWhenUp = false) =>
+      n ? (
+          <span className={clsx('inline-flex items-center gap-1', n > 0 !== worseWhenUp ? 'text-success' : 'text-danger')}>
+        {n > 0 ? <ArrowTrendingUpIcon className="size-3.5" /> : <ArrowTrendingDownIcon className="size-3.5" />}
+            {Math.abs(n)}% on last period
+      </span>
+      ) : undefined
 
-  const stats = [
-    {
-      label: 'Internal Staff',
-      value: overview.internalStaffCount,
-      icon: Users,
-      color: 'blue',
-      trend: overview.trends.staffChange,
-    },
-    {
-      label: 'External Contractors',
-      value: overview.externalStaffCount,
-      icon: UserCheck,
-      color: 'green',
-      trend: overview.trends.staffChange,
-    },
-    {
-      label: 'Visitors Today',
-      value: overview.visitorsToday,
-      icon: Eye,
-      color: 'purple',
-      trend: overview.trends.visitorsChange,
-    },
-    {
-      label: 'Active Incidents',
-      value: overview.activeIncidents,
-      icon: AlertTriangle,
-      color: overview.activeIncidents > 0 ? 'red' : 'zinc',
-      trend: overview.trends.incidentsChange,
-    },
-  ];
-
+  const t = overview?.trends
   return (
-    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-      {stats.map((stat) => (
-        <StatCard key={stat.label} {...stat} />
-      ))}
-    </div>
-  );
-}
-
-interface StatCardProps {
-  label: string;
-  value: number;
-  icon: React.ComponentType<{ className?: string }>;
-  color: string;
-  trend?: number;
-}
-
-function StatCard({ label, value, icon: Icon, color, trend }: StatCardProps) {
-  const colorClasses = {
-    blue: 'bg-blue-500/10 border-blue-500/50 text-blue-400',
-    green: 'bg-green-500/10 border-green-500/50 text-green-400',
-    purple: 'bg-purple-500/10 border-purple-500/50 text-purple-400',
-    red: 'bg-red-500/10 border-red-500/50 text-red-400',
-    zinc: 'bg-zinc-500/10 border-zinc-500/50 text-zinc-400',
-  }[color];
-
-  const showTrend = trend !== undefined && trend !== 0;
-  const isPositive = trend && trend > 0;
-
-  return (
-    <div className="rounded-xl border border-white/10 bg-zinc-900 p-6 hover:bg-zinc-900/80 transition-colors">
-      <div className="flex items-start justify-between mb-4">
-        <div className={`p-3 rounded-lg border ${colorClasses}`}>
-          <Icon className="h-6 w-6" />
-        </div>
-        {showTrend && (
-          <div
-            className={`flex items-center gap-1 text-xs font-medium ${
-              isPositive ? 'text-green-400' : 'text-red-400'
-            }`}
-          >
-            {isPositive ? (
-              <TrendingUp className="h-3 w-3" />
-            ) : (
-              <TrendingDown className="h-3 w-3" />
-            )}
-            {Math.abs(trend)}%
-          </div>
-        )}
+      <div className="space-y-2">
+        <StatGrid
+            loading={isLoading}
+            items={[
+              { label: 'Internal staff', value: overview?.internalStaffCount ?? 0, tone: 'primary' },
+              { label: 'Hired security', value: overview?.externalStaffCount ?? 0 },
+              { label: 'Visitors today', value: overview?.visitorsToday ?? 0, tone: 'success' },
+              { label: 'Open incidents', value: overview?.activeIncidents ?? 0, tone: overview?.activeIncidents ? 'danger' : 'default' },
+            ]}
+        />
+        {t && (t.staffChange || t.visitorsChange || t.incidentsChange) ? (
+            <p className="flex flex-wrap gap-x-6 gap-y-1 text-xs text-ink-faint">
+              {t.staffChange ? <span>Staff: {trend(t.staffChange)}</span> : null}
+              {t.visitorsChange ? <span>Visitors: {trend(t.visitorsChange)}</span> : null}
+              {t.incidentsChange ? <span>Incidents: {trend(t.incidentsChange, true)}</span> : null}
+            </p>
+        ) : null}
       </div>
-      <div>
-        <p className="text-sm text-zinc-400 mb-1">{label}</p>
-        <p className="text-3xl font-bold text-white">{value}</p>
-      </div>
-    </div>
-  );
+  )
 }
+
+

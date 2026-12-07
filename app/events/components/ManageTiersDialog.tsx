@@ -1,70 +1,55 @@
-'use client';
-
 /**
- * Adding tiers to an event that already exists (§19).
+ * Adding tiers to an event that already exists (§19): the same editor as the create
+ * dialog's second step. An organiser prices Regular on Monday and adds VIP on Wednesday;
+ * making that "delete and recreate" would throw away tickets already sold.
  *
- * The same editor the create dialog uses in its second step. Tiers are not a decision you
- * finish making when the event is created: an organiser prices Regular on Monday, sees it
- * selling, and adds VIP on Wednesday. Forcing that through "delete and recreate the event"
- * would throw away the tickets already sold.
+ * No 'use client': only opened from the events page.
  */
 
-import { useState } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
-import { Dialog, DialogActions, DialogBody, DialogTitle } from '../../components/dialog';
-import { Button } from '../../components/button';
-import TierEditor from './TierEditor';
-import { TicketingEvent, TicketType } from '@/lib/ticketing-api';
+import { useState } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
+import { Button } from '../../components/button'
+import { Dialog, DialogActions, DialogBody, DialogDescription, DialogTitle } from '../../components/dialog'
+import TierEditor from './TierEditor'
+import { TicketingEvent, TicketType } from '@/lib/ticketing-api'
 
-export default function ManageTiersDialog({
-  event,
-  onClose,
-}: {
-  event: TicketingEvent | null;
-  onClose: () => void;
-}) {
-  const qc = useQueryClient();
-  /** Seeded from the event and replaced by whatever the server returns after each add. */
-  const [tiers, setTiers] = useState<TicketType[] | null>(null);
+export default function ManageTiersDialog({ event, onClose }: { event: TicketingEvent | null; onClose: () => void }) {
+    const qc = useQueryClient()
+    /** Seeded from the event, then replaced by what the server returns after each add */
+    const [tiers, setTiers] = useState<TicketType[] | null>(null)
 
-  if (!event) return null;
+    if (!event) return null
 
-  const current = tiers ?? event.ticketTypes;
+    const close = () => {
+        setTiers(null)
+        onClose()
+    }
 
-  return (
-    <Dialog open={!!event} onClose={onClose} size="2xl">
-      <DialogTitle>Tickets for {event.title}</DialogTitle>
-
-      <DialogBody>
-        <p className="mb-4 text-sm text-zinc-500 dark:text-zinc-400">
-          Buyers see one listing for this event with these as the choices inside it,
-          cheapest first. A tier that sells out stops being offered without affecting the
-          others.
-        </p>
-
-        <TierEditor
-          eventId={event.id}
-          tiers={current}
-          onTiersChanged={(next) => {
-            setTiers(next);
-            // "From KES …" on the listing comes off the cheapest tier, so it is stale the
-            // moment one is added.
-            qc.invalidateQueries({ queryKey: ['events'] });
-          }}
-        />
-      </DialogBody>
-
-      <DialogActions>
-        <Button
-          plain
-          onClick={() => {
-            setTiers(null);
-            onClose();
-          }}
-        >
-          Done
-        </Button>
-      </DialogActions>
-    </Dialog>
-  );
+    return (
+        <Dialog open onClose={close} size="2xl">
+            <DialogTitle>Tickets for {event.title}</DialogTitle>
+            <DialogDescription>
+                Buyers see one listing with these as the choices inside it, cheapest first. A tier that sells out stops being offered without
+                affecting the others.
+            </DialogDescription>
+            <DialogBody>
+                <TierEditor
+                    eventId={event.id}
+                    tiers={tiers ?? event.ticketTypes}
+                    onTiersChanged={(next) => {
+                        setTiers(next)
+                        // "From KES …" comes off the cheapest tier, so the listing is stale now
+                        qc.invalidateQueries({ queryKey: ['events'] })
+                    }}
+                />
+            </DialogBody>
+            <DialogActions>
+                <Button className="btn-primary" onClick={close}>
+                    Done
+                </Button>
+            </DialogActions>
+        </Dialog>
+    )
 }
+
+

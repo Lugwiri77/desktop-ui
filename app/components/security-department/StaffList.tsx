@@ -1,239 +1,154 @@
-'use client';
+/**
+ * Security staff, internal or hired (external). The row menu offers only what the screen
+ * passed a handler for. No 'use client': only rendered from client pages.
+ */
 
-import { useState } from 'react';
-import { MoreVertical, MapPin, Key, Calendar, UserX, UserPlus } from 'lucide-react';
-import { Badge } from '../badge';
-import { Dropdown, DropdownButton, DropdownItem, DropdownMenu } from '../dropdown';
-import { ExternalSecurityStaff, InternalSecurityStaff } from '@/lib/security-api';
-import { ResetPasswordModal } from './ResetPasswordModal';
+import { useState } from 'react'
+import { CalendarIcon, EllipsisVerticalIcon, KeyIcon, MapPinIcon, UserMinusIcon, UserPlusIcon } from '@heroicons/react/16/solid'
+import { UsersIcon } from '@heroicons/react/24/outline'
+import { Avatar } from '../avatar'
+import { Badge } from '../badge'
+import { Dropdown, DropdownButton, DropdownItem, DropdownLabel, DropdownMenu } from '../dropdown'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../table'
+import { EmptyState, LoadingRows } from '../kastaem-kit'
+import { ExternalSecurityStaff, InternalSecurityStaff } from '@/lib/security-api'
+import { ResetPasswordModal } from './ResetPasswordModal'
+
+type Staff = ExternalSecurityStaff | InternalSecurityStaff
 
 interface StaffListProps {
-  staff: (ExternalSecurityStaff | InternalSecurityStaff)[];
-  isLoading?: boolean;
-  isExternal?: boolean;
-  onResetPassword?: (staffId: string, staffName: string) => void;
-  onDeactivate?: (staffId: string, staffName: string) => void;
-  onReactivate?: (staffId: string) => void;
-  onAssignGate?: (staffId: string) => void;
-  onCreateShift?: (staffId: string) => void;
+  staff: Staff[]
+  isLoading?: boolean
+  isExternal?: boolean
+  onResetPassword?: (staffId: string, staffName: string) => void
+  onDeactivate?: (staffId: string, staffName: string) => void
+  onReactivate?: (staffId: string) => void
+  onAssignGate?: (staffId: string) => void
+  onCreateShift?: (staffId: string) => void
 }
 
-export function StaffList({
-  staff,
-  isLoading = false,
-  isExternal = false,
-  onResetPassword,
-  onDeactivate,
-  onReactivate,
-  onAssignGate,
-  onCreateShift,
-}: StaffListProps) {
-  const [selectedStaff, setSelectedStaff] = useState<{ id: string; name: string } | null>(null);
-  const [showResetPasswordModal, setShowResetPasswordModal] = useState(false);
+const words = (s: string) => s.replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase())
+const menuIcon = 'size-4 shrink-0'
 
-  const handleResetPassword = (staffMember: ExternalSecurityStaff | InternalSecurityStaff) => {
-    const name = `${staffMember.firstName} ${staffMember.lastName}`;
-    setSelectedStaff({ id: staffMember.id, name });
-    setShowResetPasswordModal(true);
-  };
+export function StaffList({ staff, isLoading = false, isExternal = false, onResetPassword, onDeactivate, onReactivate, onAssignGate, onCreateShift }: StaffListProps) {
+  const [resetting, setResetting] = useState<{ id: string; name: string } | null>(null)
 
   if (isLoading) {
     return (
-      <div className="rounded-xl border border-white/10 bg-zinc-900 overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="w-full">
-            <thead className="bg-zinc-800/50 border-b border-white/10">
-              <tr>
-                <th className="text-left px-6 py-4 text-sm font-medium text-zinc-300">Staff</th>
-                <th className="text-left px-6 py-4 text-sm font-medium text-zinc-300">Contact</th>
-                <th className="text-left px-6 py-4 text-sm font-medium text-zinc-300">Role</th>
-                <th className="text-left px-6 py-4 text-sm font-medium text-zinc-300">Gate</th>
-                <th className="text-left px-6 py-4 text-sm font-medium text-zinc-300">Status</th>
-                <th className="text-right px-6 py-4 text-sm font-medium text-zinc-300">Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <td colSpan={6} className="px-6 py-12 text-center text-zinc-400">
-                  <div className="flex items-center justify-center gap-2">
-                    <div className="animate-spin rounded-full h-5 w-5 border-b-2 border-blue-400" />
-                    Loading staff...
-                  </div>
-                </td>
-              </tr>
-            </tbody>
-          </table>
+        <div className="card p-6">
+          <LoadingRows />
         </div>
-      </div>
-    );
+    )
   }
-
   if (staff.length === 0) {
     return (
-      <div className="rounded-xl border border-white/10 bg-zinc-900 p-12 text-center">
-        <p className="text-zinc-400">No staff members found</p>
-      </div>
-    );
+        <div className="card">
+          <EmptyState icon={UsersIcon} title="Nobody here yet" />
+        </div>
+    )
   }
 
   return (
-    <>
-      <div className="rounded-xl border border-white/10 bg-zinc-900 overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="w-full">
-            <thead className="bg-zinc-800/50 border-b border-white/10">
-              <tr>
-                <th className="text-left px-6 py-4 text-sm font-medium text-zinc-300">Staff</th>
-                <th className="text-left px-6 py-4 text-sm font-medium text-zinc-300">Contact</th>
-                <th className="text-left px-6 py-4 text-sm font-medium text-zinc-300">Role</th>
-                <th className="text-left px-6 py-4 text-sm font-medium text-zinc-300">Gate</th>
-                {isExternal && (
-                  <th className="text-left px-6 py-4 text-sm font-medium text-zinc-300">Source</th>
-                )}
-                <th className="text-left px-6 py-4 text-sm font-medium text-zinc-300">Status</th>
-                <th className="text-right px-6 py-4 text-sm font-medium text-zinc-300">Actions</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-white/10">
-              {staff.map((staffMember) => {
-                const externalStaff = isExternal ? (staffMember as ExternalSecurityStaff) : null;
-
+      <>
+        <div className="card px-6 py-2">
+          <Table className="[--gutter:--spacing(6)]" bleed>
+            <TableHead>
+              <TableRow>
+                <TableHeader>Name</TableHeader>
+                <TableHeader>Contact</TableHeader>
+                <TableHeader>Role</TableHeader>
+                <TableHeader>Gate</TableHeader>
+                {isExternal && <TableHeader>Source</TableHeader>}
+                <TableHeader>Status</TableHeader>
+                <TableHeader />
+              </TableRow>
+            </TableHead>
+            <TableBody>
+              {staff.map((m) => {
+                const name = `${m.firstName} ${m.lastName}`
+                const external = isExternal ? (m as ExternalSecurityStaff) : null
                 return (
-                  <tr key={staffMember.id} className="hover:bg-white/5 transition-colors">
-                    <td className="px-6 py-4">
-                      <div className="flex items-center gap-3">
-                        {staffMember.profilePicUrl ? (
-                          <img
-                            src={staffMember.profilePicUrl}
-                            alt={`${staffMember.firstName} ${staffMember.lastName}`}
-                            className="h-10 w-10 rounded-full object-cover"
-                          />
-                        ) : (
-                          <div className="h-10 w-10 rounded-full bg-blue-500/20 flex items-center justify-center border border-blue-500/50">
-                            <span className="text-sm font-medium text-blue-400">
-                              {staffMember.firstName[0]}
-                              {staffMember.lastName[0]}
-                            </span>
+                    <TableRow key={m.id}>
+                      <TableCell>
+                        <div className="flex items-center gap-3">
+                          <Avatar src={m.profilePicUrl || undefined} initials={`${m.firstName[0] ?? ''}${m.lastName[0] ?? ''}`} className="size-9 bg-primary-soft text-primary" />
+                          <div>
+                            <p className="font-medium text-ink">{name}</p>
+                            <p className="text-xs text-ink-faint">{m.badgeNumber ? `Badge ${m.badgeNumber}` : 'No badge'}</p>
                           </div>
-                        )}
-                        <div>
-                          <p className="font-medium text-white">
-                            {staffMember.firstName} {staffMember.lastName}
-                          </p>
-                          <p className="text-xs text-zinc-400">
-                            {staffMember.badgeNumber
-                              ? `Badge: ${staffMember.badgeNumber}`
-                              : 'No badge'}
-                          </p>
                         </div>
-                      </div>
-                    </td>
-                    <td className="px-6 py-4">
-                      <p className="text-sm text-white">{staffMember.workEmail}</p>
-                      <p className="text-xs text-zinc-400">{staffMember.phoneNumber}</p>
-                    </td>
-                    <td className="px-6 py-4">
-                      <Badge color="blue">
-                        {staffMember.securityRole.replace('_', ' ')}
-                      </Badge>
-                    </td>
-                    <td className="px-6 py-4">
-                      <div className="flex items-center gap-2">
-                        {staffMember.assignedGate ? (
-                          <>
-                            <MapPin className="h-4 w-4 text-green-400" />
-                            <span className="text-sm text-white">
-                              {staffMember.assignedGate.replace('_', ' ')}
-                            </span>
-                          </>
+                      </TableCell>
+                      <TableCell>
+                        <p className="text-ink">{m.workEmail}</p>
+                        <p className="text-xs text-ink-faint">{m.phoneNumber}</p>
+                      </TableCell>
+                      <TableCell>
+                        <Badge color="blue">{words(m.securityRole)}</Badge>
+                      </TableCell>
+                      <TableCell>
+                        {m.assignedGate ? (
+                            <span className="flex items-center gap-1.5 text-ink">
+                        <MapPinIcon className="size-4 text-success" />
+                              {words(m.assignedGate)}
+                      </span>
                         ) : (
-                          <span className="text-sm text-zinc-500 italic">Unassigned</span>
+                            <span className="text-ink-faint">Not assigned</span>
                         )}
-                      </div>
-                    </td>
-                    {isExternal && externalStaff && (
-                      <td className="px-6 py-4">
-                        <Badge color={externalStaff.source === 'nominated' ? 'purple' : 'zinc'}>
-                          {externalStaff.source}
-                        </Badge>
-                      </td>
-                    )}
-                    <td className="px-6 py-4">
-                      <Badge color={staffMember.isActive ? 'green' : 'red'}>
-                        {staffMember.isActive ? 'Active' : 'Inactive'}
-                      </Badge>
-                    </td>
-                    <td className="px-6 py-4">
-                      <div className="flex items-center justify-end gap-2">
-                        <Dropdown>
-                          <DropdownButton plain>
-                            <MoreVertical className="h-5 w-5" />
-                          </DropdownButton>
-                          <DropdownMenu anchor="bottom end">
-                            {isExternal && onResetPassword && (
-                              <DropdownItem onClick={() => handleResetPassword(staffMember)}>
-                                <Key className="h-4 w-4 mr-2" />
-                                Reset Password
-                              </DropdownItem>
-                            )}
-                            {onAssignGate && (
-                              <DropdownItem onClick={() => onAssignGate(staffMember.id)}>
-                                <MapPin className="h-4 w-4 mr-2" />
-                                Assign Gate
-                              </DropdownItem>
-                            )}
-                            {onCreateShift && (
-                              <DropdownItem onClick={() => onCreateShift(staffMember.id)}>
-                                <Calendar className="h-4 w-4 mr-2" />
-                                Create Shift
-                              </DropdownItem>
-                            )}
-                            {staffMember.isActive ? (
-                              onDeactivate && (
-                                <DropdownItem
-                                  onClick={() =>
-                                    onDeactivate(
-                                      staffMember.id,
-                                      `${staffMember.firstName} ${staffMember.lastName}`
-                                    )
-                                  }
-                                >
-                                  <UserX className="h-4 w-4 mr-2" />
-                                  Deactivate
-                                </DropdownItem>
+                      </TableCell>
+                      {isExternal && <TableCell>{external && <Badge color={external.source === 'nominated' ? 'amber' : 'zinc'}>{words(external.source)}</Badge>}</TableCell>}
+                      <TableCell>{m.isActive ? <Badge color="green">Active</Badge> : <Badge color="zinc">Inactive</Badge>}</TableCell>
+                      <TableCell>
+                        <div className="flex justify-end">
+                          <Dropdown>
+                            <DropdownButton plain aria-label={`Actions for ${name}`}>
+                              <EllipsisVerticalIcon data-slot="icon" className="size-4" />
+                            </DropdownButton>
+                            <DropdownMenu anchor="bottom end">
+                              {isExternal && onResetPassword && (
+                                  <DropdownItem onClick={() => setResetting({ id: m.id, name })}>
+                                    <KeyIcon data-slot="icon" className={menuIcon} />
+                                    <DropdownLabel>Set a new password</DropdownLabel>
+                                  </DropdownItem>
+                              )}
+                              {onAssignGate && (
+                                  <DropdownItem onClick={() => onAssignGate(m.id)}>
+                                    <MapPinIcon data-slot="icon" className={menuIcon} />
+                                    <DropdownLabel>Assign a gate</DropdownLabel>
+                                  </DropdownItem>
+                              )}
+                              {onCreateShift && (
+                                  <DropdownItem onClick={() => onCreateShift(m.id)}>
+                                    <CalendarIcon data-slot="icon" className={menuIcon} />
+                                    <DropdownLabel>Add a shift</DropdownLabel>
+                                  </DropdownItem>
+                              )}
+                              {m.isActive
+                                  ? onDeactivate && (
+                                  <DropdownItem onClick={() => onDeactivate(m.id, name)}>
+                                    <UserMinusIcon data-slot="icon" className={menuIcon} />
+                                    <DropdownLabel>Deactivate</DropdownLabel>
+                                  </DropdownItem>
                               )
-                            ) : (
-                              onReactivate && (
-                                <DropdownItem onClick={() => onReactivate(staffMember.id)}>
-                                  <UserPlus className="h-4 w-4 mr-2" />
-                                  Reactivate
-                                </DropdownItem>
-                              )
-                            )}
-                          </DropdownMenu>
-                        </Dropdown>
-                      </div>
-                    </td>
-                  </tr>
-                );
+                                  : onReactivate && (
+                                  <DropdownItem onClick={() => onReactivate(m.id)}>
+                                    <UserPlusIcon data-slot="icon" className={menuIcon} />
+                                    <DropdownLabel>Reactivate</DropdownLabel>
+                                  </DropdownItem>
+                              )}
+                            </DropdownMenu>
+                          </Dropdown>
+                        </div>
+                      </TableCell>
+                    </TableRow>
+                )
               })}
-            </tbody>
-          </table>
+            </TableBody>
+          </Table>
         </div>
-      </div>
 
-      {/* Reset Password Modal */}
-      {selectedStaff && (
-        <ResetPasswordModal
-          isOpen={showResetPasswordModal}
-          onClose={() => {
-            setShowResetPasswordModal(false);
-            setSelectedStaff(null);
-          }}
-          staffId={selectedStaff.id}
-          staffName={selectedStaff.name}
-        />
-      )}
-    </>
-  );
+        {resetting && <ResetPasswordModal isOpen onClose={() => setResetting(null)} staffId={resetting.id} staffName={resetting.name} />}
+      </>
+  )
 }
+
+

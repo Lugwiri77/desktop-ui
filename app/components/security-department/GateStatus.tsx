@@ -1,117 +1,73 @@
-'use client';
+'use client'
 
-import { MapPin, User, Clock, CheckCircle, XCircle } from 'lucide-react';
-import { useSecurityDepartmentOverview } from '@/hooks/use-security-department';
-import { formatGateLocation } from '@/lib/security-department-api';
+import clsx from 'clsx'
+import { ClockIcon, MapPinIcon, UserIcon } from '@heroicons/react/16/solid'
+import { useSecurityDepartmentOverview } from '@/hooks/use-security-department'
 
+/** Which gates have someone on them right now. */
 export function GateStatus() {
-  const { data: overview, isLoading } = useSecurityDepartmentOverview();
+  const { data: overview, isLoading } = useSecurityDepartmentOverview()
 
   if (isLoading) {
     return (
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-        {[...Array(4)].map((_, i) => (
-          <div key={i} className="rounded-xl border border-white/10 bg-zinc-900 p-4 animate-pulse">
-            <div className="h-24 bg-zinc-800 rounded" />
-          </div>
-        ))}
-      </div>
-    );
+        <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
+          {Array.from({ length: 4 }, (_, i) => (
+              <div key={i} className="card h-36 animate-pulse" />
+          ))}
+        </div>
+    )
   }
 
-  const gates = overview?.gateCoverage || [];
+  const gates = overview?.gateCoverage ?? []
+  const manned = gates.filter((g) => g.covered).length
 
   return (
-    <div className="space-y-4">
-      <div className="flex items-center justify-between">
-        <h2 className="text-lg font-bold text-white">Gate Coverage</h2>
-        <div className="text-sm text-zinc-400">
-          {gates.filter((g) => g.covered).length} of {gates.length} gates manned
+      <section className="space-y-3">
+        <div className="flex items-baseline justify-between">
+          <h2 className="font-display text-base font-semibold text-ink">Gates</h2>
+          <p className="text-sm text-ink-muted">
+            {manned} of {gates.length} manned
+          </p>
         </div>
-      </div>
-
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-        {gates.map((gate) => (
-          <GateCard key={gate.gate} gate={gate} />
-        ))}
-      </div>
-    </div>
-  );
-}
-
-interface GateCardProps {
-  gate: {
-    gate: string;
-    gateName: string;
-    covered: boolean;
-    staffName?: string;
-    staffBadgeNumber?: string;
-    shiftStartTime?: string;
-    shiftEndTime?: string;
-  };
-}
-
-function GateCard({ gate }: GateCardProps) {
-  const statusColor = gate.covered
-    ? 'border-green-500/50 bg-green-500/10'
-    : 'border-red-500/50 bg-red-500/10';
-
-  return (
-    <div className={`rounded-xl border ${statusColor} p-4 hover:shadow-lg transition-all`}>
-      {/* Gate Header */}
-      <div className="flex items-start justify-between mb-3">
-        <div className="flex items-center gap-2">
-          <MapPin className={`h-5 w-5 ${gate.covered ? 'text-green-400' : 'text-red-400'}`} />
-          <h3 className="font-semibold text-white">{gate.gateName}</h3>
-        </div>
-        <div
-          className={`px-2 py-1 rounded-full text-xs font-medium ${
-            gate.covered
-              ? 'bg-green-500/20 text-green-300'
-              : 'bg-red-500/20 text-red-300'
-          }`}
-        >
-          {gate.covered ? 'MANNED' : 'VACANT'}
-        </div>
-      </div>
-
-      {/* Staff Assignment */}
-      {gate.covered && gate.staffName ? (
-        <div className="space-y-2">
-          <div className="flex items-center gap-2 text-sm">
-            <User className="h-4 w-4 text-zinc-400" />
-            <span className="text-zinc-300">{gate.staffName}</span>
-          </div>
-          {gate.staffBadgeNumber && (
-            <div className="text-xs text-zinc-400">Badge: {gate.staffBadgeNumber}</div>
-          )}
-          {gate.shiftStartTime && gate.shiftEndTime && (
-            <div className="flex items-center gap-2 text-xs text-zinc-400">
-              <Clock className="h-3 w-3" />
-              <span>
-                {gate.shiftStartTime} - {gate.shiftEndTime}
-              </span>
-            </div>
-          )}
-        </div>
-      ) : (
-        <div className="text-sm text-zinc-400 italic">No staff assigned</div>
-      )}
-
-      {/* Status Icon */}
-      <div className="mt-3 pt-3 border-t border-white/10">
-        {gate.covered ? (
-          <div className="flex items-center gap-2 text-xs text-green-400">
-            <CheckCircle className="h-4 w-4" />
-            <span>Active</span>
-          </div>
+        {gates.length === 0 ? (
+            <p className="card p-6 text-sm text-ink-faint">No gates yet. An administrator adds them under Locations and gates.</p>
         ) : (
-          <div className="flex items-center gap-2 text-xs text-red-400">
-            <XCircle className="h-4 w-4" />
-            <span>Needs Coverage</span>
-          </div>
+            <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
+              {gates.map((g) => (
+                  <div key={g.gate} className="card relative overflow-hidden p-4 pl-5">
+                    <span className={clsx('absolute inset-y-0 left-0 w-1', g.covered ? 'bg-success' : 'bg-danger')} />
+                    <div className="flex items-start justify-between gap-2">
+                      <p className="flex items-center gap-1.5 font-medium text-ink">
+                        <MapPinIcon className={clsx('size-4 shrink-0', g.covered ? 'text-success' : 'text-danger')} />
+                        {g.gateName}
+                      </p>
+                      <span className={clsx('rounded-full px-2 py-0.5 text-xs font-medium', g.covered ? 'bg-success-soft text-success' : 'bg-danger-soft text-danger')}>
+                  {g.covered ? 'Manned' : 'Nobody on it'}
+                </span>
+                    </div>
+                    {g.covered && g.staffName ? (
+                        <div className="mt-3 space-y-1 text-sm">
+                          <p className="flex items-center gap-1.5 text-ink">
+                            <UserIcon className="size-4 shrink-0 text-ink-faint" />
+                            {g.staffName}
+                            {g.staffBadgeNumber && <span className="text-xs text-ink-faint">· {g.staffBadgeNumber}</span>}
+                          </p>
+                          {g.shiftStartTime && g.shiftEndTime && (
+                              <p className="flex items-center gap-1.5 text-xs text-ink-faint">
+                                <ClockIcon className="size-3.5 shrink-0" />
+                                {g.shiftStartTime} – {g.shiftEndTime}
+                              </p>
+                          )}
+                        </div>
+                    ) : (
+                        <p className="mt-3 text-sm text-ink-faint">Needs someone assigned.</p>
+                    )}
+                  </div>
+              ))}
+            </div>
         )}
-      </div>
-    </div>
-  );
+      </section>
+  )
 }
+
+

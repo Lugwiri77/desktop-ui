@@ -1,34 +1,193 @@
 @import "tailwindcss";
 
-:root {
-  --background: #ffffff;
-  --foreground: #171717;
+/*
+ * Kastaem desktop theme: the same tokens as the website (navy, gold, burgundy), so a
+ * class like bg-primary, text-ink-muted or the .card utility means the same thing in
+ * both apps. Change a colour here and every screen follows.
+ *
+ *   navy     #292E6F  (navy-700)     main colour: buttons, links, focus, selected
+ *   gold     #9C8A10  (gold-600)     accent: highlights, ticks
+ *   burgundy #941C3B  (burgundy-600) things that remove or stop
+ *
+ * Gold #9C8A10 is too light for small text on white; text uses gold-700 or darker.
+ */
+
+/* The app is light-only: `dark:` classes apply only under a .dark class, which nothing
+   sets, so a dark Windows/macOS theme no longer half-darkens Catalyst controls. */
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  /* ---------- Brand palettes ---------- */
+  --color-navy-50: #f3f4f9;
+  --color-navy-100: #e6e8f2;
+  --color-navy-200: #cdd0e3;
+  --color-navy-300: #aaaecb;
+  --color-navy-400: #8085ad;
+  --color-navy-500: #5d6295;
+  --color-navy-600: #414682;
+  --color-navy-700: #292e6f;
+  --color-navy-800: #22265b;
+  --color-navy-900: #1a1d47;
+  --color-navy-950: #121434;
+
+  --color-gold-50: #faf9f1;
+  --color-gold-100: #f4f1dc;
+  --color-gold-200: #e9e3b8;
+  --color-gold-300: #d9cf86;
+  --color-gold-400: #c8b955;
+  --color-gold-500: #b3a12a;
+  --color-gold-600: #9c8a10;
+  --color-gold-700: #80710d;
+  --color-gold-800: #64580a;
+  --color-gold-900: #4b4208;
+  --color-gold-950: #352f05;
+
+  --color-burgundy-50: #fbf3f5;
+  --color-burgundy-100: #f5e6ea;
+  --color-burgundy-200: #e9c9d2;
+  --color-burgundy-300: #d8a2b1;
+  --color-burgundy-400: #c27489;
+  --color-burgundy-500: #ab4865;
+  --color-burgundy-600: #941c3b;
+  --color-burgundy-700: #791730;
+  --color-burgundy-800: #5f1226;
+  --color-burgundy-900: #470d1c;
+  --color-burgundy-950: #320a14;
+
+  /*
+   * Blue and indigo ARE navy here. Catalyst uses blue-500 for every focus ring and the
+   * highlighted menu/list option, and many existing screens use blue-600 or indigo-600 for
+   * their main buttons and tabs. Pointing those at navy brands all of them at once,
+   * without editing the kit; new code should still say `primary`.
+   */
+  --color-blue-50: var(--color-navy-50);
+  --color-blue-100: var(--color-navy-100);
+  --color-blue-200: var(--color-navy-200);
+  --color-blue-300: var(--color-navy-300);
+  --color-blue-400: var(--color-navy-400);
+  --color-blue-500: var(--color-navy-600);
+  --color-blue-600: var(--color-navy-700);
+  --color-blue-700: var(--color-navy-800);
+  --color-blue-800: var(--color-navy-900);
+  --color-blue-900: var(--color-navy-950);
+  --color-blue-950: var(--color-navy-950);
+  --color-indigo-50: var(--color-navy-50);
+  --color-indigo-100: var(--color-navy-100);
+  --color-indigo-200: var(--color-navy-200);
+  --color-indigo-300: var(--color-navy-300);
+  --color-indigo-400: var(--color-navy-400);
+  --color-indigo-500: var(--color-navy-600);
+  --color-indigo-600: var(--color-navy-700);
+  --color-indigo-700: var(--color-navy-800);
+  --color-indigo-800: var(--color-navy-900);
+  --color-indigo-900: var(--color-navy-950);
+  --color-indigo-950: var(--color-navy-950);
+
+  /* ---------- Fonts (from app/layout.tsx: Inter for text, Lexend for headings) ---------- */
+  --font-sans: var(--font-inter, 'Inter'), ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-display: var(--font-lexend, 'Lexend'), var(--font-inter, 'Inter'), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-geist-mono, ui-monospace), ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* ---------- Shape ---------- */
+  --radius-card: 1rem;
+  --shadow-card: 0 1px 2px 0 rgb(18 20 52 / 0.04), 0 1px 3px 0 rgb(18 20 52 / 0.06);
+  --shadow-lift: 0 18px 40px -18px rgb(18 20 52 / 0.35);
 }
 
+/* Semantic tokens: what each colour is FOR. Screens use these. */
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --color-primary: var(--color-navy-700);
+  --color-primary-hover: var(--color-navy-800);
+  --color-primary-soft: var(--color-navy-50);
+  --color-primary-muted: var(--color-navy-100);
+  --color-primary-fg: #ffffff;
+
+  --color-accent: var(--color-gold-600);
+  --color-accent-hover: var(--color-gold-700);
+  --color-accent-soft: var(--color-gold-50);
+  --color-accent-text: var(--color-gold-800);
+  --color-accent-on-dark: var(--color-gold-300);
+
+  --color-danger: var(--color-burgundy-600);
+  --color-danger-hover: var(--color-burgundy-700);
+  --color-danger-soft: var(--color-burgundy-50);
+  --color-danger-text: var(--color-burgundy-800);
+
+  --color-canvas: #f5f6fa;
+  --color-surface: #ffffff;
+  --color-night: var(--color-navy-950);
+  --color-line: var(--color-zinc-200);
+  --color-line-soft: var(--color-zinc-100);
+  --color-ink: var(--color-zinc-900);
+  --color-ink-muted: var(--color-zinc-600);
+  --color-ink-faint: var(--color-zinc-500);
+
+  --color-success: #15803d;
+  --color-success-soft: #f0fdf4;
+  --color-warning: #b45309;
+  --color-warning-soft: #fffbeb;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+/* <Button className="btn-primary"> is a real Catalyst button in the brand colour */
+@utility btn-primary {
+  --btn-bg: var(--color-primary) !important;
+  --btn-border: var(--color-primary-hover) !important;
+  --btn-hover-overlay: rgb(255 255 255 / 0.1) !important;
+  --btn-icon: var(--color-navy-200) !important;
+  color: var(--color-primary-fg) !important;
+}
+
+@utility btn-accent {
+  --btn-bg: var(--color-accent) !important;
+  --btn-border: var(--color-accent-hover) !important;
+  --btn-hover-overlay: rgb(255 255 255 / 0.12) !important;
+  --btn-icon: var(--color-gold-100) !important;
+  color: #ffffff !important;
+}
+
+@utility btn-danger {
+  --btn-bg: var(--color-danger) !important;
+  --btn-border: var(--color-danger-hover) !important;
+  --btn-hover-overlay: rgb(255 255 255 / 0.1) !important;
+  --btn-icon: var(--color-burgundy-200) !important;
+  color: #ffffff !important;
+}
+
+/* A white panel */
+@utility card {
+  background-color: var(--color-surface);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-card), 0 0 0 1px rgb(24 24 27 / 0.06);
+}
+
+/* Small label above a heading */
+@utility eyebrow {
+  font-size: 0.75rem;
+  line-height: 1rem;
+  font-weight: 600;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--color-accent-text);
+}
+
+/* Faint dotted background for brand panels */
+@utility dot-grid {
+  background-image: radial-gradient(rgb(255 255 255 / 0.12) 1px, transparent 1px);
+  background-size: 22px 22px;
+}
+
+:root {
+  color-scheme: light;
 }
 
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  background: var(--color-canvas);
+  color: var(--color-ink);
 }
 
-/* Session reactions (§17.8)
-   Floats up and fades, then the element is removed from state four seconds later. The
-   animation is shorter than the lifetime on purpose: it settles and sits legible for a
-   moment rather than vanishing the instant it stops moving. */
+/* ---------- Animations used by existing screens ---------- */
+
+/* Session reactions (§17.8): float up and settle, legible for a moment before removal */
 @keyframes reaction-float {
   from {
     opacity: 0;
@@ -43,12 +202,10 @@ body {
     transform: translateY(0) scale(1);
   }
 }
-
 .reaction-float {
   animation: reaction-float 0.45s ease-out both;
 }
 
-/* Offline Queue Animations */
 @keyframes fadeInUp {
   from {
     opacity: 0;
@@ -61,19 +218,18 @@ body {
 }
 
 @keyframes pulse-slow {
-  0%, 100% {
+  0%,
+  100% {
     opacity: 1;
   }
   50% {
     opacity: 0.8;
   }
 }
-
 .animate-pulse-slow {
   animation: pulse-slow 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
 }
 
-/* Success animation */
 @keyframes successPulse {
   0% {
     box-shadow: 0 0 0 0 rgba(34, 197, 94, 0.4);
@@ -85,7 +241,44 @@ body {
     box-shadow: 0 0 0 0 rgba(34, 197, 94, 0);
   }
 }
-
 .success-animation {
   animation: successPulse 0.6s ease-out;
 }
+
+/* Splash: the K mark draws itself, then the bar sweeps */
+@keyframes splash-draw {
+  from {
+    stroke-dashoffset: 60;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+@keyframes splash-sweep {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(250%);
+  }
+}
+@keyframes splash-rise {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .reaction-float,
+  .animate-pulse-slow,
+  .success-animation {
+    animation: none;
+  }
+}
+
+

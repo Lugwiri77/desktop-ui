@@ -1,5 +1,3 @@
-'use client';
-
 /**
  * The call itself (§17, §17.8).
  *
@@ -47,15 +45,15 @@ interface Props {
  * effect. Muted for the local tile only — playing your own microphone back is feedback.
  */
 function VideoTile({
-  stream,
-  label,
-  muted,
-  isMuted,
-  isVideoOff,
-  isHost,
-  isScreenSharing,
-  isSpeaking,
-}: {
+                     stream,
+                     label,
+                     muted,
+                     isMuted,
+                     isVideoOff,
+                     isHost,
+                     isScreenSharing,
+                     isSpeaking,
+                   }: {
   stream: MediaStream | null;
   label: string;
   muted: boolean;
@@ -82,61 +80,61 @@ function VideoTile({
   }, [stream]);
 
   const initials = label
-    .split(' ')
-    .map((p) => p[0])
-    .filter(Boolean)
-    .slice(0, 2)
-    .join('')
-    .toUpperCase();
+      .split(' ')
+      .map((p) => p[0])
+      .filter(Boolean)
+      .slice(0, 2)
+      .join('')
+      .toUpperCase();
 
   return (
-    <div
-      // Presenting outranks speaking: if somebody is showing a document while talking,
-      // the ring that matters says which tile is the document.
-      className={`relative h-full w-full overflow-hidden rounded-lg bg-zinc-900 ${
-        isScreenSharing ? 'ring-2 ring-blue-500' : isSpeaking ? 'ring-2 ring-blue-400' : ''
-      }`}
-    >
-      <video
-        ref={ref}
-        autoPlay
-        playsInline
-        muted={muted}
-        className={`h-full w-full ${isScreenSharing ? 'object-contain' : 'object-cover'} ${
-          isVideoOff || !stream ? 'invisible' : ''
-        }`}
-      />
+      <div
+          // Presenting outranks speaking: if somebody is showing a document while talking,
+          // the ring that matters says which tile is the document.
+          className={`relative h-full w-full overflow-hidden rounded-lg bg-navy-900 ${
+              isScreenSharing ? 'ring-2 ring-accent' : isSpeaking ? 'ring-2 ring-accent-on-dark' : ''
+          }`}
+      >
+        <video
+            ref={ref}
+            autoPlay
+            playsInline
+            muted={muted}
+            className={`h-full w-full ${isScreenSharing ? 'object-contain' : 'object-cover'} ${
+                isVideoOff || !stream ? 'invisible' : ''
+            }`}
+        />
 
-      {/* The camera-off placeholder does not apply to a screen: `isVideoOff` reports the
+        {/* The camera-off placeholder does not apply to a screen: `isVideoOff` reports the
           *camera*, and somebody presenting with their camera off is still sending a
           picture worth looking at. */}
-      {((isVideoOff && !isScreenSharing) || !stream) && (
-        <div className="absolute inset-0 flex items-center justify-center">
-          <div className="flex h-16 w-16 items-center justify-center rounded-full bg-zinc-700 text-lg font-medium text-white">
-            {initials || '?'}
-          </div>
-        </div>
-      )}
+        {((isVideoOff && !isScreenSharing) || !stream) && (
+            <div className="absolute inset-0 flex items-center justify-center">
+              <div className="flex size-16 items-center justify-center rounded-full bg-white/15 text-lg font-medium text-white">
+                {initials || '?'}
+              </div>
+            </div>
+        )}
 
-      {isScreenSharing && (
-        <div className="absolute left-2 top-2 flex items-center gap-1 rounded bg-blue-600 px-2 py-0.5 text-[11px] font-medium text-white">
-          <MonitorUp className="h-3 w-3" />
-          Presenting
-        </div>
-      )}
+        {isScreenSharing && (
+            <div className="absolute left-2 top-2 flex items-center gap-1 rounded bg-navy-500 px-2 py-0.5 text-[11px] font-medium text-white">
+              <MonitorUp className="size-3" />
+              Presenting
+            </div>
+        )}
 
-      <div className="absolute bottom-2 left-2 flex items-center gap-1.5 rounded bg-black/60 px-2 py-1">
-        <span className="text-xs font-medium text-white">{label}</span>
-        {isHost && <span className="text-[10px] uppercase text-zinc-300">host</span>}
-        {isMuted && <MicOff className="h-3 w-3 text-red-400" />}
+        <div className="absolute bottom-2 left-2 flex items-center gap-1.5 rounded bg-black/60 px-2 py-1">
+          <span className="text-xs font-medium text-white">{label}</span>
+          {isHost && <span className="text-[10px] uppercase text-navy-100">host</span>}
+          {isMuted && <MicOff className="size-3 text-burgundy-300" />}
+        </div>
+
+        {!stream && (
+            <div className="absolute right-2 top-2 rounded bg-black/60 px-2 py-0.5 text-[11px] text-navy-100">
+              connecting…
+            </div>
+        )}
       </div>
-
-      {!stream && (
-        <div className="absolute right-2 top-2 rounded bg-black/60 px-2 py-0.5 text-[11px] text-zinc-300">
-          connecting…
-        </div>
-      )}
-    </div>
   );
 }
 
@@ -199,22 +197,22 @@ export default function SessionRoom({ session, currentUserId, userType, onClose 
    */
   const tileArea = useRef<HTMLDivElement>(null);
   const recordingSources = useCallback(
-    () => ({
-      videos: () => Array.from(tileArea.current?.querySelectorAll('video') ?? []),
-      presenter: () =>
-        (tileArea.current?.querySelector(
-          '[data-presenting="true"] video'
-        ) as HTMLVideoElement | null) ?? null,
-      streams: () => {
-        const all: MediaStream[] = [];
-        if (localStream) all.push(localStream);
-        participants.forEach((p) => {
-          if (p.stream) all.push(p.stream);
-        });
-        return all;
-      },
-    }),
-    [localStream, participants]
+      () => ({
+        videos: () => Array.from(tileArea.current?.querySelectorAll('video') ?? []),
+        presenter: () =>
+            (tileArea.current?.querySelector(
+                '[data-presenting="true"] video'
+            ) as HTMLVideoElement | null) ?? null,
+        streams: () => {
+          const all: MediaStream[] = [];
+          if (localStream) all.push(localStream);
+          participants.forEach((p) => {
+            if (p.stream) all.push(p.stream);
+          });
+          return all;
+        },
+      }),
+      [localStream, participants]
   );
   // How many messages had been seen when the chat was last open, so the badge counts what
   // arrived while it was shut rather than the whole history.
@@ -300,7 +298,7 @@ export default function SessionRoom({ session, currentUserId, userType, onClose 
   ];
 
   const presenterKey =
-    presenterId === null ? null : presenterId === currentUserId ? 'self' : presenterId;
+      presenterId === null ? null : presenterId === currentUserId ? 'self' : presenterId;
   const presenter = presenterKey ? specs.find((s) => s.key === presenterKey) : undefined;
   const others = specs.filter((s) => s.key !== presenter?.key);
   const inCall = phase === 'live';
@@ -319,61 +317,61 @@ export default function SessionRoom({ session, currentUserId, userType, onClose 
   // trigger a second permission prompt.
   if (phase === 'knocking') {
     return (
-      <div className="fixed inset-0 z-50 flex flex-col items-center justify-center gap-5 bg-zinc-950 px-6">
-        <div className="w-full max-w-sm overflow-hidden rounded-lg">
-          <VideoTile
-            stream={localStream}
-            label="You"
-            muted
-            isMuted={isMuted}
-            isVideoOff={isVideoOff}
-          />
-        </div>
+        <div className="fixed inset-0 z-50 flex flex-col items-center justify-center gap-5 bg-night px-6">
+          <div className="w-full max-w-sm overflow-hidden rounded-lg">
+            <VideoTile
+                stream={localStream}
+                label="You"
+                muted
+                isMuted={isMuted}
+                isVideoOff={isVideoOff}
+            />
+          </div>
 
-        <div className="text-center">
-          <h2 className="text-lg font-semibold text-white">{session.title}</h2>
-          <p className="mt-1 text-sm text-zinc-400">
-            Waiting for a host to let you in.
-            {queuePosition !== null && queuePosition > 1 && (
-              <> You are number {queuePosition} in the queue.</>
-            )}
-          </p>
-          <p className="mt-2 text-xs text-zinc-500">
-            You will join automatically the moment you are admitted.
-          </p>
-        </div>
+          <div className="text-center">
+            <h2 className="text-lg font-semibold text-white">{session.title}</h2>
+            <p className="mt-1 text-sm text-navy-200">
+              Waiting for a host to let you in.
+              {queuePosition !== null && queuePosition > 1 && (
+                  <> You are number {queuePosition} in the queue.</>
+              )}
+            </p>
+            <p className="mt-2 text-xs text-navy-300">
+              You will join automatically the moment you are admitted.
+            </p>
+          </div>
 
-        {/* Muting and the camera work in the waiting room. Somebody about to be
+          {/* Muting and the camera work in the waiting room. Somebody about to be
             interviewed should be able to arrive already set up. */}
-        <div className="flex items-center gap-3">
-          <button
-            onClick={toggleMute}
-            title={isMuted ? 'Unmute' : 'Mute'}
-            className={`flex h-11 w-11 items-center justify-center rounded-full ${
-              isMuted ? 'bg-red-600 text-white' : 'bg-zinc-800 text-white hover:bg-zinc-700'
-            }`}
-          >
-            {isMuted ? <MicOff className="h-5 w-5" /> : <Mic className="h-5 w-5" />}
-          </button>
-          {session.is_video && (
+          <div className="flex items-center gap-3">
             <button
-              onClick={toggleVideo}
-              title={isVideoOff ? 'Turn the camera on' : 'Turn the camera off'}
-              className={`flex h-11 w-11 items-center justify-center rounded-full ${
-                isVideoOff ? 'bg-red-600 text-white' : 'bg-zinc-800 text-white hover:bg-zinc-700'
-              }`}
+                onClick={toggleMute}
+                title={isMuted ? 'Unmute' : 'Mute'}
+                className={`flex size-11 items-center justify-center rounded-full ${
+                    isMuted ? 'bg-danger text-white' : 'bg-white/10 text-white hover:bg-white/20'
+                }`}
             >
-              {isVideoOff ? <VideoOff className="h-5 w-5" /> : <Video className="h-5 w-5" />}
+              {isMuted ? <MicOff className="size-5" /> : <Mic className="size-5" />}
             </button>
-          )}
-          <button
-            onClick={hangUp}
-            className="rounded-full border border-zinc-700 px-5 py-2.5 text-sm text-zinc-300 hover:bg-zinc-800"
-          >
-            Stop waiting
-          </button>
+            {session.is_video && (
+                <button
+                    onClick={toggleVideo}
+                    title={isVideoOff ? 'Turn the camera on' : 'Turn the camera off'}
+                    className={`flex size-11 items-center justify-center rounded-full ${
+                        isVideoOff ? 'bg-danger text-white' : 'bg-white/10 text-white hover:bg-white/20'
+                    }`}
+                >
+                  {isVideoOff ? <VideoOff className="size-5" /> : <Video className="size-5" />}
+                </button>
+            )}
+            <button
+                onClick={hangUp}
+                className="rounded-full border border-white/15 px-5 py-2.5 text-sm text-navy-100 hover:bg-white/10"
+            >
+              Stop waiting
+            </button>
+          </div>
         </div>
-      </div>
     );
   }
 
@@ -381,366 +379,368 @@ export default function SessionRoom({ session, currentUserId, userType, onClose 
   // and offering "Retry" would invite someone to knock at a door just closed on them.
   if (phase === 'denied') {
     return (
-      <div className="fixed inset-0 z-50 flex flex-col items-center justify-center gap-4 bg-zinc-950 px-6 text-center">
-        <h2 className="text-lg font-semibold text-white">{session.title}</h2>
-        <p className="max-w-sm text-sm text-zinc-400">
-          A host did not admit you to this meeting.
-        </p>
-        <button
-          onClick={onClose}
-          className="rounded-full bg-zinc-800 px-5 py-2.5 text-sm font-medium text-white hover:bg-zinc-700"
-        >
-          Close
-        </button>
-      </div>
+        <div className="fixed inset-0 z-50 flex flex-col items-center justify-center gap-4 bg-night px-6 text-center">
+          <h2 className="text-lg font-semibold text-white">{session.title}</h2>
+          <p className="max-w-sm text-sm text-navy-200">
+            A host did not admit you to this meeting.
+          </p>
+          <button
+              onClick={onClose}
+              className="rounded-full bg-white/10 px-5 py-2.5 text-sm font-medium text-white hover:bg-white/20"
+          >
+            Close
+          </button>
+        </div>
     );
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex flex-col bg-zinc-950">
-      {/* Header */}
-      <div className="flex items-center justify-between border-b border-zinc-800 px-5 py-3">
-        <div className="min-w-0">
-          <h2 className="truncate text-base font-semibold text-white">{session.title}</h2>
-          <p className="truncate text-xs text-zinc-400">
-            {session.room_name ?? 'Internal room'} · {tileCount}{' '}
-            {tileCount === 1 ? 'person' : 'people'}
-            {phase === 'connecting' && ' · connecting…'}
-          </p>
-        </div>
+      <div className="fixed inset-0 z-50 flex flex-col bg-night">
+        {/* Header */}
+        <div className="flex items-center justify-between border-b border-white/10 px-5 py-3">
+          <div className="min-w-0">
+            <h2 className="truncate text-base font-semibold text-white">{session.title}</h2>
+            <p className="truncate text-xs text-navy-200">
+              {session.room_name ?? 'Internal room'} · {tileCount}{' '}
+              {tileCount === 1 ? 'person' : 'people'}
+              {phase === 'connecting' && ' · connecting…'}
+            </p>
+          </div>
 
-        <div className="flex items-center gap-1">
-          {/* The waiting count is shown to everyone, hosts or not. It is not sensitive,
+          <div className="flex items-center gap-1">
+            {/* The waiting count is shown to everyone, hosts or not. It is not sensitive,
               and a colleague seeing "2 waiting" is how a host who missed the panel gets
               told. Only a host can open it. */}
-          {session.can_host && (
-            <button
-              onClick={() => setPanel((p) => (p === 'door' ? 'none' : 'door'))}
-              title="Waiting room"
-              className={`relative rounded-md p-1.5 ${
-                panel === 'door'
-                  ? 'bg-zinc-800 text-white'
-                  : 'text-zinc-400 hover:bg-zinc-800 hover:text-white'
-              }`}
-            >
-              <DoorOpen className="h-5 w-5" />
-              {waiting.length > 0 && (
-                <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-amber-500 px-1 text-[10px] font-semibold text-black">
+            {session.can_host && (
+                <button
+                    onClick={() => setPanel((p) => (p === 'door' ? 'none' : 'door'))}
+                    title="Waiting room"
+                    className={`relative rounded-md p-1.5 ${
+                        panel === 'door'
+                            ? 'bg-white/10 text-white'
+                            : 'text-navy-200 hover:bg-white/10 hover:text-white'
+                    }`}
+                >
+                  <DoorOpen className="size-5" />
+                  {waiting.length > 0 && (
+                      <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-accent px-1 text-[10px] font-semibold text-black">
                   {waiting.length}
                 </span>
-              )}
-            </button>
-          )}
+                  )}
+                </button>
+            )}
 
-          <button
-            onClick={() => setPanel((p) => (p === 'chat' ? 'none' : 'chat'))}
-            title="Chat"
-            className={`relative rounded-md p-1.5 ${
-              panel === 'chat'
-                ? 'bg-zinc-800 text-white'
-                : 'text-zinc-400 hover:bg-zinc-800 hover:text-white'
-            }`}
-          >
-            <MessageSquare className="h-5 w-5" />
-            {panel !== 'chat' && unread > 0 && (
-              <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-blue-500 px-1 text-[10px] font-semibold text-white">
+            <button
+                onClick={() => setPanel((p) => (p === 'chat' ? 'none' : 'chat'))}
+                title="Chat"
+                className={`relative rounded-md p-1.5 ${
+                    panel === 'chat'
+                        ? 'bg-white/10 text-white'
+                        : 'text-navy-200 hover:bg-white/10 hover:text-white'
+                }`}
+            >
+              <MessageSquare className="size-5" />
+              {panel !== 'chat' && unread > 0 && (
+                  <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-accent px-1 text-[10px] font-semibold text-white">
                 {unread}
               </span>
-            )}
-          </button>
+              )}
+            </button>
 
-          <button
-            onClick={hangUp}
-            className="rounded-md p-1.5 text-zinc-400 hover:bg-zinc-800 hover:text-white"
-            title="Leave"
-          >
-            <X className="h-5 w-5" />
-          </button>
+            <button
+                onClick={hangUp}
+                className="rounded-md p-1.5 text-navy-200 hover:bg-white/10 hover:text-white"
+                title="Leave"
+            >
+              <X className="size-5" />
+            </button>
+          </div>
         </div>
-      </div>
 
-      {/* Tiles, with whichever side panel is open beside them */}
-      <div className="flex min-h-0 flex-1">
-      {/* `min-h-0` matters: without it a flex child will not shrink below its content,
+        {/* Tiles, with whichever side panel is open beside them */}
+        <div className="flex min-h-0 flex-1">
+          {/* `min-h-0` matters: without it a flex child will not shrink below its content,
           so the presenter layout's `flex-1` would overflow the screen instead of filling
           it. Overflow is auto rather than scroll so the grid can still scroll at eight
           people while the presenter layout does not gain a scrollbar it never needs. */}
-      <div ref={tileArea} className="relative min-h-0 flex-1 overflow-auto p-4">
-        {error && (
-          <div className="mx-auto mb-4 max-w-lg rounded-md border border-red-900 bg-red-950/50 px-4 py-3">
-            <p className="text-sm text-red-200">{error}</p>
-          </div>
-        )}
+          <div ref={tileArea} className="relative min-h-0 flex-1 overflow-auto p-4">
+            {error && (
+                <div className="mx-auto mb-4 max-w-lg rounded-md border border-danger/40 bg-danger/20 px-4 py-3">
+                  <p className="text-sm text-burgundy-100">{error}</p>
+                </div>
+            )}
 
-        {recordingError && (
-          <div className="mx-auto mb-4 max-w-lg rounded-md border border-amber-900 bg-amber-950/50 px-4 py-3">
-            <p className="text-sm text-amber-200">{recordingError}</p>
-          </div>
-        )}
+            {recordingError && (
+                <div className="mx-auto mb-4 max-w-lg rounded-md border border-accent/40 bg-accent/15 px-4 py-3">
+                  <p className="text-sm text-gold-100">{recordingError}</p>
+                </div>
+            )}
 
-        {/* Shown to everyone in the call, not only the recorder, and not tucked into a
+            {/* Shown to everyone in the call, not only the recorder, and not tucked into a
             corner. Recording people requires telling them; a notice nobody notices is
             not notice. */}
-        {recorderName && (
-          <div className="mx-auto mb-4 flex max-w-lg items-center gap-2 rounded-md border border-red-800 bg-red-950/60 px-4 py-2.5">
-            <Circle className="h-3 w-3 shrink-0 animate-pulse fill-red-500 text-red-500" />
-            <p className="text-sm text-red-100">
-              {isRecording
-                ? 'You are recording this meeting. Everyone here has been told.'
-                : `${recorderName} is recording this meeting.`}
-            </p>
-          </div>
-        )}
+            {recorderName && (
+                <div className="mx-auto mb-4 flex max-w-lg items-center gap-2 rounded-md border border-danger/50 bg-danger/25 px-4 py-2.5">
+                  <Circle className="size-3 shrink-0 animate-pulse fill-red-500 text-red-500" />
+                  <p className="text-sm text-burgundy-100">
+                    {isRecording
+                        ? 'You are recording this meeting. Everyone here has been told.'
+                        : `${recorderName} is recording this meeting.`}
+                  </p>
+                </div>
+            )}
 
-        {phase === 'ended' && !error && (
-          <div className="mx-auto mb-4 max-w-lg rounded-md border border-zinc-800 bg-zinc-900 px-4 py-3">
-            <p className="text-sm text-zinc-300">This session has finished.</p>
-          </div>
-        )}
+            {phase === 'ended' && !error && (
+                <div className="mx-auto mb-4 max-w-lg rounded-md border border-white/10 bg-navy-900 px-4 py-3">
+                  <p className="text-sm text-navy-100">This session has finished.</p>
+                </div>
+            )}
 
-        {presenter ? (
-          /* Presenting (§17.9): the presentation fills the area, because that is what
-             people are there to look at — a shared document squeezed into a quarter of
-             the screen is unreadable, which makes the feature pointless. The faces are
-             one click away rather than permanently taking a third of the space. */
-          <div className="flex h-full flex-col gap-3">
-            <div className="relative min-h-0 flex-1" data-presenting="true">
-              <VideoTile {...presenter} />
+            {presenter ? (
+                /* Presenting (§17.9): the presentation fills the area, because that is what
+                   people are there to look at — a shared document squeezed into a quarter of
+                   the screen is unreadable, which makes the feature pointless. The faces are
+                   one click away rather than permanently taking a third of the space. */
+                <div className="flex h-full flex-col gap-3">
+                  <div className="relative min-h-0 flex-1" data-presenting="true">
+                    <VideoTile {...presenter} />
 
-              {!showParticipants && (
-                <button
-                  onClick={() => setShowParticipants(true)}
-                  className="absolute bottom-3 right-3 flex items-center gap-1.5 rounded-full bg-black/60 px-3 py-2 text-xs font-medium text-white backdrop-blur hover:bg-black/75"
-                >
-                  <Users className="h-3.5 w-3.5" />
-                  Participants ({others.length + 1})
-                </button>
-              )}
-            </div>
+                    {!showParticipants && (
+                        <button
+                            onClick={() => setShowParticipants(true)}
+                            className="absolute bottom-3 right-3 flex items-center gap-1.5 rounded-full bg-black/60 px-3 py-2 text-xs font-medium text-white backdrop-blur hover:bg-black/75"
+                        >
+                          <Users className="size-3.5" />
+                          Participants ({others.length + 1})
+                        </button>
+                    )}
+                  </div>
 
-            {showParticipants && (
-              <div>
-                <div className="mb-1 flex items-center justify-between">
-                  <span className="text-[11px] uppercase tracking-wide text-zinc-500">
+                  {showParticipants && (
+                      <div>
+                        <div className="mb-1 flex items-center justify-between">
+                  <span className="text-[11px] uppercase tracking-wide text-navy-300">
                     Participants
                   </span>
-                  <button
-                    onClick={() => setShowParticipants(false)}
-                    title="Back to the presentation"
-                    className="rounded p-0.5 text-zinc-500 hover:bg-zinc-800 hover:text-zinc-300"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-                {/* A strip, not a grid: it keeps the presentation the biggest thing on
+                          <button
+                              onClick={() => setShowParticipants(false)}
+                              title="Back to the presentation"
+                              className="rounded p-0.5 text-navy-300 hover:bg-white/10 hover:text-navy-100"
+                          >
+                            <X className="size-3.5" />
+                          </button>
+                        </div>
+                        {/* A strip, not a grid: it keeps the presentation the biggest thing on
                     screen, which is the point of this layout. */}
-                <div className="flex gap-2 overflow-x-auto pb-1">
-                  {others.map((spec) => (
-                    <div key={spec.key} className="h-24 w-32 shrink-0">
-                      <VideoTile {...spec} />
-                    </div>
-                  ))}
+                        <div className="flex gap-2 overflow-x-auto pb-1">
+                          {others.map((spec) => (
+                              <div key={spec.key} className="h-24 w-32 shrink-0">
+                                <VideoTile {...spec} />
+                              </div>
+                          ))}
+                        </div>
+                      </div>
+                  )}
                 </div>
-              </div>
-            )}
-          </div>
-        ) : (
-          <>
-            <div
-              className="grid gap-3"
-              style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}
-            >
-              {specs.map((spec) => (
-                <div key={spec.key} className="aspect-video">
-                  <VideoTile {...spec} />
-                </div>
-              ))}
-            </div>
+            ) : (
+                <>
+                  <div
+                      className="grid gap-3"
+                      style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}
+                  >
+                    {specs.map((spec) => (
+                        <div key={spec.key} className="aspect-video">
+                          <VideoTile {...spec} />
+                        </div>
+                    ))}
+                  </div>
 
-            {phase === 'live' && participants.length === 0 && (
-              <p className="mt-6 text-center text-sm text-zinc-500">
-                You are the only one here. The session is running, so others can join.
-              </p>
+                  {phase === 'live' && participants.length === 0 && (
+                      <p className="mt-6 text-center text-sm text-navy-300">
+                        You are the only one here. The session is running, so others can join.
+                      </p>
+                  )}
+                </>
             )}
-          </>
-        )}
 
-        {/* Over the tiles, not in the panel: a reaction is about what is happening on
+            {/* Over the tiles, not in the panel: a reaction is about what is happening on
             screen, and it should be visible whether or not the chat is open. */}
-        <SessionReactionOverlay reactions={reactions} />
-      </div>
+            <SessionReactionOverlay reactions={reactions} />
+          </div>
 
-      {/* Asked before the first recording, because the two destinations have different
+          {/* Asked before the first recording, because the two destinations have different
           consequences and neither is a sensible silent default. */}
-      {askingDestination && (
-        <div className="absolute inset-0 z-10 flex items-center justify-center bg-black/70 p-6">
-          <div className="w-full max-w-sm rounded-lg border border-zinc-800 bg-zinc-900 p-5">
-            <h3 className="text-base font-semibold text-white">Record this meeting</h3>
-            <p className="mt-1 text-sm text-zinc-400">
-              Everyone in the call will be told that it is being recorded.
-            </p>
+          {askingDestination && (
+              <div className="absolute inset-0 z-10 flex items-center justify-center bg-black/70 p-6">
+                <div className="w-full max-w-sm rounded-lg border border-white/10 bg-navy-900 p-5">
+                  <h3 className="text-base font-semibold text-white">Record this meeting</h3>
+                  <p className="mt-1 text-sm text-navy-200">
+                    Everyone in the call will be told that it is being recorded.
+                  </p>
 
-            <div className="mt-4 space-y-2">
-              <button
-                onClick={() => {
-                  setAskingDestination(false);
-                  void beginRecording('organization', recordingSources());
-                }}
-                className="w-full rounded-md border border-zinc-700 px-3 py-2.5 text-left hover:bg-zinc-800"
-              >
+                  <div className="mt-4 space-y-2">
+                    <button
+                        onClick={() => {
+                          setAskingDestination(false);
+                          void beginRecording('organization', recordingSources());
+                        }}
+                        className="w-full rounded-md border border-white/15 px-3 py-2.5 text-left hover:bg-white/10"
+                    >
                 <span className="block text-sm font-medium text-white">
                   Your organisation&apos;s storage
                 </span>
-                <span className="mt-0.5 block text-xs text-zinc-400">
+                      <span className="mt-0.5 block text-xs text-navy-200">
                   Uploaded straight to your own bucket. Needs an administrator to have set
                   it up.
                 </span>
-              </button>
+                    </button>
 
-              <button
-                onClick={() => {
-                  setAskingDestination(false);
-                  void beginRecording('local', recordingSources());
-                }}
-                className="w-full rounded-md border border-zinc-700 px-3 py-2.5 text-left hover:bg-zinc-800"
-              >
-                <span className="block text-sm font-medium text-white">This device</span>
-                <span className="mt-0.5 block text-xs text-zinc-400">
+                    <button
+                        onClick={() => {
+                          setAskingDestination(false);
+                          void beginRecording('local', recordingSources());
+                        }}
+                        className="w-full rounded-md border border-white/15 px-3 py-2.5 text-left hover:bg-white/10"
+                    >
+                      <span className="block text-sm font-medium text-white">This device</span>
+                      <span className="mt-0.5 block text-xs text-navy-200">
                   Saved to your downloads when the recording stops. The only copy.
                 </span>
-              </button>
-            </div>
+                    </button>
+                  </div>
 
-            <button
-              onClick={() => setAskingDestination(false)}
-              className="mt-3 w-full rounded-md px-3 py-2 text-sm text-zinc-400 hover:bg-zinc-800"
-            >
-              Cancel
-            </button>
-          </div>
+                  <button
+                      onClick={() => setAskingDestination(false)}
+                      className="mt-3 w-full rounded-md px-3 py-2 text-sm text-navy-200 hover:bg-white/10"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+          )}
+
+          {panel === 'chat' && (
+              <SessionSideChat
+                  messages={messages}
+                  currentUserId={currentUserId}
+                  canPost={inCall}
+                  onSend={sendMessage}
+                  onClose={() => setPanel('none')}
+              />
+          )}
+
+          {panel === 'door' && session.can_host && (
+              <SessionWaitingRoom
+                  sessionId={session.id}
+                  waiting={waiting}
+                  onAdmit={admit}
+                  onDeny={deny}
+                  onClose={() => setPanel('none')}
+              />
+          )}
         </div>
-      )}
 
-      {panel === 'chat' && (
-        <SessionSideChat
-          messages={messages}
-          currentUserId={currentUserId}
-          canPost={inCall}
-          onSend={sendMessage}
-          onClose={() => setPanel('none')}
-        />
-      )}
+        {/* Controls */}
+        <div className="flex items-center justify-center gap-3 border-t border-white/10 px-5 py-4">
+          <SessionReactionBar onReact={react} disabled={!inCall} />
 
-      {panel === 'door' && session.can_host && (
-        <SessionWaitingRoom
-          sessionId={session.id}
-          waiting={waiting}
-          onAdmit={admit}
-          onDeny={deny}
-          onClose={() => setPanel('none')}
-        />
-      )}
-      </div>
-
-      {/* Controls */}
-      <div className="flex items-center justify-center gap-3 border-t border-zinc-800 px-5 py-4">
-        <SessionReactionBar onReact={react} disabled={!inCall} />
-
-        <button
-          onClick={toggleMute}
-          disabled={phase !== 'live'}
-          title={isMuted ? 'Unmute' : 'Mute'}
-          className={`flex h-11 w-11 items-center justify-center rounded-full disabled:opacity-40 ${
-            isMuted ? 'bg-red-600 text-white' : 'bg-zinc-800 text-white hover:bg-zinc-700'
-          }`}
-        >
-          {isMuted ? <MicOff className="h-5 w-5" /> : <Mic className="h-5 w-5" />}
-        </button>
-
-        {session.is_video && (
           <button
-            onClick={toggleVideo}
-            disabled={phase !== 'live'}
-            title={isVideoOff ? 'Turn the camera on' : 'Turn the camera off'}
-            className={`flex h-11 w-11 items-center justify-center rounded-full disabled:opacity-40 ${
-              isVideoOff ? 'bg-red-600 text-white' : 'bg-zinc-800 text-white hover:bg-zinc-700'
-            }`}
+              onClick={toggleMute}
+              disabled={phase !== 'live'}
+              title={isMuted ? 'Unmute' : 'Mute'}
+              className={`flex size-11 items-center justify-center rounded-full disabled:opacity-40 ${
+                  isMuted ? 'bg-danger text-white' : 'bg-white/10 text-white hover:bg-white/20'
+              }`}
           >
-            {isVideoOff ? <VideoOff className="h-5 w-5" /> : <Video className="h-5 w-5" />}
+            {isMuted ? <MicOff className="size-5" /> : <Mic className="size-5" />}
           </button>
-        )}
 
-        {/* Disabled while somebody else holds the floor, with the reason in the tooltip
+          {session.is_video && (
+              <button
+                  onClick={toggleVideo}
+                  disabled={phase !== 'live'}
+                  title={isVideoOff ? 'Turn the camera on' : 'Turn the camera off'}
+                  className={`flex size-11 items-center justify-center rounded-full disabled:opacity-40 ${
+                      isVideoOff ? 'bg-danger text-white' : 'bg-white/10 text-white hover:bg-white/20'
+                  }`}
+              >
+                {isVideoOff ? <VideoOff className="size-5" /> : <Video className="size-5" />}
+              </button>
+          )}
+
+          {/* Disabled while somebody else holds the floor, with the reason in the tooltip
             rather than letting the click earn a 409. */}
-        <button
-          onClick={toggleScreenShare}
-          disabled={
-            !inCall ||
-            !canCaptureScreen() ||
-            (presenterId !== null && presenterId !== currentUserId)
-          }
-          title={
-            !canCaptureScreen()
-              ? 'This window cannot capture your screen'
-              : presenterId !== null && presenterId !== currentUserId
-                ? 'Somebody else is presenting'
-                : isScreenSharing
-                  ? 'Stop presenting'
-                  : 'Present your screen'
-          }
-          className={`flex h-11 w-11 items-center justify-center rounded-full disabled:opacity-40 ${
-            isScreenSharing ? 'bg-blue-600 text-white' : 'bg-zinc-800 text-white hover:bg-zinc-700'
-          }`}
-        >
-          <MonitorUp className="h-5 w-5" />
-        </button>
-
-        {/* Hosts only. Unlike presenting, which any participant may do, recording is a
-            decision about everyone in the meeting and about a file that outlives it. */}
-        {session.can_host && (
           <button
-            onClick={() => {
-              if (isRecording) {
-                void endRecording();
-              } else {
-                setAskingDestination(true);
+              onClick={toggleScreenShare}
+              disabled={
+                  !inCall ||
+                  !canCaptureScreen() ||
+                  (presenterId !== null && presenterId !== currentUserId)
               }
-            }}
-            disabled={!inCall || (recorderName !== null && !isRecording)}
-            title={
-              isRecording
-                ? 'Stop recording'
-                : recorderName !== null
-                  ? `${recorderName} is already recording`
-                  : 'Record this meeting'
-            }
-            className={`flex h-11 w-11 items-center justify-center rounded-full disabled:opacity-40 ${
-              isRecording ? 'bg-red-600 text-white' : 'bg-zinc-800 text-white hover:bg-zinc-700'
-            }`}
+              title={
+                !canCaptureScreen()
+                    ? 'This window cannot capture your screen'
+                    : presenterId !== null && presenterId !== currentUserId
+                        ? 'Somebody else is presenting'
+                        : isScreenSharing
+                            ? 'Stop presenting'
+                            : 'Present your screen'
+              }
+              className={`flex size-11 items-center justify-center rounded-full disabled:opacity-40 ${
+                  isScreenSharing ? 'bg-navy-500 text-white' : 'bg-white/10 text-white hover:bg-white/20'
+              }`}
           >
-            <Circle className={`h-5 w-5 ${isRecording ? 'fill-white' : ''}`} />
+            <MonitorUp className="size-5" />
           </button>
-        )}
 
-        <button
-          onClick={hangUp}
-          className="flex items-center gap-2 rounded-full bg-red-600 px-5 py-2.5 text-sm font-medium text-white hover:bg-red-700"
-        >
-          <PhoneOff className="h-4 w-4" />
-          Leave
-        </button>
+          {/* Hosts only. Unlike presenting, which any participant may do, recording is a
+            decision about everyone in the meeting and about a file that outlives it. */}
+          {session.can_host && (
+              <button
+                  onClick={() => {
+                    if (isRecording) {
+                      void endRecording();
+                    } else {
+                      setAskingDestination(true);
+                    }
+                  }}
+                  disabled={!inCall || (recorderName !== null && !isRecording)}
+                  title={
+                    isRecording
+                        ? 'Stop recording'
+                        : recorderName !== null
+                            ? `${recorderName} is already recording`
+                            : 'Record this meeting'
+                  }
+                  className={`flex size-11 items-center justify-center rounded-full disabled:opacity-40 ${
+                      isRecording ? 'bg-danger text-white' : 'bg-white/10 text-white hover:bg-white/20'
+                  }`}
+              >
+                <Circle className={`size-5 ${isRecording ? 'fill-white' : ''}`} />
+              </button>
+          )}
 
-        {/* Leaving and ending are kept apart: leaving is the common act, and a host
-            clicking the wrong one would cut off everyone still talking. */}
-        {session.can_host && phase === 'live' && (
           <button
-            onClick={closeForEveryone}
-            className="rounded-full border border-zinc-700 px-4 py-2.5 text-sm font-medium text-zinc-300 hover:bg-zinc-800"
+              onClick={hangUp}
+              className="flex items-center gap-2 rounded-full bg-danger px-5 py-2.5 text-sm font-medium text-white hover:bg-danger-hover"
           >
-            End for everyone
+            <PhoneOff className="size-4" />
+            Leave
           </button>
-        )}
+
+          {/* Leaving and ending are kept apart: leaving is the common act, and a host
+            clicking the wrong one would cut off everyone still talking. */}
+          {session.can_host && phase === 'live' && (
+              <button
+                  onClick={closeForEveryone}
+                  className="rounded-full border border-white/15 px-4 py-2.5 text-sm font-medium text-navy-100 hover:bg-white/10"
+              >
+                End for everyone
+              </button>
+          )}
+        </div>
       </div>
-    </div>
   );
 }
+
+

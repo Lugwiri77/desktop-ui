@@ -1,5 +1,3 @@
-'use client';
-
 /**
  * Who works the door of this event (§19.2).
  *
@@ -56,10 +54,10 @@ function describeKind(staffType: string): string {
 }
 
 export default function DoorStaffDialog({
-  eventId,
-  eventTitle,
-  onClose,
-}: {
+                                          eventId,
+                                          eventTitle,
+                                          onClose,
+                                        }: {
   eventId: string | null;
   eventTitle: string;
   onClose: () => void;
@@ -85,7 +83,7 @@ export default function DoorStaffDialog({
       }
     },
     onError: (err: any) =>
-      setNotice({ ok: false, text: err?.message || 'Could not add them.' }),
+        setNotice({ ok: false, text: err?.message || 'Could not add them.' }),
   });
 
   const remove = useMutation({
@@ -103,106 +101,108 @@ export default function DoorStaffDialog({
   };
 
   return (
-    <Dialog open={!!eventId} onClose={close} size="xl">
-      <DialogTitle>Door staff — {eventTitle}</DialogTitle>
+      <Dialog open={!!eventId} onClose={close} size="xl">
+        <DialogTitle>Door staff — {eventTitle}</DialogTitle>
 
-      <DialogBody>
-        <p className="mb-4 text-sm text-zinc-500 dark:text-zinc-400">
-          Anyone named here can admit ticket holders at this event, and only at this event.
-          Your own staff see the scanner under <span className="font-medium">Events → Door</span>;
-          a hired security account is taken straight to the gate screen when they sign in,
-          and sees nothing else.
-        </p>
-
-        {notice && (
-          <div
-            className={[
-              'mb-4 rounded-md px-3 py-2 text-sm',
-              notice.ok
-                ? 'bg-green-50 text-green-800 dark:bg-green-950/40 dark:text-green-200'
-                : 'bg-red-50 text-red-700 dark:bg-red-950/40 dark:text-red-300',
-            ].join(' ')}
-          >
-            {notice.text}
-          </div>
-        )}
-
-        <form
-          className="mb-5 flex items-end gap-3"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (identifier.trim().length >= 3) assign.mutate();
-          }}
-        >
-          <div className="flex-1">
-            <label className="mb-1 block text-sm font-medium text-zinc-900 dark:text-white">
-              Username or work email
-            </label>
-            <Input
-              value={identifier}
-              onChange={(e) => setIdentifier(e.target.value)}
-              placeholder="rita, or rita@red.com"
-              autoFocus
-            />
-          </div>
-          <Button
-            type="submit"
-            disabled={assign.isPending || identifier.trim().length < 3}
-          >
-            {assign.isPending ? (
-              <Loader2 className="size-4 animate-spin" />
-            ) : (
-              <UserPlus className="size-4" />
-            )}
-            Add
-          </Button>
-        </form>
-
-        {isLoading ? (
-          <p className="text-sm text-zinc-500">Loading…</p>
-        ) : staff.length === 0 ? (
-          <p className="rounded-md border border-dashed border-zinc-300 p-4 text-center text-sm text-zinc-500 dark:border-zinc-700">
-            Nobody is on this door yet. Your own staff can already admit for it — this list
-            is for naming a specific person, or for bringing in hired security.
+        <DialogBody>
+          <p className="mb-4 text-sm text-zinc-500 dark:text-zinc-400">
+            Anyone named here can admit ticket holders at this event, and only at this event.
+            Your own staff see the scanner under <span className="font-medium">Events → Door</span>;
+            a hired security account is taken straight to the gate screen when they sign in,
+            and sees nothing else.
           </p>
-        ) : (
-          <ul className="divide-y divide-zinc-200 dark:divide-zinc-700">
-            {staff.map((person) => (
-              <li key={person.id} className="flex items-center justify-between gap-3 py-2.5">
-                <div>
-                  <p className="text-sm font-medium text-zinc-900 dark:text-white">
-                    {person.staffName || person.staffId}
-                  </p>
-                  <p className="text-xs text-zinc-500">
-                    Added {new Date(person.assignedAt).toLocaleDateString('en-KE')}
-                  </p>
-                </div>
-                <div className="flex items-center gap-2">
-                  <Badge
-                    color={person.staffType === 'external_security_staff' ? 'amber' : 'zinc'}
-                  >
-                    {describeKind(person.staffType)}
-                  </Badge>
-                  <Button
-                    plain
-                    disabled={remove.isPending}
-                    onClick={() => remove.mutate(person.staffId)}
-                    aria-label={`Take ${person.staffName ?? 'them'} off the door`}
-                  >
-                    <Trash2 className="size-4" />
-                  </Button>
-                </div>
-              </li>
-            ))}
-          </ul>
-        )}
-      </DialogBody>
 
-      <DialogActions>
-        <Button plain onClick={close}>
-          Done
-        </Button>
-      </DialogActions>
-    </Dialog>
+          {notice && (
+              <div
+                  className={[
+                    'mb-4 rounded-md px-3 py-2 text-sm',
+                    notice.ok
+                        ? 'bg-success-soft text-success dark:bg-green-950/40 dark:text-green-200'
+                        : 'bg-danger-soft text-danger-text dark:bg-red-950/40 dark:text-red-300',
+                  ].join(' ')}
+              >
+                {notice.text}
+              </div>
+          )}
+
+          <form
+              className="mb-5 flex items-end gap-3"
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (identifier.trim().length >= 3) assign.mutate();
+              }}
+          >
+            <div className="flex-1">
+              <label className="mb-1 block text-sm font-medium text-zinc-900 dark:text-white">
+                Username or work email
+              </label>
+              <Input
+                  value={identifier}
+                  onChange={(e) => setIdentifier(e.target.value)}
+                  placeholder="rita, or rita@red.com"
+                  autoFocus
+              />
+            </div>
+            <Button
+                type="submit"
+                disabled={assign.isPending || identifier.trim().length < 3}
+            >
+              {assign.isPending ? (
+                  <Loader2 className="size-4 animate-spin" />
+              ) : (
+                  <UserPlus className="size-4" />
+              )}
+              Add
+            </Button>
+          </form>
+
+          {isLoading ? (
+              <p className="text-sm text-zinc-500">Loading…</p>
+          ) : staff.length === 0 ? (
+              <p className="rounded-md border border-dashed border-zinc-300 p-4 text-center text-sm text-zinc-500 dark:border-zinc-700">
+                Nobody is on this door yet. Your own staff can already admit for it — this list
+                is for naming a specific person, or for bringing in hired security.
+              </p>
+          ) : (
+              <ul className="divide-y divide-zinc-200 dark:divide-zinc-700">
+                {staff.map((person) => (
+                    <li key={person.id} className="flex items-center justify-between gap-3 py-2.5">
+                      <div>
+                        <p className="text-sm font-medium text-zinc-900 dark:text-white">
+                          {person.staffName || person.staffId}
+                        </p>
+                        <p className="text-xs text-zinc-500">
+                          Added {new Date(person.assignedAt).toLocaleDateString('en-KE')}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <Badge
+                            color={person.staffType === 'external_security_staff' ? 'amber' : 'zinc'}
+                        >
+                          {describeKind(person.staffType)}
+                        </Badge>
+                        <Button
+                            plain
+                            disabled={remove.isPending}
+                            onClick={() => remove.mutate(person.staffId)}
+                            aria-label={`Take ${person.staffName ?? 'them'} off the door`}
+                        >
+                          <Trash2 className="size-4" />
+                        </Button>
+                      </div>
+                    </li>
+                ))}
+              </ul>
+          )}
+        </DialogBody>
+
+        <DialogActions>
+          <Button plain onClick={close}>
+            Done
+          </Button>
+        </DialogActions>
+      </Dialog>
   );
 }
+
+

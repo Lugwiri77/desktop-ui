@@ -48,9 +48,9 @@ export default function CustomerSupportPage() {
 
   if (!userInfo) {
     return (
-      <div className="flex h-screen items-center justify-center">
-        <p className="text-sm text-zinc-500">Loading…</p>
-      </div>
+        <div className="flex h-screen items-center justify-center">
+          <p className="text-sm text-zinc-500">Loading…</p>
+        </div>
     );
   }
 
@@ -61,30 +61,30 @@ export default function CustomerSupportPage() {
   // desk to show and no sensible fallback.
   if (!userInfo.organizationId) {
     return (
-      <ApplicationLayout
-        userInfo={createLayoutUserInfo(userInfo)}
-        onLogout={() => { localStorage.clear(); router.push('/login'); }}
-        roleDisplayName={getUserRoleDisplayName(userInfo.userRole)}
-        isAdmin={isAdmin}
-      >
-        <Heading>Customer Support</Heading>
-        <p className="mt-3 text-sm text-zinc-500">
-          This account is not linked to an organisation, so it has no support desk.
-        </p>
-      </ApplicationLayout>
+        <ApplicationLayout
+            userInfo={createLayoutUserInfo(userInfo)}
+            onLogout={() => { localStorage.clear(); router.push('/login'); }}
+            roleDisplayName={getUserRoleDisplayName(userInfo.userRole)}
+            isAdmin={isAdmin}
+        >
+          <Heading>Customer Support</Heading>
+          <p className="mt-3 text-sm text-zinc-500">
+            This account is not linked to an organisation, so it has no support desk.
+          </p>
+        </ApplicationLayout>
     );
   }
 
   return (
-    <ApplicationLayout
-      userInfo={createLayoutUserInfo(userInfo)}
-      onLogout={() => { localStorage.clear(); router.push('/login'); }}
-      roleDisplayName={getUserRoleDisplayName(userInfo.userRole)}
-      isAdmin={isAdmin}
-    >
-      <SupportConsole userInfo={userInfo} isAdmin={isAdmin} tab={tab} setTab={setTab}
-                      view={view} setView={setView} selected={selected} setSelected={setSelected} />
-    </ApplicationLayout>
+      <ApplicationLayout
+          userInfo={createLayoutUserInfo(userInfo)}
+          onLogout={() => { localStorage.clear(); router.push('/login'); }}
+          roleDisplayName={getUserRoleDisplayName(userInfo.userRole)}
+          isAdmin={isAdmin}
+      >
+        <SupportConsole userInfo={userInfo} isAdmin={isAdmin} tab={tab} setTab={setTab}
+                        view={view} setView={setView} selected={selected} setSelected={setSelected} />
+      </ApplicationLayout>
   );
 }
 
@@ -112,75 +112,78 @@ function SupportConsole({ userInfo, isAdmin, tab, setTab, view, setView, selecte
   // rather than just refusing.
   if (!isAgent) {
     return (
-      <>
-        <Heading>Customer Support</Heading>
-        <p className="mt-3 max-w-prose text-sm text-zinc-500">
-          You have not been assigned to handle customer support. An administrator at{' '}
-          {userInfo.organizationName ?? 'your organisation'} can add you to the support desk.
-        </p>
-      </>
+        <>
+          <Heading>Customer Support</Heading>
+          <p className="mt-3 max-w-prose text-sm text-zinc-500">
+            You have not been assigned to handle customer support. An administrator at{' '}
+            {userInfo.organizationName ?? 'your organisation'} can add you to the support desk.
+          </p>
+        </>
     );
   }
 
   return (
-    <>
-      <div className="flex items-center justify-between">
-        <Heading>Customer Support</Heading>
-        <div className="flex gap-1">
-          <button
-            onClick={() => setTab('inbox')}
-            className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium ${
-              tab === 'inbox'
-                ? 'bg-zinc-900 text-white dark:bg-white dark:text-zinc-900'
-                : 'text-zinc-600 hover:bg-zinc-100 dark:text-zinc-400 dark:hover:bg-zinc-800'
-            }`}
-          >
-            <MessagesSquare className="h-4 w-4" />
-            Inbox
-          </button>
-          <button
-            onClick={() => setTab('settings')}
-            className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium ${
-              tab === 'settings'
-                ? 'bg-zinc-900 text-white dark:bg-white dark:text-zinc-900'
-                : 'text-zinc-600 hover:bg-zinc-100 dark:text-zinc-400 dark:hover:bg-zinc-800'
-            }`}
-          >
-            <Settings className="h-4 w-4" />
-            Desk
-          </button>
+      <>
+        <div className="flex items-center justify-between">
+          <Heading>Customer Support</Heading>
+          <div className="flex gap-1">
+            <button
+                onClick={() => setTab('inbox')}
+                className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium ${
+                    tab === 'inbox'
+                        ? 'bg-primary text-white '
+                        : 'text-zinc-600 hover:bg-zinc-100 dark:text-zinc-400 dark:hover:bg-zinc-800'
+                }`}
+            >
+              <MessagesSquare className="h-4 w-4" />
+              Inbox
+            </button>
+            <button
+                onClick={() => setTab('settings')}
+                className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium ${
+                    tab === 'settings'
+                        ? 'bg-primary text-white '
+                        : 'text-zinc-600 hover:bg-zinc-100 dark:text-zinc-400 dark:hover:bg-zinc-800'
+                }`}
+            >
+              <Settings className="h-4 w-4" />
+              Desk
+            </button>
+          </div>
         </div>
-      </div>
 
-      {tab === 'settings' ? (
-        <DeskSettings organizationId={userInfo.organizationId!} isAdmin={isAdmin} currentUserId={userInfo.userId} />
-      ) : (
-        <div className="mt-4 flex h-[calc(100vh-12rem)] overflow-hidden rounded-lg border border-zinc-200 dark:border-zinc-800">
-          <ThreadQueue
-            view={view}
-            onViewChange={setView}
-            selectedRoomId={selected?.room_id ?? null}
-            onSelect={setSelected}
-          />
+        {tab === 'settings' ? (
+            <DeskSettings organizationId={userInfo.organizationId!} isAdmin={isAdmin} currentUserId={userInfo.userId} />
+        ) : (
+            <div className="mt-4 flex h-[calc(100vh-12rem)] overflow-hidden rounded-lg border border-zinc-200 dark:border-zinc-800">
+              <ThreadQueue
+                  view={view}
+                  onViewChange={setView}
+                  selectedRoomId={selected?.room_id ?? null}
+                  onSelect={setSelected}
+              />
 
-          {selected ? (
-            <ThreadView
-              // Keyed by room so switching threads remounts rather than carrying the
-              // previous draft and scroll position across.
-              key={selected.room_id}
-              thread={selected}
-              currentUserId={userInfo.userId}
-              isAdmin={isAdmin}
-              onChanged={setSelected}
-            />
-          ) : (
-            <div className="flex flex-1 flex-col items-center justify-center gap-2 text-center">
-              <MessagesSquare className="h-10 w-10 text-zinc-300 dark:text-zinc-700" />
-              <p className="text-sm text-zinc-500">Select a thread to read it.</p>
+              {selected ? (
+                  <ThreadView
+                      // Keyed by room so switching threads remounts rather than carrying the
+                      // previous draft and scroll position across.
+                      key={selected.room_id}
+                      thread={selected}
+                      currentUserId={userInfo.userId}
+                      isAdmin={isAdmin}
+                      onChanged={setSelected}
+                  />
+              ) : (
+                  <div className="flex flex-1 flex-col items-center justify-center gap-2 text-center">
+                    <MessagesSquare className="h-10 w-10 text-zinc-300 dark:text-zinc-700" />
+                    <p className="text-sm text-zinc-500">Select a thread to read it.</p>
+                  </div>
+              )}
             </div>
-          )}
-        </div>
-      )}
-    </>
+        )}
+      </>
   );
 }
+
+
+

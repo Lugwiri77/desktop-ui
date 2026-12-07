@@ -38,7 +38,7 @@ import {
     getStatement, getStatementFile, getStatementMonths, getHireRequests, decideHire, WorkHire,
     getKraPin, saveKraPin, validKraPin, reimburseClaim, reimbursedLabel, REIMBURSE_METHODS, ReimburseMethod,
 } from '@/lib/work-trips-api';
-import { BillingTab} from "@/app/work-trips/billing/page";
+import { BillingTab } from './billing-tab';
 
 /** Opens a work trip's receipt PDF in a viewer, with a download link. */
 function useReceiptViewer() {
@@ -62,7 +62,7 @@ function useReceiptViewer() {
     };
     const viewer = (
         <>
-            {error && <Text className="mb-2 text-[#941C3B]">{error}</Text>}
+            {error && <Text className="mb-2 text-danger">{error}</Text>}
             {open && (
                 <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
                     <div className="flex h-[90vh] w-full max-w-3xl flex-col rounded-lg bg-white shadow-xl dark:bg-zinc-900">
@@ -88,11 +88,11 @@ function useReceiptViewer() {
 
 type Tab = 'approvals' | 'trips' | 'claims' | 'spending' | 'statements' | 'billing' | 'staff' | 'approvers' | 'settings';
 
-const card = 'rounded-lg bg-white p-6 shadow-sm ring-1 ring-zinc-950/5 dark:bg-zinc-900 dark:ring-white/10';
-const input = 'w-full rounded-md border border-zinc-300 bg-white px-3 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-800';
-const primary = 'rounded-md bg-[#292E6F] px-4 py-2 text-sm font-semibold text-white hover:opacity-90 disabled:opacity-50';
-const secondary = 'rounded-md px-4 py-2 text-sm font-semibold ring-1 ring-zinc-300 hover:bg-zinc-50 disabled:opacity-50 dark:ring-zinc-700 dark:hover:bg-zinc-800';
-const danger = 'rounded-md px-3 py-1.5 text-sm font-semibold text-[#941C3B] ring-1 ring-[#941C3B]/40 hover:bg-[#941C3B]/5 disabled:opacity-50';
+const card = 'card p-6';
+const input = 'w-full rounded-lg border border-zinc-950/10 bg-white px-3 py-2 text-sm shadow-sm focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20';
+const primary = 'inline-flex items-center justify-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-primary-hover disabled:opacity-50';
+const secondary = 'inline-flex items-center justify-center gap-2 rounded-lg bg-white px-4 py-2 text-sm font-semibold text-ink ring-1 ring-zinc-950/10 hover:bg-primary-soft disabled:opacity-50';
+const danger = 'inline-flex items-center justify-center gap-2 rounded-lg px-3 py-1.5 text-sm font-semibold text-danger ring-1 ring-danger/40 hover:bg-danger-soft disabled:opacity-50';
 
 export default function WorkTripsPage() {
     const router = useRouter();
@@ -150,7 +150,7 @@ export default function WorkTripsPage() {
     if (!userInfo) {
         return (
             <div className="flex min-h-screen items-center justify-center">
-                <div className="text-gray-600">Loading...</div>
+                <span className="size-8 animate-spin rounded-full border-4 border-primary border-t-transparent" aria-label="Loading" />
             </div>
         );
     }
@@ -191,12 +191,12 @@ export default function WorkTripsPage() {
                     </Text>
                 </div>
 
-                {meError && <div className={`${card} text-[#941C3B]`}>{workError(meError)}</div>}
+                {meError && <div className={`${card} text-danger`}>{workError(meError)}</div>}
 
                 {message && (
                     <div
                         onClick={() => setMessage(null)}
-                        className={`cursor-pointer rounded-md p-3 text-sm ${message.error ? 'bg-[#941C3B]/10 text-[#941C3B]' : 'bg-[#9C8A10]/10'}`}
+                        className={`cursor-pointer rounded-md p-3 text-sm ${message.error ? 'bg-danger/10 text-danger' : 'bg-accent/10'}`}
                     >
                         {message.text}
                     </div>
@@ -223,7 +223,7 @@ export default function WorkTripsPage() {
                                 >
                                     {t.label}
                                     {!!t.count && (
-                                        <span className="ml-2 rounded-full bg-[#941C3B] px-2 py-0.5 text-xs font-bold text-white">{t.count}</span>
+                                        <span className="ml-2 rounded-full bg-danger px-2 py-0.5 text-xs font-bold text-white">{t.count}</span>
                                     )}
                                 </button>
                             ))}
@@ -560,7 +560,7 @@ function TripsTab() {
                     Completed: <span className="font-bold">{kes(total)}</span>
                 </div>
             </div>
-            {error && <Text className="text-[#941C3B]">{workError(error)}</Text>}
+            {error && <Text className="text-danger">{workError(error)}</Text>}
             {isLoading ? (
                 <Text>Loading…</Text>
             ) : data.length === 0 ? (
@@ -613,7 +613,7 @@ function TripsTab() {
                                 <td className="py-2 pr-4 text-right font-semibold">{kes(t.fare)}</td>
                                 <td className="py-2 font-mono text-xs">
                                     <button
-                                        className="text-[#292E6F] underline hover:opacity-80 disabled:opacity-50 dark:text-indigo-300"
+                                        className="text-primary underline hover:opacity-80 disabled:opacity-50 "
                                         disabled={receipts.loading === t.ride_id}
                                         onClick={() => receipts.show(t.ride_id)}
                                         title="Open the receipt PDF"
@@ -685,7 +685,7 @@ function ClaimsTab({ onDone, onError }: Handlers) {
                     <option value="cancelled">Cancelled</option>
                 </select>
             </div>
-            {error && <Text className="text-[#941C3B]">{workError(error)}</Text>}
+            {error && <Text className="text-danger">{workError(error)}</Text>}
             {isLoading ? (
                 <Text>Loading…</Text>
             ) : data.length === 0 ? (
@@ -709,7 +709,7 @@ function ClaimsTab({ onDone, onError }: Handlers) {
                                 {c.claim_number}
                                 <div>
                                     <button
-                                        className="text-zinc-500 underline hover:text-[#292E6F] disabled:opacity-50"
+                                        className="text-zinc-500 underline hover:text-primary disabled:opacity-50"
                                         disabled={receipts.loading === c.ride_id}
                                         onClick={() => receipts.show(c.ride_id)}
                                         title="Open the receipt PDF"
@@ -736,7 +736,7 @@ function ClaimsTab({ onDone, onError }: Handlers) {
                                 )}
                                 {c.status === 'approved' && (
                                     <button
-                                        className="mt-1 block text-xs font-semibold text-[#292E6F] underline hover:opacity-80 dark:text-indigo-300"
+                                        className="mt-1 block text-xs font-semibold text-primary underline hover:opacity-80 "
                                         onClick={() => {
                                             setPaying(c);
                                             setMethod('mpesa');
@@ -834,7 +834,7 @@ function SpendingTab() {
                     <span className="font-bold">{kes(totals.billed + totals.claimed)}</span>
                 </Text>
             </div>
-            {error && <Text className="text-[#941C3B]">{workError(error)}</Text>}
+            {error && <Text className="text-danger">{workError(error)}</Text>}
             {isLoading ? (
                 <Text>Loading…</Text>
             ) : data.length === 0 ? (
@@ -923,7 +923,7 @@ function StatementsTab() {
     return (
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-[16rem_1fr]">
             <div className={`${card} h-fit p-3`}>
-                {error && <Text className="p-2 text-[#941C3B]">{workError(error)}</Text>}
+                {error && <Text className="p-2 text-danger">{workError(error)}</Text>}
                 {isLoading && <Text className="p-2">Loading…</Text>}
                 <ul className="space-y-1">
                     {months.map((m) => {
@@ -934,12 +934,12 @@ function StatementsTab() {
                                 <button
                                     onClick={() => setChosen(key)}
                                     className={`w-full rounded-md px-3 py-2 text-left text-sm ${
-                                        active ? 'bg-[#292E6F] text-white' : 'hover:bg-zinc-100 dark:hover:bg-zinc-800'
+                                        active ? 'bg-primary text-white' : 'hover:bg-zinc-100 dark:hover:bg-zinc-800'
                                     }`}
                                 >
                                     <span className="font-semibold">{m.period}</span>
                                     {m.in_progress && (
-                                        <span className={`ml-2 text-xs ${active ? 'text-white/80' : 'text-[#941C3B]'}`}>in progress</span>
+                                        <span className={`ml-2 text-xs ${active ? 'text-white/80' : 'text-danger'}`}>in progress</span>
                                     )}
                                     <span className={`block text-xs ${active ? 'text-white/80' : 'text-zinc-500'}`}>
                                         {m.trips} trip{m.trips === 1 ? '' : 's'} · {kes(m.total)}
@@ -952,7 +952,7 @@ function StatementsTab() {
             </div>
 
             <div className={card}>
-                {statement.error && <Text className="text-[#941C3B]">{workError(statement.error)}</Text>}
+                {statement.error && <Text className="text-danger">{workError(statement.error)}</Text>}
                 {statement.isLoading && <Text>Loading…</Text>}
                 {s && (
                     <div className="space-y-6">
@@ -978,7 +978,7 @@ function StatementsTab() {
                                 </button>
                             </div>
                         </div>
-                        {fileError && <Text className="text-[#941C3B]">{fileError}</Text>}
+                        {fileError && <Text className="text-danger">{fileError}</Text>}
 
                         <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
                             {[
@@ -991,7 +991,7 @@ function StatementsTab() {
                             ].map(([label, hint, value]) => (
                                 <div key={label} className="rounded-lg bg-zinc-50 p-4 dark:bg-zinc-800">
                                     <div className="text-xs font-semibold uppercase tracking-wider text-zinc-500">{label}</div>
-                                    <div className="mt-1 text-lg font-bold text-[#292E6F] dark:text-indigo-300">{value}</div>
+                                    <div className="mt-1 text-lg font-bold text-primary ">{value}</div>
                                     <div className="text-xs text-zinc-500">{hint}</div>
                                 </div>
                             ))}
@@ -1070,7 +1070,7 @@ function StatementsTab() {
                                 </div>
                             )}
                             {s.truncated && (
-                                <Text className="mt-2 text-sm text-[#941C3B]">This month is long: the CSV has every row.</Text>
+                                <Text className="mt-2 text-sm text-danger">This month is long: the CSV has every row.</Text>
                             )}
                         </div>
                     </div>
@@ -1345,7 +1345,7 @@ function ApproversTab({ canManage, onDone, onError }: { canManage: boolean } & H
                                     )}
                                 </div>
                                 <div className="mt-2 h-2 rounded bg-zinc-100 dark:bg-zinc-800">
-                                    <div className={`h-2 rounded ${pct >= 90 ? 'bg-[#941C3B]' : 'bg-[#292E6F]'}`} style={{ width: `${pct}%` }} />
+                                    <div className={`h-2 rounded ${pct >= 90 ? 'bg-danger' : 'bg-primary'}`} style={{ width: `${pct}%` }} />
                                 </div>
                             </li>
                         );
@@ -1481,7 +1481,7 @@ function KraPinCard({ onDone, onError }: Handlers) {
                 </Text>
             </div>
             {error ? (
-                <Text className="text-red-600">{workError(error)}</Text>
+                <Text className="text-danger">{workError(error)}</Text>
             ) : !data ? (
                 <Text>Loading…</Text>
             ) : (
@@ -1504,7 +1504,7 @@ function KraPinCard({ onDone, onError }: Handlers) {
                             </button>
                         )}
                     </div>
-                    {typed !== '' && !valid && <Text className="text-red-600">A KRA PIN is a letter, 9 digits and a letter, like P051234567X.</Text>}
+                    {typed !== '' && !valid && <Text className="text-danger">A KRA PIN is a letter, 9 digits and a letter, like P051234567X.</Text>}
                     {!data.can_edit && <Text>Only an administrator can change the PIN.</Text>}
                     {data.updated_at && <Text>Last changed {when(data.updated_at)}</Text>}
                 </>
@@ -1512,4 +1512,6 @@ function KraPinCard({ onDone, onError }: Handlers) {
         </div>
     );
 }
+
+
 

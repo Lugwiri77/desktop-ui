@@ -1,137 +1,61 @@
-'use client';
+import clsx from 'clsx'
+import { CheckCircleIcon, XCircleIcon } from '@heroicons/react/16/solid'
+import { calculatePasswordStrength, getPasswordFeedback } from '@/lib/password-generator'
 
-import { calculatePasswordStrength, getPasswordFeedback } from '@/lib/password-generator';
-import { CheckCircle, XCircle, AlertCircle } from 'lucide-react';
+/** How strong a password is, and which requirements it still misses. */
+export function PasswordStrengthIndicator({ password, showRequirements = true }: { password: string; showRequirements?: boolean }) {
+  if (!password) return null
 
-interface PasswordStrengthIndicatorProps {
-  password: string;
-  showRequirements?: boolean;
-}
+  const strength = calculatePasswordStrength(password)
+  const feedback = getPasswordFeedback(password)
+  // The library's colour names, mapped onto the theme
+  const bar =
+      { red: 'bg-danger', orange: 'bg-burgundy-400', yellow: 'bg-accent', blue: 'bg-navy-500', green: 'bg-success' }[strength.color as string] ?? 'bg-zinc-400'
+  const text =
+      { red: 'text-danger', orange: 'text-burgundy-500', yellow: 'text-accent-text', blue: 'text-primary', green: 'text-success' }[strength.color as string] ??
+      'text-ink-muted'
 
-export function PasswordStrengthIndicator({ password, showRequirements = true }: PasswordStrengthIndicatorProps) {
-  if (!password) {
-    return null;
-  }
-
-  const strength = calculatePasswordStrength(password);
-  const feedback = getPasswordFeedback(password);
-
-  const getColorClasses = () => {
-    switch (strength.color) {
-      case 'red':
-        return {
-          bar: 'bg-red-500',
-          text: 'text-red-400',
-          border: 'border-red-500/50',
-          bg: 'bg-red-500/10',
-        };
-      case 'orange':
-        return {
-          bar: 'bg-orange-500',
-          text: 'text-orange-400',
-          border: 'border-orange-500/50',
-          bg: 'bg-orange-500/10',
-        };
-      case 'yellow':
-        return {
-          bar: 'bg-yellow-500',
-          text: 'text-yellow-400',
-          border: 'border-yellow-500/50',
-          bg: 'bg-yellow-500/10',
-        };
-      case 'blue':
-        return {
-          bar: 'bg-blue-500',
-          text: 'text-blue-400',
-          border: 'border-blue-500/50',
-          bg: 'bg-blue-500/10',
-        };
-      case 'green':
-        return {
-          bar: 'bg-green-500',
-          text: 'text-green-400',
-          border: 'border-green-500/50',
-          bg: 'bg-green-500/10',
-        };
-      default:
-        return {
-          bar: 'bg-zinc-500',
-          text: 'text-zinc-400',
-          border: 'border-zinc-500/50',
-          bg: 'bg-zinc-500/10',
-        };
-    }
-  };
-
-  const colors = getColorClasses();
+  const requirements: [boolean, string][] = [
+    [strength.requirements.length, '12 or more characters'],
+    [strength.requirements.uppercase, 'A capital letter'],
+    [strength.requirements.lowercase, 'A small letter'],
+    [strength.requirements.number, 'A number'],
+    [strength.requirements.special, 'A symbol (!@#…)'],
+    [strength.requirements.notCommon, 'Not a common password'],
+  ]
 
   return (
-    <div className="space-y-3">
-      {/* Strength Bar */}
-      <div className="space-y-2">
-        <div className="flex items-center justify-between">
-          <span className="text-sm text-zinc-400">Password Strength</span>
-          <span className={`text-sm font-medium ${colors.text}`}>{strength.feedback}</span>
-        </div>
-        <div className="h-2 bg-zinc-800 rounded-full overflow-hidden">
-          <div
-            className={`h-full ${colors.bar} transition-all duration-300`}
-            style={{ width: `${strength.percentage}%` }}
-          />
-        </div>
-      </div>
-
-      {/* Requirements Checklist */}
-      {showRequirements && (
-        <div className={`rounded-lg border ${colors.border} ${colors.bg} p-3 space-y-2`}>
-          <p className="text-xs font-medium text-zinc-300 mb-2">Requirements:</p>
-          <div className="grid grid-cols-2 gap-2">
-            <RequirementItem met={strength.requirements.length} label="12+ characters" />
-            <RequirementItem met={strength.requirements.uppercase} label="Uppercase (A-Z)" />
-            <RequirementItem met={strength.requirements.lowercase} label="Lowercase (a-z)" />
-            <RequirementItem met={strength.requirements.number} label="Number (0-9)" />
-            <RequirementItem met={strength.requirements.special} label="Special (!@#$...)" />
-            <RequirementItem met={strength.requirements.notCommon} label="Not common" />
+      <div className="space-y-3">
+        <div>
+          <div className="mb-1.5 flex items-center justify-between text-sm">
+            <span className="text-ink-muted">Strength</span>
+            <span className={clsx('font-medium', text)}>{strength.feedback}</span>
+          </div>
+          <div className="h-1.5 overflow-hidden rounded-full bg-line-soft">
+            <div className={clsx('h-full rounded-full transition-all duration-300', bar)} style={{ width: `${strength.percentage}%` }} />
           </div>
         </div>
-      )}
 
-      {/* Feedback */}
-      {feedback.length > 0 && (
-        <div className="rounded-lg bg-zinc-800/50 border border-zinc-700 p-3">
-          <div className="flex items-start gap-2">
-            <AlertCircle className="h-4 w-4 text-zinc-400 flex-shrink-0 mt-0.5" />
-            <div className="space-y-1">
-              <p className="text-xs font-medium text-zinc-300">Suggestions:</p>
-              <ul className="space-y-1">
-                {feedback.map((item, index) => (
-                  <li key={index} className="text-xs text-zinc-400">
-                    • {item}
+        {showRequirements && (
+            <ul className="grid grid-cols-2 gap-1.5">
+              {requirements.map(([met, label]) => (
+                  <li key={label} className={clsx('flex items-center gap-1.5 text-xs', met ? 'text-success' : 'text-ink-faint')}>
+                    {met ? <CheckCircleIcon className="size-4 shrink-0" /> : <XCircleIcon className="size-4 shrink-0 text-zinc-300" />}
+                    {label}
                   </li>
-                ))}
-              </ul>
-            </div>
-          </div>
-        </div>
-      )}
-    </div>
-  );
+              ))}
+            </ul>
+        )}
+
+        {feedback.length > 0 && (
+            <ul className="space-y-0.5 rounded-lg bg-canvas p-3 text-xs text-ink-muted ring-1 ring-line-soft">
+              {feedback.map((f) => (
+                  <li key={f}>{f}</li>
+              ))}
+            </ul>
+        )}
+      </div>
+  )
 }
 
-interface RequirementItemProps {
-  met: boolean;
-  label: string;
-}
 
-function RequirementItem({ met, label }: RequirementItemProps) {
-  return (
-    <div className="flex items-center gap-2">
-      {met ? (
-        <CheckCircle className="h-4 w-4 text-green-400 flex-shrink-0" />
-      ) : (
-        <XCircle className="h-4 w-4 text-zinc-600 flex-shrink-0" />
-      )}
-      <span className={`text-xs ${met ? 'text-green-300' : 'text-zinc-500'}`}>{label}</span>
-    </div>
-  );
-}

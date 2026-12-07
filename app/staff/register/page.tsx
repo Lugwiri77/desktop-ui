@@ -1,468 +1,261 @@
-'use client';
+'use client'
 
-import { useState, useEffect } from 'react';
-import { useRouter } from 'next/navigation';
-import { ApplicationLayout } from '../../components/application-layout';
-import { Heading } from '../../components/heading';
-import { Text } from '../../components/text';
-import { Button } from '../../components/button';
-import { Field, Label } from '../../components/fieldset';
-import { Input } from '../../components/input';
-import { Select } from '../../components/select';
-import { DatePicker } from '../../components/DatePicker';
-import { isAuthenticated, post } from '@/lib/api';
-import {
-  loadUserInfo,
-  isAdministrator,
-  getUserRoleDisplayName,
-  UserInfo,
-} from '@/lib/roles';
-import {createLayoutUserInfo} from "@/lib/layout-utils";
-import { useQuery } from '@tanstack/react-query';
-import { getDepartments, type Department } from '@/lib/graphql';
+/**
+ * Register a member of staff. Administrators only.
+ *
+ * They sign in with the username and the password set here, and can change the password
+ * afterwards. Roles are set on the next screen (Staff → Roles), not here: a new person
+ * starts as plain staff.
+ */
+
+import { useState } from 'react'
+import { useRouter } from 'next/navigation'
+import { useQuery } from '@tanstack/react-query'
+import { format } from 'date-fns'
+import { toast } from 'sonner'
+import { post } from '@/lib/api'
+import { isAdministrator } from '@/lib/roles'
+import { getDepartments, type Department } from '@/lib/graphql'
+import { DesktopPage } from '../../components/desktop-page'
+import { Notice, PageHeader, Panel } from '../../components/kastaem-kit'
+import { Button } from '../../components/button'
+import { Field, FieldGroup, Label } from '../../components/fieldset'
+import { Input } from '../../components/input'
+import { Select } from '../../components/select'
+import { DatePicker } from '../../components/DatePicker'
+
+const EMPLOYMENT_TERMS = [
+  { value: 'PermanentAndPensionable', label: 'Permanent and pensionable' },
+  { value: 'FixedTerm', label: 'Fixed term' },
+  { value: 'FullTimeContract', label: 'Full-time contract' },
+  { value: 'PartTimeContract', label: 'Part-time contract' },
+  { value: 'Casual', label: 'Casual' },
+]
+
+const EMPTY = {
+  first_name: '',
+  middle_name: '',
+  last_name: '',
+  title: '',
+  date_of_birth: '',
+  gender: '',
+  username: '',
+  work_email: '',
+  personal_email: '',
+  phone_number: '',
+  country_code: 'KE',
+  designation: '',
+  department_id: '',
+  tax_number: '',
+  employment_number: '',
+  employment_date: '',
+  employment_term: '',
+  job_group: '',
+  password: '',
+  confirm_password: '',
+}
+
+type Form = typeof EMPTY
 
 export default function RegisterStaffPage() {
-  const router = useRouter();
-  const [userInfo, setUserInfo] = useState<UserInfo | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
-  const [success, setSuccess] = useState('');
+  return <DesktopPage allow={(u) => isAdministrator(u.userRole)}>{() => <RegisterStaff />}</DesktopPage>
+}
 
-  const [formData, setFormData] = useState({
-    first_name: '',
-    middle_name: '',
-    last_name: '',
-    title: '',
-    date_of_birth: '',
-    gender: '',
-    username: '',
-    work_email: '',
-    personal_email: '',
-    phone_number: '',
-    country_code: 'KE',
-    designation: '',
-    department_id: '',
-    tax_number: '',
-    employment_number: '',
-    employment_date: '',
-    employment_term: '',
-    job_group: '',
-    password: '',
-    confirm_password: '',
-  });
+function RegisterStaff() {
+  const router = useRouter()
+  const [form, setForm] = useState<Form>(EMPTY)
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
 
-  useEffect(() => {
-    if (!isAuthenticated()) {
-      router.push('/login');
-      return;
-    }
-
-    const info = loadUserInfo();
-    if (!info) {
-      router.push('/login');
-      return;
-    }
-
-    if (!isAdministrator(info.userRole)) {
-      router.push('/dashboard');
-      return;
-    }
-
-    setUserInfo(info);
-  }, [router]);
-
-  // The organisation's own departments (the defaults and any it created). Picked from a
-  // list so a new staff member can't be put in a department that doesn't exist.
+  // Picked from a list so nobody can be put in a department that doesn't exist
   const { data: departments, isLoading: departmentsLoading } = useQuery<Department[]>({
     queryKey: ['departments'],
     queryFn: getDepartments,
-    enabled: !!userInfo,
-  });
+  })
 
-  // Takes the minimal shape rather than a full ChangeEvent: it reads only `name` and
-  // `value`, and DatePicker hands over a synthesised object, not a DOM event.
-  const handleChange = (e: { target: { name: string; value: string } }) => {
-    setFormData({
-      ...formData,
-      [e.target.name]: e.target.value,
-    });
-  };
+  // This computer's date, not UTC's: before 3 a.m. in Nairobi UTC is still yesterday
+  const today = format(new Date(), 'yyyy-MM-dd')
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError('');
-    setSuccess('');
+  /** Takes `name` and `value` only, which both inputs and DatePicker provide. */
+  const set = (e: { target: { name: string; value: string } }) => setForm((f) => ({ ...f, [e.target.name]: e.target.value }))
 
-    // Validation
-    if (formData.password !== formData.confirm_password) {
-      setError('Passwords do not match');
-      return;
-    }
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setError('')
+    if (form.password.length < 8) return setError('The password needs at least 8 characters.')
+    if (form.password !== form.confirm_password) return setError('The two passwords don’t match.')
 
-    if (formData.password.length < 8) {
-      setError('Password must be at least 8 characters long');
-      return;
-    }
-
-    setLoading(true);
-
+    setSaving(true)
     try {
+      const orNull = (v: string) => v.trim() || null
       await post('/auth/register_organization_staff', {
-        first_name: formData.first_name,
-        middle_name: formData.middle_name || null,
-        last_name: formData.last_name,
-        title: formData.title || null,
-        date_of_birth: formData.date_of_birth,
-        gender: formData.gender,
-        username: formData.username,
-        work_email: formData.work_email,
-        personal_email: formData.personal_email,
-        phone_number: formData.phone_number,
-        country_code: formData.country_code,
-        designation: formData.designation || null,
-        department_id: formData.department_id || null,
-        tax_number: formData.tax_number || null,
-        employment_number: formData.employment_number || null,
-        employment_date: formData.employment_date || null,
-        employment_term: formData.employment_term || null,
-        job_group: formData.job_group || null,
-        password: formData.password,
+        first_name: form.first_name.trim(),
+        middle_name: orNull(form.middle_name),
+        last_name: form.last_name.trim(),
+        title: orNull(form.title),
+        date_of_birth: form.date_of_birth,
+        gender: form.gender,
+        username: form.username.trim(),
+        work_email: form.work_email.trim(),
+        personal_email: form.personal_email.trim(),
+        phone_number: form.phone_number.trim(),
+        country_code: form.country_code,
+        designation: orNull(form.designation),
+        department_id: form.department_id || null,
+        tax_number: orNull(form.tax_number),
+        employment_number: orNull(form.employment_number),
+        employment_date: form.employment_date || null,
+        employment_term: form.employment_term || null,
+        job_group: orNull(form.job_group),
+        password: form.password,
         roles: {},
         permissions: {},
         address_components: null,
-      });
-
-      setSuccess('Staff member registered successfully!');
-      setTimeout(() => {
-        router.push('/staff');
-      }, 2000);
-    } catch (err: any) {
-      setError(err.message || 'Failed to register staff. Please try again.');
-    } finally {
-      setLoading(false);
+      })
+      toast.success(`${form.first_name.trim()} is registered.`)
+      router.push('/staff')
+    } catch (err) {
+      setError((err as Error)?.message || 'Could not register them. Try again.')
+      setSaving(false)
     }
-  };
-
-  const handleLogout = async () => {
-    localStorage.clear();
-    router.push('/login');
-  };
-
-  if (!userInfo) {
-    return (
-        <div className="flex items-center justify-center min-h-screen">
-          <div className="text-gray-600">Loading...</div>
-        </div>
-    );
   }
 
-  const isAdmin = isAdministrator(userInfo.userRole);
-  const roleDisplayName = getUserRoleDisplayName(userInfo.userRole);
-
-  const layoutUserInfo = {
-    username: userInfo.username,
-    email: userInfo.email,
-    profilePicUrl: userInfo.profilePicUrl,
-    logoUrl: userInfo.logoUrl,
-    organizationName: userInfo.organizationName,
-    accountType: userInfo.accountType,
-    organizationType: userInfo.organizationType,
-    isAdministrator: isAdmin,
-    staffRole: userInfo.staffRole,
-    department: userInfo.department,
-  };
-
   return (
-      <ApplicationLayout
-          userInfo={createLayoutUserInfo(userInfo)}
-          onLogout={handleLogout}
-          roleDisplayName={roleDisplayName}
-          isAdmin={isAdmin}
-      >
-        <div className="max-w-4xl space-y-6">
-          <div>
-            <Heading>Register New Staff</Heading>
-            <Text className="mt-2">Add a new staff member to your organization</Text>
-          </div>
+      <div className="max-w-4xl space-y-6">
+        <PageHeader eyebrow="Staff" title="Register staff" description="They sign in with the username and password you set here." />
 
-          {error && (
-              <div className="rounded-lg bg-red-50 p-4 text-sm text-red-800 dark:bg-red-950 dark:text-red-200">
-                <strong>Error:</strong> {error}
+        {error && (
+            <Notice tone="error" onDismiss={() => setError('')}>
+              {error}
+            </Notice>
+        )}
+
+        <form onSubmit={submit} className="space-y-6">
+          <Panel title="Personal details">
+            <FieldGroup>
+              <div className="grid grid-cols-1 gap-6 sm:grid-cols-4">
+                <Field>
+                  <Label>Title</Label>
+                  <Input name="title" value={form.title} onChange={set} placeholder="Mr, Ms, Dr" />
+                </Field>
+                <Field>
+                  <Label>First name</Label>
+                  <Input name="first_name" value={form.first_name} onChange={set} required />
+                </Field>
+                <Field>
+                  <Label>Middle name</Label>
+                  <Input name="middle_name" value={form.middle_name} onChange={set} />
+                </Field>
+                <Field>
+                  <Label>Last name</Label>
+                  <Input name="last_name" value={form.last_name} onChange={set} required />
+                </Field>
               </div>
-          )}
-
-          {success && (
-              <div className="rounded-lg bg-green-50 p-4 text-sm text-green-800 dark:bg-green-950 dark:text-green-200">
-                <strong>Success:</strong> {success}
+              <div className="grid grid-cols-1 gap-6 sm:grid-cols-2">
+                <DatePicker label="Date of birth" name="date_of_birth" value={form.date_of_birth} onChange={set} required maxDate={today} />
+                <Field>
+                  <Label>Gender</Label>
+                  <Select name="gender" value={form.gender} onChange={set} required>
+                    <option value="">Choose…</option>
+                    <option value="Male">Male</option>
+                    <option value="Female">Female</option>
+                    <option value="Other">Other</option>
+                  </Select>
+                </Field>
               </div>
-          )}
+            </FieldGroup>
+          </Panel>
 
-          <form onSubmit={handleSubmit} className="rounded-lg bg-white p-6 shadow-sm ring-1 ring-zinc-950/5 dark:bg-zinc-900 dark:ring-white/10">
-            <div className="space-y-6">
-              {/* Personal Information */}
-              <div>
-                <h3 className="text-base font-semibold text-zinc-950 dark:text-white mb-4">Personal Information</h3>
-                <div className="grid grid-cols-1 gap-6 sm:grid-cols-4">
-                  <Field>
-                    <Label>Title</Label>
-                    <Input
-                        type="text"
-                        name="title"
-                        value={formData.title}
-                        onChange={handleChange}
-                        placeholder="Mr., Mrs., Dr."
-                    />
-                  </Field>
+          <Panel title="Sign-in and contact">
+            <div className="grid grid-cols-1 gap-6 sm:grid-cols-2">
+              <Field>
+                <Label>Username</Label>
+                <Input name="username" value={form.username} onChange={set} required autoComplete="off" />
+              </Field>
+              <Field>
+                <Label>Phone number</Label>
+                <Input type="tel" name="phone_number" value={form.phone_number} onChange={set} required placeholder="712345678" />
+              </Field>
+              <Field>
+                <Label>Work email</Label>
+                <Input type="email" name="work_email" value={form.work_email} onChange={set} required />
+              </Field>
+              <Field>
+                <Label>Personal email</Label>
+                <Input type="email" name="personal_email" value={form.personal_email} onChange={set} required />
+              </Field>
+            </div>
+          </Panel>
 
-                  <Field>
-                    <Label>First Name *</Label>
-                    <Input
-                        type="text"
-                        name="first_name"
-                        value={formData.first_name}
-                        onChange={handleChange}
-                        required
-                    />
-                  </Field>
-
-                  <Field>
-                    <Label>Middle Name</Label>
-                    <Input
-                        type="text"
-                        name="middle_name"
-                        value={formData.middle_name}
-                        onChange={handleChange}
-                    />
-                  </Field>
-
-                  <Field>
-                    <Label>Last Name *</Label>
-                    <Input
-                        type="text"
-                        name="last_name"
-                        value={formData.last_name}
-                        onChange={handleChange}
-                        required
-                    />
-                  </Field>
-                </div>
-
-                <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 mt-6">
-                  <DatePicker
-                      label="Date of Birth"
-                      name="date_of_birth"
-                      value={formData.date_of_birth}
-                      onChange={handleChange}
-                      required
-                      maxDate={new Date().toISOString().split('T')[0]}
-                  />
-
-                  <Field>
-                    <Label>Gender *</Label>
-                    <select
-                        name="gender"
-                        value={formData.gender}
-                        onChange={handleChange as any}
-                        required
-                        className="block w-full rounded-lg border border-zinc-950/10 px-3 py-2 text-sm text-zinc-950 focus:outline-none focus:ring-2 focus:ring-zinc-950 dark:border-white/10 dark:bg-zinc-900 dark:text-white"
-                    >
-                      <option value="">Select Gender</option>
-                      <option value="Male">Male</option>
-                      <option value="Female">Female</option>
-                      <option value="Other">Other</option>
-                    </select>
-                  </Field>
-                </div>
-              </div>
-
-              {/* Contact Information */}
-              <div>
-                <h3 className="text-base font-semibold text-zinc-950 dark:text-white mb-4">Contact Information</h3>
-                <div className="grid grid-cols-1 gap-6 sm:grid-cols-2">
-                  <Field>
-                    <Label>Username *</Label>
-                    <Input
-                        type="text"
-                        name="username"
-                        value={formData.username}
-                        onChange={handleChange}
-                        required
-                    />
-                  </Field>
-
-                  <Field>
-                    <Label>Phone Number *</Label>
-                    <Input
-                        type="tel"
-                        name="phone_number"
-                        value={formData.phone_number}
-                        onChange={handleChange}
-                        required
-                        placeholder="712345678"
-                    />
-                  </Field>
-
-                  <Field>
-                    <Label>Work Email *</Label>
-                    <Input
-                        type="email"
-                        name="work_email"
-                        value={formData.work_email}
-                        onChange={handleChange}
-                        required
-                    />
-                  </Field>
-
-                  <Field>
-                    <Label>Personal Email *</Label>
-                    <Input
-                        type="email"
-                        name="personal_email"
-                        value={formData.personal_email}
-                        onChange={handleChange}
-                        required
-                    />
-                  </Field>
-                </div>
-              </div>
-
-              {/* Employment Information */}
-              <div>
-                <h3 className="text-base font-semibold text-zinc-950 dark:text-white mb-4">Employment Information</h3>
-                <div className="grid grid-cols-1 gap-6 sm:grid-cols-2">
-                  <Field>
-                    <Label>Designation</Label>
-                    <Input
-                        type="text"
-                        name="designation"
-                        value={formData.designation}
-                        onChange={handleChange}
-                        placeholder="e.g., Manager, Developer"
-                    />
-                  </Field>
-
-                  <Field>
-                    <Label>Department</Label>
-                    <Select
-                        name="department_id"
-                        value={formData.department_id}
-                        onChange={(e) => handleChange({ target: { name: 'department_id', value: e.target.value } })}
-                        disabled={departmentsLoading}
-                    >
-                      <option value="">{departmentsLoading ? 'Loading departments…' : 'Select a department'}</option>
-                      {departments?.filter((d) => d.isActive).map((d) => (
+          <Panel title="Employment">
+            <div className="grid grid-cols-1 gap-6 sm:grid-cols-2">
+              <Field>
+                <Label>Designation</Label>
+                <Input name="designation" value={form.designation} onChange={set} placeholder="e.g. Accountant" />
+              </Field>
+              <Field>
+                <Label>Department</Label>
+                <Select name="department_id" value={form.department_id} onChange={set} disabled={departmentsLoading}>
+                  <option value="">{departmentsLoading ? 'Loading departments…' : 'Choose a department'}</option>
+                  {departments
+                      ?.filter((d) => d.isActive)
+                      .map((d) => (
                           <option key={d.id} value={d.id}>
                             {d.name}
                           </option>
                       ))}
-                    </Select>
-                  </Field>
-
-                  <Field>
-                    <Label>Employment Number</Label>
-                    <Input
-                        type="text"
-                        name="employment_number"
-                        value={formData.employment_number}
-                        onChange={handleChange}
-                        placeholder="e.g., EMP001"
-                    />
-                  </Field>
-
-                  <Field>
-                    <Label>Job Group</Label>
-                    <Input
-                        type="text"
-                        name="job_group"
-                        value={formData.job_group}
-                        onChange={handleChange}
-                        placeholder="e.g., A, B, C"
-                    />
-                  </Field>
-
-                  <DatePicker
-                      label="Employment Date"
-                      name="employment_date"
-                      value={formData.employment_date}
-                      onChange={handleChange}
-                      maxDate={new Date().toISOString().split('T')[0]}
-                  />
-
-                  <Field>
-                    <Label>Employment Term</Label>
-                    <select
-                        name="employment_term"
-                        value={formData.employment_term}
-                        onChange={handleChange as any}
-                        className="block w-full rounded-lg border border-zinc-950/10 px-3 py-2 text-sm text-zinc-950 focus:outline-none focus:ring-2 focus:ring-zinc-950 dark:border-white/10 dark:bg-zinc-900 dark:text-white"
-                    >
-                      <option value="">Select Employment Term</option>
-                      <option value="PermanentAndPensionable">Permanent & Pensionable</option>
-                      <option value="FixedTerm">Fixed Term</option>
-                      <option value="FullTimeContract">Full Time Contract</option>
-                      <option value="PartTimeContract">Part Time Contract</option>
-                      <option value="Casual">Casual</option>
-                    </select>
-                  </Field>
-
-                  <Field>
-                    <Label>Tax Number</Label>
-                    <Input
-                        type="text"
-                        name="tax_number"
-                        value={formData.tax_number}
-                        onChange={handleChange}
-                        placeholder="e.g., KRA PIN"
-                    />
-                  </Field>
-                </div>
-              </div>
-
-              {/* Security */}
-              <div>
-                <h3 className="text-base font-semibold text-zinc-950 dark:text-white mb-4">Security</h3>
-                <div className="grid grid-cols-1 gap-6 sm:grid-cols-2">
-                  <Field>
-                    <Label>Password *</Label>
-                    <Input
-                        type="password"
-                        name="password"
-                        value={formData.password}
-                        onChange={handleChange}
-                        required
-                        minLength={8}
-                    />
-                  </Field>
-
-                  <Field>
-                    <Label>Confirm Password *</Label>
-                    <Input
-                        type="password"
-                        name="confirm_password"
-                        value={formData.confirm_password}
-                        onChange={handleChange}
-                        required
-                        minLength={8}
-                    />
-                  </Field>
-                </div>
-              </div>
-
-              <div className="flex gap-4 pt-4">
-                <Button type="submit" disabled={loading}>
-                  {loading ? 'Registering...' : 'Register Staff'}
-                </Button>
-                <Button
-                    type="button"
-                    onClick={() => router.push('/staff')}
-                    className="bg-zinc-500 hover:bg-zinc-600"
-                >
-                  Cancel
-                </Button>
-              </div>
+                </Select>
+              </Field>
+              <Field>
+                <Label>Employment number</Label>
+                <Input name="employment_number" value={form.employment_number} onChange={set} placeholder="e.g. EMP001" />
+              </Field>
+              <Field>
+                <Label>Job group</Label>
+                <Input name="job_group" value={form.job_group} onChange={set} />
+              </Field>
+              <DatePicker label="Employment date" name="employment_date" value={form.employment_date} onChange={set} maxDate={today} />
+              <Field>
+                <Label>Terms</Label>
+                <Select name="employment_term" value={form.employment_term} onChange={set}>
+                  <option value="">Choose…</option>
+                  {EMPLOYMENT_TERMS.map((t) => (
+                      <option key={t.value} value={t.value}>
+                        {t.label}
+                      </option>
+                  ))}
+                </Select>
+              </Field>
+              <Field>
+                <Label>Tax number (KRA PIN)</Label>
+                <Input name="tax_number" value={form.tax_number} onChange={set} />
+              </Field>
             </div>
-          </form>
-        </div>
-      </ApplicationLayout>
-  );
+          </Panel>
+
+          <Panel title="Password">
+            <div className="grid grid-cols-1 gap-6 sm:grid-cols-2">
+              <Field>
+                <Label>Password</Label>
+                <Input type="password" name="password" value={form.password} onChange={set} required minLength={8} autoComplete="new-password" />
+              </Field>
+              <Field>
+                <Label>Type it again</Label>
+                <Input type="password" name="confirm_password" value={form.confirm_password} onChange={set} required minLength={8} autoComplete="new-password" />
+              </Field>
+            </div>
+          </Panel>
+
+          <div className="flex gap-3">
+            <Button type="submit" className="btn-primary" disabled={saving}>
+              {saving ? 'Registering…' : 'Register'}
+            </Button>
+            <Button plain onClick={() => router.push('/staff')}>
+              Cancel
+            </Button>
+          </div>
+        </form>
+      </div>
+  )
 }
+

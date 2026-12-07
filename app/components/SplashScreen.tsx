@@ -1,60 +1,88 @@
-'use client';
+'use client'
 
-import { useEffect, useState } from 'react';
-import { useRouter } from 'next/navigation';
+/**
+ * The first screen. It isn't a fake progress bar: it shows the brand for a moment while
+ * it decides where to go, then goes there.
+ *
+ *   Signed in already  → the gate scanner for security staff, the dashboard for everyone else
+ *   Not signed in      → the sign-in screen
+ *
+ * The dashboard still does the role checks; this only saves a needless trip to /login.
+ */
+
+import { useEffect } from 'react'
+import { useRouter } from 'next/navigation'
+import { isAuthenticated } from '@/lib/api'
+
+// Long enough to register the brand, short enough not to be in the way
+const MIN_SHOWN_MS = 1100
+
+function destination(): string {
+    try {
+        if (!isAuthenticated()) return '/login'
+        return localStorage.getItem('security_staff_info') ? '/security-gate' : '/dashboard'
+    } catch {
+        return '/login'
+    }
+}
 
 export default function SplashScreen() {
-  const [progress, setProgress] = useState(0);
-  const router = useRouter();
+    const router = useRouter()
 
-  useEffect(() => {
-    // Simulate loading progress
-    const interval = setInterval(() => {
-      setProgress((prev) => {
-        if (prev >= 100) {
-          clearInterval(interval);
-          // Navigate to login after splash completes
-          setTimeout(() => {
-            router.push('/login');
-          }, 500);
-          return 100;
-        }
-        return prev + 10;
-      });
-    }, 200);
+    useEffect(() => {
+        const to = destination()
+        router.prefetch(to)
+        const t = setTimeout(() => router.replace(to), MIN_SHOWN_MS)
+        return () => clearTimeout(t)
+    }, [router])
 
-    return () => clearInterval(interval);
-  }, [router]);
-
-  return (
-    <div className="flex flex-col items-center justify-center min-h-screen bg-gradient-to-br from-blue-600 via-purple-600 to-pink-600">
-      <div className="text-center space-y-8">
-        {/* Logo/Brand */}
-        <div className="space-y-4">
-          <h1 className="text-6xl font-bold text-white tracking-tight">
-            Kastaem
-          </h1>
-          <p className="text-xl text-white/80">Desktop Application</p>
-        </div>
-
-        {/* Loading indicator */}
-        <div className="w-64 mx-auto space-y-2">
-          <div className="h-2 bg-white/20 rounded-full overflow-hidden">
+    return (
+        <div className="relative flex min-h-dvh select-none flex-col items-center justify-center overflow-hidden bg-night text-white">
+            {/* Background: dots and a soft navy glow */}
+            <div className="dot-grid absolute inset-0 opacity-60" aria-hidden="true" />
             <div
-              className="h-full bg-white rounded-full transition-all duration-300 ease-out"
-              style={{ width: `${progress}%` }}
+                className="absolute left-1/2 top-1/2 size-[42rem] -translate-x-1/2 -translate-y-1/2 rounded-full bg-navy-600/30 blur-3xl"
+                aria-hidden="true"
             />
-          </div>
-          <p className="text-sm text-white/60">Loading... {progress}%</p>
-        </div>
 
-        {/* Animated dots */}
-        <div className="flex justify-center space-x-2">
-          <div className="w-2 h-2 bg-white rounded-full animate-bounce" style={{ animationDelay: '0ms' }} />
-          <div className="w-2 h-2 bg-white rounded-full animate-bounce" style={{ animationDelay: '150ms' }} />
-          <div className="w-2 h-2 bg-white rounded-full animate-bounce" style={{ animationDelay: '300ms' }} />
+            <div className="relative flex flex-col items-center">
+                {/* K mark, drawn in */}
+                <span className="flex size-24 items-center justify-center rounded-3xl bg-white/5 ring-1 ring-white/10 backdrop-blur-sm">
+          <svg viewBox="0 0 24 40" className="h-14" fill="none" aria-hidden="true">
+            <path
+                d="M5 8L5 32M5 20L18 8M5 20L18 32"
+                stroke="#D9CF86"
+                strokeWidth="3.5"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                strokeDasharray="60"
+                style={{ animation: 'splash-draw 0.8s ease-out both' }}
+            />
+          </svg>
+        </span>
+
+                <h1
+                    className="mt-8 font-display text-5xl font-semibold tracking-[0.08em]"
+                    style={{ animation: 'splash-rise 0.5s 0.35s ease-out both' }}
+                >
+                    KASTAEM
+                </h1>
+                <p className="mt-2 text-sm text-navy-200" style={{ animation: 'splash-rise 0.5s 0.5s ease-out both' }}>
+                    For organisations
+                </p>
+
+                {/* Indeterminate bar: honest about not knowing how long */}
+                <div className="mt-10 h-1 w-48 overflow-hidden rounded-full bg-white/10" role="progressbar" aria-label="Starting">
+                    <div className="h-full w-1/3 rounded-full bg-accent-on-dark" style={{ animation: 'splash-sweep 1.1s ease-in-out infinite' }} />
+                </div>
+            </div>
+
+            {/* The year is built into the page at build time and read again in the browser; on
+          New Year's Day the two can differ, which is harmless. */}
+            <p className="absolute bottom-6 text-xs text-white/40" suppressHydrationWarning>
+                © {new Date().getFullYear()} Kastaem
+            </p>
         </div>
-      </div>
-    </div>
-  );
+    )
 }
+
