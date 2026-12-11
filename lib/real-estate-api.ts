@@ -593,6 +593,17 @@ export async function getTodaysExpectedVisitors(propertyId: string): Promise<Typ
   return data.getTodaysExpectedVisitors;
 }
 
+/** Check a pre-registered visitor in at the gate (their pass code, from the list or scanned) */
+export async function checkInPreRegisteredVisitor(qrCodeData: string, entryGate: string): Promise<Types.VisitorPreRegistration> {
+  const data = await graphql<{ scanPreRegisteredVisitor: Types.VisitorPreRegistration }>(
+    `mutation CheckInPreRegisteredVisitor($qrCodeData: String!, $entryGate: String!) {
+      scanPreRegisteredVisitor(qrCodeData: $qrCodeData, entryGate: $entryGate) { id registrationStatus checkedInAt visitorLogId }
+    }`,
+    { qrCodeData, entryGate }
+  );
+  return data.scanPreRegisteredVisitor;
+}
+
 export async function createVisitorPreRegistration(input: Types.CreatePreRegistrationInput): Promise<Types.VisitorPreRegistration> {
   const data = await graphql<{ createVisitorPreRegistration: Types.VisitorPreRegistration }>(
     CREATE_VISITOR_PRE_REGISTRATION,

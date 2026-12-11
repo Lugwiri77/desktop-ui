@@ -1,4 +1,6 @@
 import { apiRequest } from './api';
+import { queueMutation } from './offline-queue';
+import { toast } from 'sonner';
 
 export interface GraphQLResponse<T> {
   data?: T;
@@ -16,18 +18,15 @@ export async function graphql<T = any>(
   query: string,
   variables?: Record<string, any>
 ): Promise<T> {
-  console.log('GraphQL Request:', { query, variables });
 
   const response = await apiRequest<GraphQLResponse<T>>('/graphql', {
     method: 'POST',
     body: { query, variables },
   });
 
-  console.log('GraphQL Response:', response);
 
   if (response.errors && response.errors.length > 0) {
     const errorMessage = response.errors.map(e => e.message).join(', ');
-    console.error('GraphQL Errors:', response.errors);
     throw new Error(errorMessage);
   }
 
@@ -36,6 +35,54 @@ export async function graphql<T = any>(
   }
 
   return response.data;
+}
+
+/** Where a write saved while offline is listed (the queue dialog shows these). */
+export interface OfflineQueueLabel {
+  /** e.g. 'education' */
+  module: string;
+  /** What the person did, e.g. 'Diary entry' */
+  operation: string;
+}
+
+/**
+ * A write that may be saved while offline and sent later.
+ *
+ * Online, it's the same as `graphql`. Offline, the exact request is queued and
+ * `whenQueued` is returned instead of the server's answer, so use it only for writes:
+ * - whose answer the screen doesn't need (just success and a message);
+ * - that are still right if applied hours later (record keeping, not a gate check-in,
+ *   a payment or an approval);
+ * - that the server re-checks when they arrive (a refused one stays in the queue as
+ *   failed, with the server's reason).
+ *
+ * The request is queued only when the browser says it's offline, so it never also
+ * reached the server: replaying it can't make a duplicate.
+ */
+export async function graphqlOrQueue<T>(
+  query: string,
+  variables: Record<string, any>,
+  label: OfflineQueueLabel,
+  whenQueued: T,
+): Promise<T> {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    queueMutation({
+      status: 'pending',
+      module: label.module,
+      operation: label.operation,
+      endpoint: '/graphql',
+      method: 'POST',
+      body: { query, variables },
+      maxRetries: 3,
+      priority: 'normal',
+      requiresAuth: true,
+    });
+    toast.info(`${label.operation} saved offline`, {
+      description: 'It will be sent when you’re back online.',
+    });
+    return whenQueued;
+  }
+  return graphql<T>(query, variables);
 }
 
 // ============================================================================

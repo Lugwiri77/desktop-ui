@@ -1,681 +1,488 @@
-'use client';
+'use client'
 
-import { useEffect, useState } from 'react';
-import { useRouter, useSearchParams } from 'next/navigation';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useOfflineMutation } from '@/lib/hooks/useOfflineMutation';
-import { ApplicationLayout } from '../../../components/application-layout';
-import { isAuthenticated, loadUserInfo, isAdministrator, getUserRoleDisplayName, type UserInfo } from '@/lib/roles';
-import { createLayoutUserInfo } from '@/lib/layout-utils';
-import { getMyProperties, getUnitsByProperty, createUnit, updateUnitStatus, getTenantByUnit } from '@/lib/real-estate-api';
-import type { Property, Unit, CreateUnitInput, UnitStatus, UnitType, Tenant, TenantStatus } from '@/types/real-estate';
-import { Button } from '@/app/components/button';
-import { Input } from '@/app/components/input';
-import { Select } from '@/app/components/select';
-import { Dialog, DialogTitle, DialogBody, DialogActions } from '@/app/components/dialog';
-import { Field, Label } from '@/app/components/fieldset';
-import { Badge } from '@/app/components/badge';
-import { Table, TableHead, TableBody, TableRow, TableHeader, TableCell } from '@/app/components/table';
-import { toast } from 'sonner';
-import { PlusIcon, SquaresPlusIcon, HomeIcon } from '@heroicons/react/20/solid';
+/**
+ * The units of one property: which are vacant, occupied or under repair, what each rents
+ * for, and who's in it. Property administrators only.
+ *
+ * Whether a unit is occupied follows its tenant (the server sets it when a tenant is
+ * registered or moves out), so the only change made here is putting a vacant unit under
+ * maintenance and back.
+ *
+ * Fixed here:
+ *   - Size, rent and deposit took any text ("twenty thousand" was sent to the server).
+ *   - Bedrooms and bathrooms were sent as 0 for offices and shops.
+ *   - Sign-out left the session open on the server.
+ */
+
+import { Suspense, useState } from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { PlusIcon } from '@heroicons/react/16/solid'
+import { HomeIcon } from '@heroicons/react/24/outline'
+import { createUnit, getTenantsByProperty, getUnitsByProperty, updateUnitStatus } from '@/lib/real-estate-api'
+import type { CreateUnitInput, Property, Tenant, Unit, UnitStatus, UnitType } from '@/types/real-estate'
+import { Button } from '../../../components/button'
+import { Dialog, DialogActions, DialogBody, DialogDescription, DialogTitle } from '../../../components/dialog'
+import { Description, Field, FieldGroup, Label } from '../../../components/fieldset'
+import { Input } from '../../../components/input'
+import { Select } from '../../../components/select'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../../../components/table'
+import { DesktopPage } from '../../../components/desktop-page'
+import { EmptyState, LoadingRows, Notice, PageHeader, Panel, StatGrid, Tabs } from '../../../components/kastaem-kit'
+import { message } from '../../../payments/payments-ui'
+import {
+    NoProperty,
+    PropertyPicker,
+    STAFF_HOME,
+    TenantStatusBadge,
+    UNIT_TYPES,
+    UnitStatusBadge,
+    isPropertyAdmin,
+    kes,
+    unitTypeLabel,
+    useChosenProperty,
+} from '../real-estate-ui'
 
 export default function UnitsPage() {
-  const router = useRouter();
-  const searchParams = useSearchParams();
-  const queryClient = useQueryClient();
-  const [userInfo, setUserInfo] = useState<UserInfo | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [selectedPropertyId, setSelectedPropertyId] = useState<string>(searchParams.get('property') || '');
-  const [isCreateDialogOpen, setIsCreateDialogOpen] = useState(false);
-  const [selectedUnit, setSelectedUnit] = useState<Unit | null>(null);
-  const [isStatusDialogOpen, setIsStatusDialogOpen] = useState(false);
-  const [tenantModalState, setTenantModalState] = useState<{ unitId: string | null; isOpen: boolean }>({
-    unitId: null,
-    isOpen: false,
-  });
-
-  // Form state
-  const [formData, setFormData] = useState<CreateUnitInput>({
-    propertyId: '',
-    unitNumber: '',
-    unitType: 'apartment',
-    floorNumber: 1,
-    sizeSqm: '',
-    bedrooms: 0,
-    bathrooms: 0,
-    monthlyRent: '',
-    securityDeposit: '',
-    allocatedParkingSpaces: 0,
-  });
-
-  useEffect(() => {
-    if (!isAuthenticated()) {
-      router.push('/login');
-      return;
-    }
-
-    const info = loadUserInfo();
-    if (!info || !info.realEstateBusinessSubcategory) {
-      router.push('/dashboard');
-      return;
-    }
-
-    if (!isAdministrator(info.userRole)) {
-      router.push('/dashboard/real-estate/approvals');
-      return;
-    }
-
-    setUserInfo(info);
-    setLoading(false);
-  }, [router]);
-
-  // Fetch properties
-  const { data: properties } = useQuery({
-    queryKey: ['properties'],
-    queryFn: getMyProperties,
-    enabled: !!userInfo,
-  });
-
-  // Fetch units for selected property
-  const { data: units, isLoading: unitsLoading } = useQuery({
-    queryKey: ['units', selectedPropertyId],
-    queryFn: () => getUnitsByProperty(selectedPropertyId),
-    enabled: !!selectedPropertyId,
-  });
-
-  // Fetch tenant for selected unit (when modal is open)
-  const { data: tenant, isLoading: tenantLoading } = useQuery({
-    queryKey: ['tenant', tenantModalState.unitId],
-    queryFn: () => getTenantByUnit(tenantModalState.unitId!),
-    enabled: !!tenantModalState.unitId && tenantModalState.isOpen,
-  });
-
-  // Create unit mutation (offline-aware)
-  const createMutation = useOfflineMutation(
-    createUnit,
-    {
-      module: 'real-estate',
-      operation: 'createUnit',
-      priority: 'high', // High priority - critical business operation
-      invalidateKeys: ['units', 'properties'],
-      successMessage: (data) => `Unit ${data.unitNumber} created successfully`,
-      onSuccess: () => {
-        setIsCreateDialogOpen(false);
-        resetForm();
-      },
-    }
-  );
-
-  // Update unit status mutation (offline-aware)
-  const updateStatusMutation = useOfflineMutation(
-    ({ unitId, unitStatus }: { unitId: string; unitStatus: UnitStatus }) =>
-      updateUnitStatus(unitId, unitStatus),
-    {
-      module: 'real-estate',
-      operation: 'updateUnitStatus',
-      priority: 'normal', // Normal priority - standard update operation
-      invalidateKeys: ['units', 'properties'],
-      successMessage: 'Unit status updated successfully',
-      onSuccess: () => {
-        setIsStatusDialogOpen(false);
-        setSelectedUnit(null);
-      },
-    }
-  );
-
-  const resetForm = () => {
-    setFormData({
-      propertyId: selectedPropertyId,
-      unitNumber: '',
-      unitType: 'apartment',
-      floorNumber: 1,
-      sizeSqm: '',
-      bedrooms: 0,
-      bathrooms: 0,
-      monthlyRent: '',
-      securityDeposit: '',
-      allocatedParkingSpaces: 0,
-    });
-  };
-
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!selectedPropertyId) {
-      toast.error('Please select a property first');
-      return;
-    }
-    createMutation.mutate({ ...formData, propertyId: selectedPropertyId });
-  };
-
-  const handleStatusUpdate = (newStatus: UnitStatus) => {
-    if (!selectedUnit) return;
-    updateStatusMutation.mutate({ unitId: selectedUnit.id, unitStatus: newStatus });
-  };
-
-  const getUnitStatusBadge = (status: UnitStatus) => {
-    const badges = {
-      available: { color: 'lime' as const, label: 'Available' },
-      occupied: { color: 'blue' as const, label: 'Occupied' },
-      under_maintenance: { color: 'amber' as const, label: 'Maintenance' },
-      reserved: { color: 'purple' as const, label: 'Reserved' },
-    };
-    const badge = badges[status];
-    return <Badge color={badge.color}>{badge.label}</Badge>;
-  };
-
-  const getUnitTypeBadge = (type: UnitType) => {
-    const badges = {
-      apartment: { color: 'blue' as const, label: 'Apartment' },
-      townhouse: { color: 'green' as const, label: 'Townhouse' },
-      villa: { color: 'purple' as const, label: 'Villa' },
-      office: { color: 'cyan' as const, label: 'Office' },
-      shop: { color: 'pink' as const, label: 'Shop' },
-      warehouse: { color: 'zinc' as const, label: 'Warehouse' },
-      storage: { color: 'orange' as const, label: 'Storage' },
-      penthouse: { color: 'red' as const, label: 'Penthouse' },
-    };
-    const badge = badges[type];
-    return <Badge color={badge.color}>{badge.label}</Badge>;
-  };
-
-  const getTenantStatusBadge = (status: TenantStatus) => {
-    const badges = {
-      active: { color: 'lime' as const, label: 'Active' },
-      inactive: { color: 'zinc' as const, label: 'Inactive' },
-      suspended: { color: 'amber' as const, label: 'Suspended' },
-      terminated: { color: 'red' as const, label: 'Terminated' },
-      pending_move_in: { color: 'blue' as const, label: 'Pending Move-In' },
-    };
-    const badge = badges[status];
-    return <Badge color={badge.color}>{badge.label}</Badge>;
-  };
-
-  if (loading || !userInfo) {
     return (
-      <div className="flex items-center justify-center min-h-screen">
-        <div className="text-center">
-          <div className="text-lg text-gray-600">Loading...</div>
-        </div>
-      </div>
-    );
-  }
-
-  const selectedProperty = properties?.find((p) => p.id === selectedPropertyId);
-
-  return (
-    <ApplicationLayout
-      userInfo={createLayoutUserInfo(userInfo)}
-      onLogout={() => {
-        localStorage.clear();
-        router.push('/login');
-      }}
-      roleDisplayName={getUserRoleDisplayName(userInfo.userRole)}
-      isAdmin={isAdministrator(userInfo.userRole)}
-    >
-      <div className="p-6">
-        <div className="mb-6 flex justify-between items-start">
-          <div>
-            <h1 className="text-2xl font-bold text-gray-900">Unit Management</h1>
-            <p className="mt-1 text-sm text-gray-500">Manage units across all properties</p>
-          </div>
-          {selectedPropertyId && (
-            <Button onClick={() => setIsCreateDialogOpen(true)}>
-              <PlusIcon className="w-4 h-4 mr-2" />
-              Add Unit
-            </Button>
-          )}
-        </div>
-
-        {/* Property Selector */}
-        <div className="mb-6">
-          <div className="flex items-center gap-4">
-            <Select
-              value={selectedPropertyId}
-              onChange={(e) => setSelectedPropertyId(e.target.value)}
-              className="w-96"
-            >
-              <option value="">Select a property...</option>
-              {properties?.map((property) => (
-                <option key={property.id} value={property.id}>
-                  {property.propertyName} ({property.propertyCode}) - {property.city}
-                </option>
-              ))}
-            </Select>
-
-            {selectedProperty && (
-              <div className="flex items-center gap-2 text-sm text-gray-600">
-                <Badge color="blue">{selectedProperty.propertyType.replace(/_/g, ' ')}</Badge>
-                <span>Total Units: {selectedProperty.totalUnits}</span>
-              </div>
+        <DesktopPage allow={isPropertyAdmin} elsewhere={STAFF_HOME}>
+            {() => (
+                <Suspense>
+                    <Units />
+                </Suspense>
             )}
-          </div>
-        </div>
+        </DesktopPage>
+    )
+}
 
-        {/* Units List */}
-        {selectedPropertyId && (
-          <>
-            {unitsLoading ? (
-              <div className="text-center py-12">
-                <div className="text-gray-500">Loading units...</div>
-              </div>
-            ) : !units || units.length === 0 ? (
-              <div className="text-center py-12 bg-white rounded-lg border border-gray-200">
-                <HomeIcon className="w-12 h-12 text-gray-400 mx-auto mb-3" />
-                <h3 className="text-lg font-medium text-gray-900 mb-2">No units yet</h3>
-                <p className="text-gray-500 mb-4">Get started by adding units to this property</p>
-                <Button onClick={() => setIsCreateDialogOpen(true)}>
-                  <PlusIcon className="w-4 h-4 mr-2" />
-                  Add First Unit
+type Filter = 'all' | UnitStatus
+
+/** Natural order: A2 before A10 */
+const byNumber = (a: Unit, b: Unit) => a.unitNumber.localeCompare(b.unitNumber, undefined, { numeric: true, sensitivity: 'base' })
+
+function Units() {
+    const { properties, list, chosen, choose } = useChosenProperty()
+    const propertyId = chosen?.id ?? ''
+    const units = useQuery({ queryKey: ['units', propertyId], queryFn: () => getUnitsByProperty(propertyId), enabled: !!propertyId })
+    const tenants = useQuery({ queryKey: ['tenants', propertyId], queryFn: () => getTenantsByProperty(propertyId), enabled: !!propertyId })
+    const [filter, setFilter] = useState<Filter>('all')
+    const [adding, setAdding] = useState(false)
+    const [repairing, setRepairing] = useState<Unit | null>(null)
+    const [viewing, setViewing] = useState<{ unit: Unit; tenant?: Tenant } | null>(null)
+    const [done, setDone] = useState('')
+
+    const all = [...(units.data ?? [])].sort(byNumber)
+    // The tenant holding each unit: not moved out
+    const tenantOf = new Map<string, Tenant>()
+    for (const t of tenants.data ?? []) if (t.tenantStatus !== 'terminated') tenantOf.set(t.unitId, t)
+
+    const count = (s: UnitStatus) => all.filter((u) => u.unitStatus === s).length
+    const shown = filter === 'all' ? all : all.filter((u) => u.unitStatus === filter)
+    const occupied = count('occupied')
+    const rentRoll = all.filter((u) => u.unitStatus === 'occupied').reduce((n, u) => n + (Number(u.monthlyRent) || 0), 0)
+    const vacantRent = all.filter((u) => u.unitStatus === 'available').reduce((n, u) => n + (Number(u.monthlyRent) || 0), 0)
+
+    if (properties.isLoading) return <LoadingRows />
+    if (properties.error) return <Notice tone="error">{message(properties.error, 'Couldn’t load your properties.')}</Notice>
+    if (!chosen) return <NoProperty />
+
+    return (
+        <div className="space-y-6">
+            <PageHeader
+                eyebrow={chosen.propertyName}
+                title="Units"
+                description="Which units are vacant, occupied or being repaired, and who’s in each."
+                actions={
+                    <>
+                        <PropertyPicker list={list} chosen={chosen} choose={choose} />
+                        <Button className="btn-primary" onClick={() => setAdding(true)}>
+                            <PlusIcon data-slot="icon" className="size-4" />
+                            Add a unit
+                        </Button>
+                    </>
+                }
+            />
+
+            {done && (
+                <Notice tone="success" onDismiss={() => setDone('')}>
+                    {done}
+                </Notice>
+            )}
+            {units.error && <Notice tone="error">{message(units.error, 'Couldn’t load the units.')}</Notice>}
+
+            <StatGrid
+                loading={units.isLoading}
+                items={[
+                    { label: 'Units', value: all.length },
+                    { label: 'Occupied', value: all.length ? `${Math.round((occupied / all.length) * 100)}%` : '—', hint: `${occupied} units`, tone: 'primary' },
+                    { label: 'Vacant', value: count('available'), hint: vacantRent ? `${kes(vacantRent)} a month unlet` : undefined, tone: count('available') ? 'warning' : undefined },
+                    { label: 'Monthly rent', value: kes(rentRoll), hint: 'From occupied units', tone: 'success' },
+                ]}
+            />
+
+            <Panel>
+                <Tabs<Filter>
+                    value={filter}
+                    onChange={setFilter}
+                    tabs={[
+                        { id: 'all', label: 'All', count: all.length },
+                        { id: 'available', label: 'Vacant', count: count('available') },
+                        { id: 'occupied', label: 'Occupied', count: occupied },
+                        { id: 'under_maintenance', label: 'Maintenance', count: count('under_maintenance') },
+                        ...(count('reserved') ? [{ id: 'reserved' as const, label: 'Reserved', count: count('reserved') }] : []),
+                    ]}
+                />
+                <div className="mt-4">
+                    {units.isLoading ? (
+                        <LoadingRows />
+                    ) : !all.length ? (
+                        !units.error && (
+                            <EmptyState
+                                icon={HomeIcon}
+                                title="No units yet"
+                                text={`Add the flats, offices or shops in ${chosen.propertyName}. Then register a tenant in each.`}
+                                action={
+                                    <Button className="btn-primary" onClick={() => setAdding(true)}>
+                                        Add a unit
+                                    </Button>
+                                }
+                            />
+                        )
+                    ) : !shown.length ? (
+                        <p className="py-8 text-center text-sm text-ink-muted">No units here.</p>
+                    ) : (
+                        <Table bleed className="[--gutter:--spacing(6)]">
+                            <TableHead>
+                                <TableRow>
+                                    <TableHeader>Unit</TableHeader>
+                                    <TableHeader>Status</TableHeader>
+                                    <TableHeader>Tenant</TableHeader>
+                                    <TableHeader>Rooms</TableHeader>
+                                    <TableHeader className="text-right">Rent</TableHeader>
+                                    <TableHeader>
+                                        <span className="sr-only">Actions</span>
+                                    </TableHeader>
+                                </TableRow>
+                            </TableHead>
+                            <TableBody>
+                                {shown.map((u) => {
+                                    const tenant = tenantOf.get(u.id)
+                                    return (
+                                        <TableRow key={u.id}>
+                                            <TableCell>
+                                                <p className="font-medium text-ink">{u.unitNumber}</p>
+                                                <p className="text-xs text-ink-faint">
+                                                    {unitTypeLabel(u.unitType)}
+                                                    {u.floorNumber != null && ` · floor ${u.floorNumber}`}
+                                                    {u.sizeSqm && ` · ${u.sizeSqm} m²`}
+                                                </p>
+                                            </TableCell>
+                                            <TableCell>
+                                                <UnitStatusBadge status={u.unitStatus} />
+                                            </TableCell>
+                                            <TableCell>
+                                                {tenant ? (
+                                                    <button type="button" className="text-left hover:underline" onClick={() => setViewing({ unit: u, tenant })}>
+                                                        <span className="font-medium text-ink">
+                                                            {tenant.firstName} {tenant.lastName}
+                                                        </span>
+                                                        {tenant.tenantStatus !== 'active' && (
+                                                            <span className="ml-2">
+                                                                <TenantStatusBadge status={tenant.tenantStatus} />
+                                                            </span>
+                                                        )}
+                                                    </button>
+                                                ) : (
+                                                    <span className="text-ink-faint">—</span>
+                                                )}
+                                            </TableCell>
+                                            <TableCell className="text-sm text-ink-muted">
+                                                {u.bedrooms || u.bathrooms ? `${u.bedrooms ?? 0} bed · ${u.bathrooms ?? 0} bath` : '—'}
+                                                {u.allocatedParkingSpaces > 0 && ` · ${u.allocatedParkingSpaces} parking`}
+                                            </TableCell>
+                                            <TableCell className="text-right tabular-nums">{kes(u.monthlyRent)}</TableCell>
+                                            <TableCell className="text-right">
+                                                {u.unitStatus === 'available' && (
+                                                    <div className="flex justify-end gap-2">
+                                                        <Button plain href={`/dashboard/real-estate/tenants?property=${chosen.id}&unit=${u.id}`}>
+                                                            Add tenant
+                                                        </Button>
+                                                        <Button plain onClick={() => setRepairing(u)}>
+                                                            Maintenance
+                                                        </Button>
+                                                    </div>
+                                                )}
+                                                {u.unitStatus === 'under_maintenance' && (
+                                                    <Button plain onClick={() => setRepairing(u)}>
+                                                        Repairs done
+                                                    </Button>
+                                                )}
+                                            </TableCell>
+                                        </TableRow>
+                                    )
+                                })}
+                            </TableBody>
+                        </Table>
+                    )}
+                </div>
+            </Panel>
+
+            {adding && (
+                <AddUnitDialog
+                    property={chosen}
+                    taken={all.map((u) => u.unitNumber)}
+                    onClose={() => setAdding(false)}
+                    onDone={(n) => {
+                        setAdding(false)
+                        setDone(`Unit ${n} is added. It shows as vacant until you register a tenant.`)
+                    }}
+                />
+            )}
+            {repairing && (
+                <MaintenanceDialog
+                    unit={repairing}
+                    onClose={() => setRepairing(null)}
+                    onDone={(text) => {
+                        setRepairing(null)
+                        setDone(text)
+                    }}
+                />
+            )}
+            {viewing && <TenantDialog {...viewing} propertyId={chosen.id} onClose={() => setViewing(null)} />}
+        </div>
+    )
+}
+
+// ---------- Add a unit ----------
+
+const HOMES: UnitType[] = ['apartment', 'penthouse', 'townhouse', 'villa']
+const money = /^\d+(\.\d{1,2})?$/
+
+function AddUnitDialog({ property, taken, onClose, onDone }: { property: Property; taken: string[]; onClose: () => void; onDone: (unitNumber: string) => void }) {
+    const qc = useQueryClient()
+    const residential = property.propertyType.startsWith('residential')
+    const [f, setF] = useState({
+        unitNumber: '',
+        unitType: (residential ? 'apartment' : property.propertyType === 'commercial_retail' ? 'shop' : property.propertyType.startsWith('industrial') ? 'warehouse' : 'office') as UnitType,
+        floorNumber: '',
+        sizeSqm: '',
+        bedrooms: '1',
+        bathrooms: '1',
+        monthlyRent: '',
+        securityDeposit: '',
+        allocatedParkingSpaces: '0',
+    })
+    const text = (k: keyof typeof f) => (e: { target: { value: string } }) => setF((x) => ({ ...x, [k]: e.target.value }))
+    const home = HOMES.includes(f.unitType)
+
+    const save = useMutation({
+        mutationFn: async () => {
+            const unitNumber = f.unitNumber.trim()
+            if (!unitNumber) throw new Error('Enter the unit’s number or name, like A1 or Shop 4.')
+            if (taken.some((t) => t.toLowerCase() === unitNumber.toLowerCase())) throw new Error(`${property.propertyName} already has a unit ${unitNumber}.`)
+            const whole = (v: string, what: string) => {
+                if (v.trim() === '') return undefined
+                const n = Number(v)
+                if (!Number.isInteger(n) || n < 0) throw new Error(`${what} must be a whole number.`)
+                return n
+            }
+            const amount = (v: string, what: string) => {
+                const s = v.trim().replace(/,/g, '')
+                if (!s) return undefined
+                if (!money.test(s)) throw new Error(`${what} must be an amount in shillings, like 25000.`)
+                return s
+            }
+            const size = f.sizeSqm.trim()
+            if (size && !/^\d+(\.\d+)?$/.test(size)) throw new Error('Size must be a number of square metres, like 85.5.')
+            const input: CreateUnitInput = {
+                propertyId: property.id,
+                unitNumber,
+                unitType: f.unitType,
+                floorNumber: whole(f.floorNumber, 'The floor'),
+                sizeSqm: size || undefined,
+                bedrooms: home ? whole(f.bedrooms, 'Bedrooms') : undefined,
+                bathrooms: home ? whole(f.bathrooms, 'Bathrooms') : undefined,
+                monthlyRent: amount(f.monthlyRent, 'The rent'),
+                securityDeposit: amount(f.securityDeposit, 'The deposit'),
+                allocatedParkingSpaces: whole(f.allocatedParkingSpaces, 'Parking spaces') ?? 0,
+            }
+            await createUnit(input)
+            return unitNumber
+        },
+        onSuccess: (n) => {
+            qc.invalidateQueries({ queryKey: ['units', property.id] })
+            qc.invalidateQueries({ queryKey: ['property-stats', property.id] })
+            qc.invalidateQueries({ queryKey: ['properties'] })
+            onDone(n)
+        },
+    })
+
+    return (
+        <Dialog open onClose={onClose}>
+            <DialogTitle>Add a unit to {property.propertyName}</DialogTitle>
+            <DialogBody>
+                {save.error && (
+                    <Notice tone="error" className="mb-4">
+                        {message(save.error, 'Couldn’t add the unit.')}
+                    </Notice>
+                )}
+                <FieldGroup>
+                    <div className="grid gap-6 sm:grid-cols-2">
+                        <Field>
+                            <Label>Unit number</Label>
+                            <Input value={f.unitNumber} onChange={text('unitNumber')} placeholder="e.g. A1" autoFocus />
+                        </Field>
+                        <Field>
+                            <Label>Kind</Label>
+                            <Select value={f.unitType} onChange={text('unitType')}>
+                                {UNIT_TYPES.map((t) => (
+                                    <option key={t.value} value={t.value}>
+                                        {t.label}
+                                    </option>
+                                ))}
+                            </Select>
+                        </Field>
+                    </div>
+                    <div className="grid gap-6 sm:grid-cols-2">
+                        <Field>
+                            <Label>Floor (optional)</Label>
+                            <Input type="number" min="0" value={f.floorNumber} onChange={text('floorNumber')} placeholder="0 for ground" />
+                        </Field>
+                        <Field>
+                            <Label>Size in m² (optional)</Label>
+                            <Input inputMode="decimal" value={f.sizeSqm} onChange={text('sizeSqm')} />
+                        </Field>
+                    </div>
+                    {home && (
+                        <div className="grid gap-6 sm:grid-cols-2">
+                            <Field>
+                                <Label>Bedrooms</Label>
+                                <Input type="number" min="0" value={f.bedrooms} onChange={text('bedrooms')} />
+                            </Field>
+                            <Field>
+                                <Label>Bathrooms</Label>
+                                <Input type="number" min="0" value={f.bathrooms} onChange={text('bathrooms')} />
+                            </Field>
+                        </div>
+                    )}
+                    <div className="grid gap-6 sm:grid-cols-2">
+                        <Field>
+                            <Label>Monthly rent (KES)</Label>
+                            <Input inputMode="decimal" value={f.monthlyRent} onChange={text('monthlyRent')} placeholder="e.g. 25000" />
+                            <Description>Rent billing uses this.</Description>
+                        </Field>
+                        <Field>
+                            <Label>Deposit (KES, optional)</Label>
+                            <Input inputMode="decimal" value={f.securityDeposit} onChange={text('securityDeposit')} />
+                        </Field>
+                    </div>
+                    {property.hasParking && (
+                        <Field>
+                            <Label>Parking spaces that come with it</Label>
+                            <Input type="number" min="0" value={f.allocatedParkingSpaces} onChange={text('allocatedParkingSpaces')} />
+                        </Field>
+                    )}
+                </FieldGroup>
+            </DialogBody>
+            <DialogActions>
+                <Button plain onClick={onClose}>
+                    Cancel
                 </Button>
-              </div>
-            ) : (
-              <div className="bg-white rounded-lg border border-gray-200">
-                <Table>
-                  <TableHead>
-                    <TableRow>
-                      <TableHeader>Unit Number</TableHeader>
-                      <TableHeader>Type</TableHeader>
-                      <TableHeader>Status</TableHeader>
-                      <TableHeader>Floor</TableHeader>
-                      <TableHeader>Size</TableHeader>
-                      <TableHeader>Beds/Baths</TableHeader>
-                      <TableHeader>Monthly Rent</TableHeader>
-                      <TableHeader>Parking</TableHeader>
-                      <TableHeader>Actions</TableHeader>
-                    </TableRow>
-                  </TableHead>
-                  <TableBody>
-                    {units.map((unit) => (
-                      <TableRow key={unit.id}>
-                        <TableCell>
-                          <div className="font-medium text-gray-900">{unit.unitNumber}</div>
-                        </TableCell>
-                        <TableCell>{getUnitTypeBadge(unit.unitType)}</TableCell>
-                        <TableCell>{getUnitStatusBadge(unit.unitStatus)}</TableCell>
-                        <TableCell>
-                          {unit.floorNumber ? `Floor ${unit.floorNumber}` : '-'}
-                        </TableCell>
-                        <TableCell>
-                          {unit.sizeSqm ? `${unit.sizeSqm} m²` : '-'}
-                        </TableCell>
-                        <TableCell>
-                          {unit.bedrooms || unit.bathrooms ? (
-                            <span>
-                              {unit.bedrooms} bed{unit.bedrooms !== 1 ? 's' : ''} / {unit.bathrooms} bath
-                              {unit.bathrooms !== 1 ? 's' : ''}
-                            </span>
-                          ) : (
-                            '-'
-                          )}
-                        </TableCell>
-                        <TableCell>
-                          {unit.monthlyRent ? (
-                            <span className="font-medium">KES {parseFloat(unit.monthlyRent).toLocaleString()}</span>
-                          ) : (
-                            '-'
-                          )}
-                        </TableCell>
-                        <TableCell>
-                          {unit.allocatedParkingSpaces > 0 ? (
-                            <Badge color="green">{unit.allocatedParkingSpaces} space(s)</Badge>
-                          ) : (
-                            <span className="text-gray-400">None</span>
-                          )}
-                        </TableCell>
-                        <TableCell>
-                          <div className="flex items-center gap-2">
-                            <Button
-                              outline
-                              onClick={() => {
-                                setSelectedUnit(unit);
-                                setIsStatusDialogOpen(true);
-                              }}
-                            >
-                              Maintenance
-                            </Button>
-                            {unit.unitStatus === 'occupied' && (
-                              <Button
-                                outline
-                                onClick={() => setTenantModalState({ unitId: unit.id, isOpen: true })}
-                              >
-                                View Tenant
-                              </Button>
-                            )}
-                          </div>
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              </div>
-            )}
-          </>
-        )}
-
-        {!selectedPropertyId && (
-          <div className="text-center py-12 bg-white rounded-lg border border-gray-200">
-            <SquaresPlusIcon className="w-12 h-12 text-gray-400 mx-auto mb-3" />
-            <h3 className="text-lg font-medium text-gray-900 mb-2">Select a property</h3>
-            <p className="text-gray-500">Choose a property to view and manage its units</p>
-          </div>
-        )}
-
-        {/* Create Unit Dialog */}
-        <Dialog open={isCreateDialogOpen} onClose={() => setIsCreateDialogOpen(false)}>
-          <DialogTitle>Add New Unit</DialogTitle>
-          <DialogBody>
-            <form onSubmit={handleSubmit} className="space-y-4">
-              <Field>
-                <Label>Unit Number *</Label>
-                <Input
-                  value={formData.unitNumber}
-                  onChange={(e) => setFormData({ ...formData, unitNumber: e.target.value })}
-                  required
-                  placeholder="e.g., A101, 2B, Office-305"
-                />
-              </Field>
-
-              <div className="grid grid-cols-2 gap-4">
-                <Field>
-                  <Label>Unit Type *</Label>
-                  <Select
-                    value={formData.unitType}
-                    onChange={(e) => setFormData({ ...formData, unitType: e.target.value as UnitType })}
-                    required
-                  >
-                    <option value="apartment">Apartment</option>
-                    <option value="townhouse">Townhouse</option>
-                    <option value="villa">Villa</option>
-                    <option value="penthouse">Penthouse</option>
-                    <option value="office">Office</option>
-                    <option value="shop">Shop</option>
-                    <option value="warehouse">Warehouse</option>
-                    <option value="storage">Storage</option>
-                  </Select>
-                </Field>
-
-                <Field>
-                  <Label>Floor Number</Label>
-                  <Input
-                    type="number"
-                    value={formData.floorNumber || ''}
-                    onChange={(e) => setFormData({ ...formData, floorNumber: parseInt(e.target.value) || undefined })}
-                    min="0"
-                    placeholder="Floor number"
-                  />
-                </Field>
-              </div>
-
-              <div className="grid grid-cols-3 gap-4">
-                <Field>
-                  <Label>Size (m²)</Label>
-                  <Input
-                    value={formData.sizeSqm || ''}
-                    onChange={(e) => setFormData({ ...formData, sizeSqm: e.target.value })}
-                    placeholder="e.g., 85.5"
-                  />
-                </Field>
-
-                <Field>
-                  <Label>Bedrooms</Label>
-                  <Input
-                    type="number"
-                    value={formData.bedrooms || ''}
-                    onChange={(e) => setFormData({ ...formData, bedrooms: parseInt(e.target.value) || 0 })}
-                    min="0"
-                  />
-                </Field>
-
-                <Field>
-                  <Label>Bathrooms</Label>
-                  <Input
-                    type="number"
-                    value={formData.bathrooms || ''}
-                    onChange={(e) => setFormData({ ...formData, bathrooms: parseInt(e.target.value) || 0 })}
-                    min="0"
-                  />
-                </Field>
-              </div>
-
-              <div className="grid grid-cols-2 gap-4">
-                <Field>
-                  <Label>Monthly Rent (KES)</Label>
-                  <Input
-                    value={formData.monthlyRent || ''}
-                    onChange={(e) => setFormData({ ...formData, monthlyRent: e.target.value })}
-                    placeholder="e.g., 25000"
-                  />
-                </Field>
-
-                <Field>
-                  <Label>Security Deposit (KES)</Label>
-                  <Input
-                    value={formData.securityDeposit || ''}
-                    onChange={(e) => setFormData({ ...formData, securityDeposit: e.target.value })}
-                    placeholder="e.g., 50000"
-                  />
-                </Field>
-              </div>
-
-              <Field>
-                <Label>Allocated Parking Spaces</Label>
-                <Input
-                  type="number"
-                  value={formData.allocatedParkingSpaces || ''}
-                  onChange={(e) =>
-                    setFormData({ ...formData, allocatedParkingSpaces: parseInt(e.target.value) || 0 })
-                  }
-                  min="0"
-                  placeholder="Number of parking spaces"
-                />
-              </Field>
-            </form>
-          </DialogBody>
-          <DialogActions>
-            <Button plain onClick={() => setIsCreateDialogOpen(false)}>
-              Cancel
-            </Button>
-            <Button onClick={handleSubmit} disabled={createMutation.isPending}>
-              {createMutation.isPending ? 'Creating...' : 'Create Unit'}
-            </Button>
-          </DialogActions>
+                <Button className="btn-primary" onClick={() => save.mutate()} disabled={save.isPending}>
+                    {save.isPending ? 'Adding…' : 'Add unit'}
+                </Button>
+            </DialogActions>
         </Dialog>
+    )
+}
 
-        {/* Update Status Dialog */}
-        <Dialog open={isStatusDialogOpen} onClose={() => setIsStatusDialogOpen(false)}>
-          <DialogTitle>Unit Maintenance</DialogTitle>
-          <DialogBody>
-            <div className="space-y-4">
-              <div>
-                <p className="text-sm text-gray-600">
-                  Unit: <strong>{selectedUnit?.unitNumber}</strong>
-                </p>
-                <p className="text-sm text-gray-600">
-                  Current Status: <strong className="capitalize">{selectedUnit?.unitStatus.replace(/_/g, ' ')}</strong>
-                </p>
-              </div>
+// ---------- Maintenance on and off ----------
 
-              {selectedUnit?.unitStatus === 'available' ? (
-                <div className="bg-blue-50 border border-blue-200 rounded-lg p-4">
-                  <p className="text-sm text-blue-900 mb-3">
-                    Mark this unit as under maintenance? The unit will be unavailable until maintenance is completed.
-                  </p>
-                  <Button
-                    color="amber"
-                    className="w-full"
-                    onClick={() => handleStatusUpdate('under_maintenance')}
-                  >
-                    Mark as Under Maintenance
-                  </Button>
-                </div>
-              ) : selectedUnit?.unitStatus === 'under_maintenance' ? (
-                <div className="bg-green-50 border border-green-200 rounded-lg p-4">
-                  <p className="text-sm text-green-900 mb-3">
-                    Maintenance completed? This will mark the unit as available for occupancy.
-                  </p>
-                  <Button
-                    color="lime"
-                    className="w-full"
-                    onClick={() => handleStatusUpdate('available')}
-                  >
-                    Mark as Available
-                  </Button>
-                </div>
-              ) : selectedUnit?.unitStatus === 'occupied' ? (
-                <div className="bg-amber-50 border border-amber-200 rounded-lg p-4">
-                  <p className="text-sm text-amber-900">
-                    <strong>This unit is currently occupied.</strong><br />
-                    To perform maintenance, please terminate the tenant first in <strong>Tenant Management</strong>, then return here to mark the unit for maintenance.
-                  </p>
-                </div>
-              ) : selectedUnit?.unitStatus === 'reserved' ? (
-                <div className="bg-purple-50 border border-purple-200 rounded-lg p-4">
-                  <p className="text-sm text-purple-900">
-                    <strong>This unit is reserved.</strong><br />
-                    To perform maintenance, please cancel the reservation in <strong>Tenant Management</strong> first.
-                  </p>
-                </div>
-              ) : null}
+function MaintenanceDialog({ unit, onClose, onDone }: { unit: Unit; onClose: () => void; onDone: (text: string) => void }) {
+    const qc = useQueryClient()
+    const starting = unit.unitStatus === 'available'
+    const save = useMutation({
+        mutationFn: async () => {
+            const r = await updateUnitStatus(unit.id, starting ? 'under_maintenance' : 'available')
+            if (!r.success) throw new Error(r.message || 'The server refused the change.')
+        },
+        onSuccess: () => {
+            qc.invalidateQueries({ queryKey: ['units', unit.propertyId] })
+            qc.invalidateQueries({ queryKey: ['property-stats', unit.propertyId] })
+            onDone(starting ? `Unit ${unit.unitNumber} is under maintenance.` : `Unit ${unit.unitNumber} is vacant again.`)
+        },
+    })
 
-              <div className="pt-3 border-t border-gray-200">
-                <p className="text-xs text-gray-500">
-                  <strong>Note:</strong> Unit status is automatically managed when tenants are registered or terminated.
-                  Only maintenance status can be changed manually here.
-                </p>
-              </div>
-            </div>
-          </DialogBody>
-          <DialogActions>
-            <Button plain onClick={() => setIsStatusDialogOpen(false)}>
-              Close
-            </Button>
-          </DialogActions>
-        </Dialog>
-
-        {/* Tenant Details Modal */}
-        <Dialog
-          open={tenantModalState.isOpen}
-          onClose={() => setTenantModalState({ unitId: null, isOpen: false })}
-        >
-          <DialogTitle>Tenant Details</DialogTitle>
-          <DialogBody>
-            {tenantLoading ? (
-              <div className="text-center py-8">
-                <div className="text-gray-500">Loading tenant information...</div>
-              </div>
-            ) : !tenant ? (
-              <div className="text-center py-8">
-                <div className="text-gray-500">No tenant found for this unit</div>
-              </div>
-            ) : (
-              <div className="space-y-4">
-                {/* Tenant Name and Status */}
-                <div className="flex items-center justify-between pb-3 border-b border-gray-200">
-                  <div>
-                    <h3 className="text-lg font-semibold text-gray-900">
-                      {tenant.firstName} {tenant.lastName}
-                    </h3>
-                    <p className="text-sm text-gray-500">Tenant ID: {tenant.id}</p>
-                  </div>
-                  {getTenantStatusBadge(tenant.tenantStatus)}
-                </div>
-
-                {/* Contact Information */}
-                <div>
-                  <h4 className="text-sm font-medium text-gray-700 mb-2">Contact Information</h4>
-                  <div className="space-y-2">
-                    <div className="flex items-center gap-2 text-sm">
-                      <span className="text-gray-500 w-24">Phone:</span>
-                      <span className="text-gray-900 font-medium">{tenant.phoneNumber}</span>
-                    </div>
-                    {tenant.email && (
-                      <div className="flex items-center gap-2 text-sm">
-                        <span className="text-gray-500 w-24">Email:</span>
-                        <span className="text-gray-900">{tenant.email}</span>
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                {/* Lease Information */}
-                <div>
-                  <h4 className="text-sm font-medium text-gray-700 mb-2">Lease Information</h4>
-                  <div className="space-y-2">
-                    <div className="flex items-center gap-2 text-sm">
-                      <span className="text-gray-500 w-24">Move-In:</span>
-                      <span className="text-gray-900">
-                        {new Date(tenant.moveInDate).toLocaleDateString('en-US', {
-                          year: 'numeric',
-                          month: 'long',
-                          day: 'numeric',
-                        })}
-                      </span>
-                    </div>
-                    {tenant.moveOutDate && (
-                      <div className="flex items-center gap-2 text-sm">
-                        <span className="text-gray-500 w-24">Move-Out:</span>
-                        <span className="text-gray-900">
-                          {new Date(tenant.moveOutDate).toLocaleDateString('en-US', {
-                            year: 'numeric',
-                            month: 'long',
-                            day: 'numeric',
-                          })}
-                        </span>
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                {/* Visitor Settings */}
-                <div>
-                  <h4 className="text-sm font-medium text-gray-700 mb-2">Visitor Settings</h4>
-                  <div className="space-y-2">
-                    <div className="flex items-center gap-2 text-sm">
-                      <span className="text-gray-500 w-40">Approval Required:</span>
-                      <Badge color={tenant.requireApprovalForVisitors ? 'amber' : 'lime'}>
-                        {tenant.requireApprovalForVisitors ? 'Yes' : 'No'}
-                      </Badge>
-                    </div>
-                    <div className="flex items-center gap-2 text-sm">
-                      <span className="text-gray-500 w-40">Pre-Registration:</span>
-                      <Badge color={tenant.allowPreRegistration ? 'lime' : 'zinc'}>
-                        {tenant.allowPreRegistration ? 'Allowed' : 'Not Allowed'}
-                      </Badge>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Registered Date */}
-                <div className="pt-3 border-t border-gray-200">
-                  <p className="text-xs text-gray-500">
-                    Registered on{' '}
-                    {new Date(tenant.createdAt).toLocaleDateString('en-US', {
-                      year: 'numeric',
-                      month: 'long',
-                      day: 'numeric',
-                    })}
-                  </p>
-                </div>
-              </div>
+    return (
+        <Dialog open onClose={onClose}>
+            <DialogTitle>{starting ? `Put unit ${unit.unitNumber} under maintenance?` : `Repairs on unit ${unit.unitNumber} done?`}</DialogTitle>
+            <DialogDescription>
+                {starting
+                    ? 'It won’t be offered to new tenants until you mark the repairs done.'
+                    : 'It shows as vacant again, ready for a tenant.'}
+            </DialogDescription>
+            {save.error && (
+                <DialogBody>
+                    <Notice tone="error">{message(save.error, 'Couldn’t change the unit.')}</Notice>
+                </DialogBody>
             )}
-          </DialogBody>
-          <DialogActions>
-            <Button plain onClick={() => setTenantModalState({ unitId: null, isOpen: false })}>
-              Close
-            </Button>
-            {tenant && (
-              <Button
-                onClick={() => {
-                  setTenantModalState({ unitId: null, isOpen: false });
-                  router.push(`/dashboard/real-estate/tenants?unit=${tenant.unitId}`);
-                }}
-              >
-                Manage Tenant
-              </Button>
-            )}
-          </DialogActions>
+            <DialogActions>
+                <Button plain onClick={onClose}>
+                    Cancel
+                </Button>
+                <Button className="btn-primary" onClick={() => save.mutate()} disabled={save.isPending}>
+                    {save.isPending ? 'Saving…' : starting ? 'Start maintenance' : 'Mark vacant'}
+                </Button>
+            </DialogActions>
         </Dialog>
-      </div>
-    </ApplicationLayout>
-  );
+    )
+}
+
+// ---------- The tenant in a unit ----------
+
+function TenantDialog({ unit, tenant, propertyId, onClose }: { unit: Unit; tenant?: Tenant; propertyId: string; onClose: () => void }) {
+    return (
+        <Dialog open onClose={onClose}>
+            <DialogTitle>Unit {unit.unitNumber}</DialogTitle>
+            <DialogBody>
+                {!tenant ? (
+                    <p className="text-sm text-ink-muted">Nobody is registered in this unit.</p>
+                ) : (
+                    <dl className="grid grid-cols-[8rem_1fr] gap-y-3 text-sm">
+                        <dt className="text-ink-faint">Tenant</dt>
+                        <dd className="font-medium text-ink">
+                            {tenant.firstName} {tenant.lastName}
+                        </dd>
+                        <dt className="text-ink-faint">Status</dt>
+                        <dd>
+                            <TenantStatusBadge status={tenant.tenantStatus} />
+                        </dd>
+                        <dt className="text-ink-faint">Phone</dt>
+                        <dd className="text-ink">{tenant.phoneNumber}</dd>
+                        {tenant.email && (
+                            <>
+                                <dt className="text-ink-faint">Email</dt>
+                                <dd className="text-ink">{tenant.email}</dd>
+                            </>
+                        )}
+                        <dt className="text-ink-faint">Moved in</dt>
+                        <dd className="text-ink">{new Date(`${tenant.moveInDate.slice(0, 10)}T00:00:00`).toLocaleDateString('en-GB', { dateStyle: 'medium' })}</dd>
+                        <dt className="text-ink-faint">Rent</dt>
+                        <dd className="text-ink">{kes(unit.monthlyRent)} a month</dd>
+                        <dt className="text-ink-faint">Kastaem app</dt>
+                        <dd className="text-ink">{tenant.personalAccountId ? 'Linked' : 'Not invited yet'}</dd>
+                    </dl>
+                )}
+            </DialogBody>
+            <DialogActions>
+                <Button plain onClick={onClose}>
+                    Close
+                </Button>
+                {tenant && (
+                    <Button className="btn-primary" href={`/dashboard/real-estate/tenants?property=${propertyId}`}>
+                        Open tenants
+                    </Button>
+                )}
+            </DialogActions>
+        </Dialog>
+    )
 }

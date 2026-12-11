@@ -1,80 +1,21 @@
 'use client';
 
-import { useState, useEffect } from 'react';
-import { useRouter } from 'next/navigation';
-import { ApplicationLayout } from '@/app/components/application-layout';
+import { DesktopPage } from '@/app/components/desktop-page';
 import { Heading } from '@/app/components/heading';
 import { Text } from '@/app/components/text';
 import { Divider } from '@/app/components/divider';
 import { Button } from '@/app/components/button';
-import { isAuthenticated, loadUserInfo, getUserRoleDisplayName, isAdministrator, UserInfo } from '@/lib/roles';
-import { createLayoutUserInfo } from '@/lib/layout-utils';
+import { isAdministrator } from '@/lib/roles';
 import { ArrowLeftIcon, CheckCircleIcon, ExclamationTriangleIcon } from '@heroicons/react/20/solid';
 
+// Administrators only. Sign-out used to clear only this computer's storage, leaving the
+// session open on the server.
 export default function VisitorAutoRoutingGuidePage() {
-  const router = useRouter();
-  const [userInfo, setUserInfo] = useState<UserInfo | null>(null);
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    if (!isAuthenticated()) {
-      router.push('/login');
-      return;
-    }
-
-    const info = loadUserInfo();
-    if (!info) {
-      router.push('/login');
-      return;
-    }
-
-    if (!isAdministrator(info.userRole)) {
-      router.push('/dashboard');
-      return;
-    }
-
-    setUserInfo(info);
-    setLoading(false);
-  }, [router]);
-
-  const handleLogout = async () => {
-    localStorage.clear();
-    router.push('/login');
-  };
-
-  if (loading || !userInfo) {
-    return (
-      <div className="flex items-center justify-center min-h-screen">
-        <div className="text-gray-600">Loading...</div>
-      </div>
-    );
-  }
-
-  const isAdmin = isAdministrator(userInfo.userRole);
-  const roleDisplayName = getUserRoleDisplayName(userInfo.userRole);
-
-  const layoutUserInfo = {
-    username: userInfo.username,
-    email: userInfo.email,
-    profilePicUrl: userInfo.profilePicUrl,
-    logoUrl: userInfo.logoUrl,
-    organizationName: userInfo.organizationName,
-    accountType: userInfo.accountType,
-    organizationType: userInfo.organizationType,
-    isAdministrator: isAdmin,
-    staffRole: userInfo.staffRole,
-    department: userInfo.department,
-  };
-
   return (
-    <ApplicationLayout
-      userInfo={createLayoutUserInfo(userInfo)}
-      onLogout={handleLogout}
-      roleDisplayName={roleDisplayName}
-      isAdmin={isAdmin}
-    >
+    <DesktopPage allow={(u) => isAdministrator(u.userRole)}>
+      {() => (
       <div className="max-w-4xl">
-        <Button onClick={() => router.push('/help')} className="mb-4" outline>
+        <Button href="/help" className="mb-4" outline>
           <ArrowLeftIcon className="mr-2" />
           Back to Documentation
         </Button>
@@ -88,7 +29,7 @@ export default function VisitorAutoRoutingGuidePage() {
 
         {/* Overview */}
         <section className="space-y-4">
-          <h2 className="text-xl font-semibold text-zinc-950 dark:text-white">
+          <h2 className="text-xl font-semibold text-ink">
             What is Auto-Routing?
           </h2>
           <Text>
@@ -97,11 +38,11 @@ export default function VisitorAutoRoutingGuidePage() {
             and improves visitor experience.
           </Text>
 
-          <div className="p-4 rounded-lg bg-blue-50 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-800">
-            <h3 className="font-semibold text-blue-950 dark:text-blue-100 mb-2">
+          <div className="p-4 rounded-lg bg-primary-soft border border-primary/20">
+            <h3 className="font-semibold text-blue-950 mb-2">
               How It Works
             </h3>
-            <ol className="space-y-2 text-sm text-blue-900 dark:text-blue-200">
+            <ol className="space-y-2 text-sm text-navy-800">
               <li>1. Visitor arrives at gate and security scans their QR code</li>
               <li>2. System sends OTP to visitor's phone for verification</li>
               <li>3. After successful OTP verification, auto-routing activates</li>
@@ -116,7 +57,7 @@ export default function VisitorAutoRoutingGuidePage() {
 
         {/* Routing Priorities */}
         <section className="space-y-4">
-          <h2 className="text-xl font-semibold text-zinc-950 dark:text-white">
+          <h2 className="text-xl font-semibold text-ink">
             Auto-Routing Priorities
           </h2>
           <Text>
@@ -125,17 +66,17 @@ export default function VisitorAutoRoutingGuidePage() {
 
           <div className="space-y-4">
             {/* Priority 1: VIP/CEO */}
-            <div className="p-4 rounded-lg bg-purple-50 dark:bg-purple-950/30 border border-purple-200 dark:border-purple-800">
+            <div className="p-4 rounded-lg bg-primary-soft border border-primary/20">
               <div className="flex items-center gap-2 mb-2">
-                <h3 className="font-semibold text-purple-950 dark:text-purple-100">
+                <h3 className="font-semibold text-purple-950">
                   Priority 1: VIP/CEO Routing (Highest Priority)
                 </h3>
-                <span className="text-xs font-medium text-purple-700 dark:text-purple-300 bg-purple-100 dark:bg-purple-900/50 px-2 py-0.5 rounded">
+                <span className="text-xs font-medium text-navy-800 bg-purple-100 px-2 py-0.5 rounded">
                   DEPARTMENT-SCOPED
                 </span>
               </div>
 
-              <div className="space-y-2 text-sm text-purple-900 dark:text-purple-200">
+              <div className="space-y-2 text-sm text-navy-800">
                 <p className="font-medium">Triggered when purpose contains:</p>
                 <ul className="ml-4 space-y-1">
                   <li>• "ceo" or "chief executive"</li>
@@ -151,7 +92,7 @@ export default function VisitorAutoRoutingGuidePage() {
                   <li>4. If not found: Route to CEO's department (no specific staff)</li>
                 </ol>
 
-                <div className="mt-3 p-3 bg-purple-100 dark:bg-purple-900/30 rounded">
+                <div className="mt-3 p-3 bg-purple-100 rounded">
                   <p className="font-medium">Why Department-Scoped?</p>
                   <p className="mt-1">Large organizations may have multiple secretaries across different departments.
                   Department-scoped routing ensures CEO visitors go to the Administration secretary, not the Finance
@@ -161,12 +102,12 @@ export default function VisitorAutoRoutingGuidePage() {
             </div>
 
             {/* Priority 2: Staff-Specific */}
-            <div className="p-4 rounded-lg bg-blue-50 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-800">
-              <h3 className="font-semibold text-blue-950 dark:text-blue-100 mb-2">
+            <div className="p-4 rounded-lg bg-primary-soft border border-primary/20">
+              <h3 className="font-semibold text-blue-950 mb-2">
                 Priority 2: Staff-Specific Routing
               </h3>
 
-              <div className="space-y-2 text-sm text-blue-900 dark:text-blue-200">
+              <div className="space-y-2 text-sm text-navy-800">
                 <p className="font-medium">Triggered when:</p>
                 <ul className="ml-4 space-y-1">
                   <li>• Visitor pre-selects a specific staff member during registration</li>
@@ -183,12 +124,12 @@ export default function VisitorAutoRoutingGuidePage() {
             </div>
 
             {/* Priority 3: Keyword */}
-            <div className="p-4 rounded-lg bg-green-50 dark:bg-green-950/30 border border-green-200 dark:border-green-800">
-              <h3 className="font-semibold text-green-950 dark:text-green-100 mb-2">
+            <div className="p-4 rounded-lg bg-success-soft border border-success/20">
+              <h3 className="font-semibold text-success mb-2">
                 Priority 3: Keyword-Based Routing
               </h3>
 
-              <div className="space-y-2 text-sm text-green-900 dark:text-green-200">
+              <div className="space-y-2 text-sm text-success">
                 <p className="font-medium">Triggered when:</p>
                 <ul className="ml-4 space-y-1">
                   <li>• Priority 1 and 2 don't match</li>
@@ -235,61 +176,61 @@ export default function VisitorAutoRoutingGuidePage() {
 
         {/* Examples */}
         <section className="space-y-4">
-          <h2 className="text-xl font-semibold text-zinc-950 dark:text-white">
+          <h2 className="text-xl font-semibold text-ink">
             Real-World Examples
           </h2>
 
           <div className="space-y-3">
-            <div className="p-4 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900">
+            <div className="p-4 rounded-lg border border-line bg-surface">
               <div className="flex items-start gap-3">
-                <CheckCircleIcon className="size-5 text-purple-600 mt-0.5 flex-shrink-0" />
+                <CheckCircleIcon className="size-5 text-primary mt-0.5 flex-shrink-0" />
                 <div>
-                  <p className="font-medium text-zinc-950 dark:text-white">
+                  <p className="font-medium text-ink">
                     "Meeting with CEO"
                   </p>
-                  <p className="text-sm text-zinc-600 dark:text-zinc-400 mt-1">
+                  <p className="text-sm text-ink-muted mt-1">
                     <strong>Priority 1 VIP Routing:</strong> Routes to Administration Department → Secretary
                   </p>
                 </div>
               </div>
             </div>
 
-            <div className="p-4 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900">
+            <div className="p-4 rounded-lg border border-line bg-surface">
               <div className="flex items-start gap-3">
-                <CheckCircleIcon className="size-5 text-blue-600 mt-0.5 flex-shrink-0" />
+                <CheckCircleIcon className="size-5 text-primary mt-0.5 flex-shrink-0" />
                 <div>
-                  <p className="font-medium text-zinc-950 dark:text-white">
+                  <p className="font-medium text-ink">
                     "Interview with John Doe (HR Manager)"
                   </p>
-                  <p className="text-sm text-zinc-600 dark:text-zinc-400 mt-1">
+                  <p className="text-sm text-ink-muted mt-1">
                     <strong>Priority 2 Staff-Specific:</strong> Routes directly to John Doe in HR Department
                   </p>
                 </div>
               </div>
             </div>
 
-            <div className="p-4 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900">
+            <div className="p-4 rounded-lg border border-line bg-surface">
               <div className="flex items-start gap-3">
-                <CheckCircleIcon className="size-5 text-green-600 mt-0.5 flex-shrink-0" />
+                <CheckCircleIcon className="size-5 text-success mt-0.5 flex-shrink-0" />
                 <div>
-                  <p className="font-medium text-zinc-950 dark:text-white">
+                  <p className="font-medium text-ink">
                     "Delivery for procurement department"
                   </p>
-                  <p className="text-sm text-zinc-600 dark:text-zinc-400 mt-1">
+                  <p className="text-sm text-ink-muted mt-1">
                     <strong>Priority 3 Keyword Routing:</strong> Matches "delivery" and "procurement" → Routes to Procurement Department
                   </p>
                 </div>
               </div>
             </div>
 
-            <div className="p-4 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900">
+            <div className="p-4 rounded-lg border border-line bg-surface">
               <div className="flex items-start gap-3">
-                <CheckCircleIcon className="size-5 text-orange-600 mt-0.5 flex-shrink-0" />
+                <CheckCircleIcon className="size-5 text-primary mt-0.5 flex-shrink-0" />
                 <div>
-                  <p className="font-medium text-zinc-950 dark:text-white">
+                  <p className="font-medium text-ink">
                     "Technical support needed"
                   </p>
-                  <p className="text-sm text-zinc-600 dark:text-zinc-400 mt-1">
+                  <p className="text-sm text-ink-muted mt-1">
                     <strong>Priority 3 Keyword Routing:</strong> Matches "technical support" → Routes to IT Department
                   </p>
                 </div>
@@ -302,24 +243,24 @@ export default function VisitorAutoRoutingGuidePage() {
 
         {/* Fallback Handling */}
         <section className="space-y-4">
-          <h2 className="text-xl font-semibold text-zinc-950 dark:text-white">
+          <h2 className="text-xl font-semibold text-ink">
             Fallback Handling
           </h2>
           <Text>
             If auto-routing cannot determine an appropriate destination:
           </Text>
 
-          <div className="p-4 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800">
+          <div className="p-4 rounded-lg bg-accent-soft border border-accent/30">
             <div className="flex">
-              <ExclamationTriangleIcon className="size-5 text-amber-600 mr-3 flex-shrink-0 mt-0.5" />
+              <ExclamationTriangleIcon className="size-5 text-accent-text mr-3 flex-shrink-0 mt-0.5" />
               <div>
-                <h3 className="font-semibold text-amber-950 dark:text-amber-100">
+                <h3 className="font-semibold text-accent-text">
                   Manual Routing Required
                 </h3>
-                <div className="mt-2 space-y-2 text-sm text-amber-900 dark:text-amber-200">
+                <div className="mt-2 space-y-2 text-sm text-accent-text">
                   <p>When all three priorities fail to match:</p>
                   <ul className="ml-4 space-y-1">
-                    <li>• Visitor status remains as <code className="px-2 py-0.5 bg-amber-100 dark:bg-amber-900/50 rounded">pending_routing</code></li>
+                    <li>• Visitor status remains as <code className="px-2 py-0.5 bg-amber-100 rounded">pending_routing</code></li>
                     <li>• Reception staff receives notification</li>
                     <li>• Staff can manually assign visitor to appropriate department</li>
                     <li>• Visitor waits in reception area until routing is complete</li>
@@ -334,13 +275,13 @@ export default function VisitorAutoRoutingGuidePage() {
 
         {/* Best Practices */}
         <section className="space-y-4">
-          <h2 className="text-xl font-semibold text-zinc-950 dark:text-white">
+          <h2 className="text-xl font-semibold text-ink">
             Best Practices
           </h2>
 
           <div className="space-y-3">
-            <div className="p-4 rounded-lg bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800">
-              <h3 className="font-semibold text-zinc-950 dark:text-white mb-2">
+            <div className="p-4 rounded-lg bg-surface border border-line">
+              <h3 className="font-semibold text-ink mb-2">
                 1. Configure CEO/Secretary Roles Properly
               </h3>
               <Text className="text-sm">
@@ -349,8 +290,8 @@ export default function VisitorAutoRoutingGuidePage() {
               </Text>
             </div>
 
-            <div className="p-4 rounded-lg bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800">
-              <h3 className="font-semibold text-zinc-950 dark:text-white mb-2">
+            <div className="p-4 rounded-lg bg-surface border border-line">
+              <h3 className="font-semibold text-ink mb-2">
                 2. Use Clear Purpose Descriptions
               </h3>
               <Text className="text-sm">
@@ -359,8 +300,8 @@ export default function VisitorAutoRoutingGuidePage() {
               </Text>
             </div>
 
-            <div className="p-4 rounded-lg bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800">
-              <h3 className="font-semibold text-zinc-950 dark:text-white mb-2">
+            <div className="p-4 rounded-lg bg-surface border border-line">
+              <h3 className="font-semibold text-ink mb-2">
                 3. Keep Department Keywords Updated
               </h3>
               <Text className="text-sm">
@@ -369,8 +310,8 @@ export default function VisitorAutoRoutingGuidePage() {
               </Text>
             </div>
 
-            <div className="p-4 rounded-lg bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800">
-              <h3 className="font-semibold text-zinc-950 dark:text-white mb-2">
+            <div className="p-4 rounded-lg bg-surface border border-line">
+              <h3 className="font-semibold text-ink mb-2">
                 4. Monitor Manual Routing Cases
               </h3>
               <Text className="text-sm">
@@ -384,14 +325,15 @@ export default function VisitorAutoRoutingGuidePage() {
         <Divider className="my-10" />
 
         <div className="flex gap-4">
-          <Button onClick={() => router.push('/help')} outline>
+          <Button href="/help" outline>
             Back to Help
           </Button>
-          <Button onClick={() => router.push('/help/departments')}>
+          <Button href="/help/departments">
             Next: Department Management →
           </Button>
         </div>
       </div>
-    </ApplicationLayout>
+      )}
+    </DesktopPage>
   );
 }

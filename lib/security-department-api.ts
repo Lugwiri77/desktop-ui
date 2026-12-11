@@ -1,717 +1,280 @@
 /**
- * Security Department Manager API
- * Specialized API functions for department managers
+ * The Security department: its manager's view of guards, gates, shifts and incidents.
+ *
+ * Matches the server (graphql/queries/security_department.rs, external_security.rs).
+ * Rewritten: 14 of the 24 operations here didn't exist on the server (visitor assignment,
+ * password resets, analytics, exports, and others), so those screens could only fail.
+ * Gates and locations (bottom of the file) are shared with the locations screen.
  */
 
-import { graphql } from './graphql';
-// KNOWN INCONSISTENCY, deliberately left alone.
-//
-// This module talks to GraphQL, whose gate enum is uppercase (MAIN_GATE, SIDE_GATE, …
-// see backend/src/graphql/types/external_security.rs), but it is typed with the
-// *lowercase* GateLocation from security-api, which is what the gate UI holds in local
-// state. Call sites bridge the two with `.toUpperCase()`.
-//
-// Unifying them is the right end state and means converting the ~58 lowercase literals
-// across the gates, shifts and visitor screens. That is a change to security features
-// with no test coverage here, so it is recorded rather than attempted blind: switching
-// this import alone just moves the mismatch onto every caller.
-import { SecurityRole, GateLocation, ExternalSecurityStaff, InternalSecurityStaff } from './security-api';
+import { graphql } from './graphql'
 
-// ============================================================================
-// Types
-// ============================================================================
+// ---------- Gates ----------
+
+/** As the server sends it */
+export type GateLocation = 'MAIN_GATE' | 'SIDE_GATE' | 'STAFF_ENTRANCE' | 'VIP_ENTRANCE' | 'PARKING_ENTRANCE' | 'BACK_ENTRANCE'
+
+export const GATE_KINDS: { value: GateLocation; label: string }[] = [
+  { value: 'MAIN_GATE', label: 'Main gate' },
+  { value: 'SIDE_GATE', label: 'Side gate' },
+  { value: 'STAFF_ENTRANCE', label: 'Staff entrance' },
+  { value: 'VIP_ENTRANCE', label: 'VIP entrance' },
+  { value: 'PARKING_ENTRANCE', label: 'Parking entrance' },
+  { value: 'BACK_ENTRANCE', label: 'Back entrance' },
+]
+/** Accepts either case: some answers carry the database's lowercase name */
+export const gateLabel = (g?: string | null) =>
+  !g ? '' : GATE_KINDS.find((k) => k.value === g.toUpperCase())?.label ?? g.replace(/_/g, ' ').toLowerCase()
 
 export interface SecurityGate {
-  id: string;
-  locationId: string;
-  gateCode: string;
-  gateName: string;
-  gateType: GateLocation;
-  description?: string;
-  isActive: boolean;
-  isMonitored: boolean;
-  createdAt: string;
+  id: string
+  locationId: string
+  gateCode: string
+  gateName: string
+  gateType: GateLocation
+  description?: string
+  isActive: boolean
+  isMonitored: boolean
+  createdAt: string
 }
 
 export interface OrganizationLocation {
-  id: string;
-  locationCode: string;
-  locationName: string;
-  locationType: string;
-  addressLine1?: string;
-  city?: string;
-  country?: string;
-  phoneNumber?: string;
-  isActive: boolean;
-  createdAt: string;
+  id: string
+  locationCode: string
+  locationName: string
+  locationType: string
+  addressLine1?: string
+  city?: string
+  country?: string
+  phoneNumber?: string
+  isActive: boolean
+  createdAt: string
 }
 
-export interface SecurityDepartmentOverview {
-  internalStaffCount: number;
-  externalStaffCount: number;
-  visitorsToday: number;
-  activeIncidents: number;
-  gateCoverage: GateCoverageStatus[];
-  recentActivity: DepartmentActivity[];
-  trends: {
-    visitorsChange: number; // percentage
-    incidentsChange: number;
-    staffChange: number;
-  };
+// ---------- Overview ----------
+
+export interface SecurityOverview {
+  internalStaffCount: number
+  externalStaffCount: number
+  activeVisitorsCount: number
+  incidentsTodayCount: number
+  gatesCount: number
+  /** Share of gates with a guard on an active shift now, 0–100 */
+  coveragePercentage: number
 }
 
-export interface GateCoverageStatus {
-  gate: GateLocation;
-  gateName: string;
-  covered: boolean;
-  staffId?: string;
-  staffName?: string;
-  staffBadgeNumber?: string;
-  shiftStartTime?: string;
-  shiftEndTime?: string;
+export async function getSecurityOverview(): Promise<SecurityOverview> {
+  const data = await graphql<{ securityDepartmentOverview: SecurityOverview }>(
+    `query SecurityOverview { securityDepartmentOverview { internalStaffCount externalStaffCount activeVisitorsCount incidentsTodayCount gatesCount coveragePercentage } }`,
+  )
+  return data.securityDepartmentOverview
 }
 
-export interface DepartmentActivity {
-  id: string;
-  type: 'staff_registered' | 'shift_assigned' | 'incident_reported' | 'visitor_routed' | 'password_reset';
-  description: string;
-  timestamp: string;
-  staffId?: string;
-  staffName?: string;
-  metadata?: Record<string, any>;
+export interface VisitorStatistics {
+  currentlyInside: number
+  checkedInToday: number
+  checkedOutToday: number
+  pendingRouting: number
+  inService: number
+  completed: number
+  averageDurationMinutes: number
+  peakHour?: string | null
+  totalThisWeek: number
+  /** This week against last, in percent */
+  comparisonWithLastWeek: number
 }
 
-export interface DepartmentVisitor {
-  id: string;
-  firstName: string;
-  lastName: string;
-  phoneNumber: string;
-  idNumber: string;
-  purpose: string;
-  destination?: string;
-  departmentId?: string;
-  departmentName?: string;
-  status: 'checked_in' | 'checked_out' | 'pending' | 'served';
-  checkInTime?: string;
-  checkOutTime?: string;
-  assignedToStaffId?: string;
-  assignedToStaffName?: string;
-  gateLocation?: GateLocation;
-  profilePicUrl?: string;
+export async function getVisitorStatistics(): Promise<VisitorStatistics> {
+  const data = await graphql<{ visitorStatistics: VisitorStatistics }>(
+    `query SecurityVisitorStatistics { visitorStatistics { currentlyInside checkedInToday checkedOutToday pendingRouting inService completed averageDurationMinutes peakHour totalThisWeek comparisonWithLastWeek } }`,
+  )
+  return data.visitorStatistics
 }
+
+// ---------- People ----------
+
+/** Employees in the Security department */
+export interface InternalSecurityStaff {
+  id: string
+  fullName: string
+  email: string
+  role: string
+  department: string
+  isActive: boolean
+}
+
+export async function getInternalSecurityStaff(): Promise<InternalSecurityStaff[]> {
+  const data = await graphql<{ securityDepartmentInternalStaff: InternalSecurityStaff[] }>(
+    `query InternalSecurityStaff { securityDepartmentInternalStaff { id fullName email role department isActive } }`,
+  )
+  return data.securityDepartmentInternalStaff
+}
+
+export type SecurityRole = 'SECURITY_MANAGER' | 'TEAM_LEAD' | 'SECURITY_GUARD'
+export const ROLE_LABEL: Record<SecurityRole, string> = {
+  SECURITY_MANAGER: 'Security manager',
+  TEAM_LEAD: 'Team lead',
+  SECURITY_GUARD: 'Guard',
+}
+
+/** A guard from a security company, or hired directly */
+export interface ExternalSecurityStaff {
+  id: string
+  firstName: string
+  lastName: string
+  workEmail: string
+  phoneNumber?: string | null
+  idNumber?: string | null
+  badgeNumber?: string | null
+  /** Display name from the server: "Security Guard", "Team Lead", "Security Manager" */
+  securityRole: string
+  /** Display name, e.g. "Main Gate" */
+  assignedGate?: string | null
+  isActive: boolean
+}
+
+export const roleFromLabel = (label: string): SecurityRole =>
+  /manager/i.test(label) ? 'SECURITY_MANAGER' : /lead/i.test(label) ? 'TEAM_LEAD' : 'SECURITY_GUARD'
+
+export async function getExternalSecurityStaff(): Promise<ExternalSecurityStaff[]> {
+  const data = await graphql<{ securityDepartmentExternalStaff: ExternalSecurityStaff[] }>(
+    `query ExternalSecurityStaff { securityDepartmentExternalStaff { id firstName lastName workEmail phoneNumber idNumber badgeNumber securityRole assignedGate isActive } }`,
+  )
+  return data.securityDepartmentExternalStaff
+}
+
+export interface RegisterGuardInput {
+  firstName: string
+  lastName: string
+  phoneNumber: string
+  idNumber: string
+  workEmail: string
+  personalEmail?: string
+  username: string
+  password: string
+  role: 'SECURITY_GUARD' | 'TEAM_LEAD'
+  badgeNumber: string
+  assignedGate?: GateLocation
+}
+
+/** Gives the guard a sign-in for the gate app. Security department manager only. */
+export async function registerGuard(input: RegisterGuardInput): Promise<{ id: string }> {
+  const data = await graphql<{ registerSecurityStaff: { id: string } }>(
+    `mutation RegisterGuard($input: RegisterSecurityStaffInput!) { registerSecurityStaff(input: $input) { id } }`,
+    { input },
+  )
+  return data.registerSecurityStaff
+}
+
+/** Change a guard's role or phone, or stop / restore their access */
+export async function updateGuard(staffId: string, change: { role?: SecurityRole; phoneNumber?: string; isActive?: boolean }): Promise<void> {
+  await graphql(
+    `mutation UpdateGuard($staffId: ID!, $role: SecurityStaffRole, $phoneNumber: String, $isActive: Boolean) {
+      updateSecurityStaff(staffId: $staffId, role: $role, phoneNumber: $phoneNumber, isActive: $isActive) { id }
+    }`,
+    { staffId, ...change },
+  )
+}
+
+/** Set a new password for a guard who forgot theirs; signs them out of the gate app everywhere */
+export async function resetGuardPassword(staffId: string, newPassword: string): Promise<void> {
+  await graphql(
+    `mutation ResetGuardPassword($staffId: ID!, $newPassword: String!) { resetSecurityStaffPassword(staffId: $staffId, newPassword: $newPassword) }`,
+    { staffId, newPassword },
+  )
+}
+
+// ---------- Shifts ----------
+
+export type ShiftStatus = 'SCHEDULED' | 'ACTIVE' | 'COMPLETED' | 'MISSED' | 'CANCELLED'
+
+export interface Shift {
+  id: string
+  staffId: string
+  gateLocation: GateLocation
+  shiftStart: string
+  shiftEnd: string
+  actualCheckIn?: string | null
+  actualCheckOut?: string | null
+  status: ShiftStatus
+  isLateCheckIn: boolean
+  notes?: string | null
+}
+
+/** Dates are YYYY-MM-DD */
+export async function getShifts(params: { status?: ShiftStatus; startDate?: string; endDate?: string; limit?: number } = {}): Promise<Shift[]> {
+  const data = await graphql<{ getShiftAssignments: Shift[] }>(
+    `query SecurityShifts($status: ShiftStatus, $startDate: NaiveDate, $endDate: NaiveDate, $limit: Int) {
+      getShiftAssignments(status: $status, startDate: $startDate, endDate: $endDate, limit: $limit) {
+        id staffId gateLocation shiftStart shiftEnd actualCheckIn actualCheckOut status isLateCheckIn notes
+      }
+    }`,
+    { limit: 100, ...params },
+  )
+  return data.getShiftAssignments
+}
+
+/** Put a guard on a gate. Times are ISO; a shift may run past midnight. */
+export async function createShift(input: { staffId: string; gateLocation: GateLocation; shiftStart: string; shiftEnd: string; requiresHandover: boolean; notes?: string }): Promise<void> {
+  await graphql(
+    `mutation CreateShift($input: CreateShiftAssignmentInput!) { createShiftAssignment(input: $input) { id } }`,
+    { input },
+  )
+}
+
+/** Only a shift that hasn't started; the reason is kept in its notes */
+export async function cancelShift(shiftId: string, reason: string): Promise<void> {
+  await graphql(
+    `mutation CancelShift($shiftId: ID!, $reason: String!) { cancelShiftAssignment(shiftId: $shiftId, cancellationReason: $reason) { id } }`,
+    { shiftId, reason },
+  )
+}
+
+// ---------- Incidents ----------
+
+export type IncidentSeverity = 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL'
 
 export interface SecurityIncident {
-  id: string;
-  title: string;
-  description: string;
-  severity: 'low' | 'medium' | 'high' | 'critical';
-  status: 'open' | 'investigating' | 'resolved' | 'closed';
-  gateLocation?: GateLocation;
-  reportedBy: string;
-  reportedByName: string;
-  reportedAt: string;
-  resolvedAt?: string;
-  resolutionNotes?: string;
-  attachments?: string[];
+  id: string
+  incidentType: string
+  severity: IncidentSeverity
+  description: string
+  location: string
+  reportedByStaffId: string
+  incidentTime: string
+  resolved: boolean
+  resolvedAt?: string | null
+  resolvedByStaffId?: string | null
+  resolutionNotes?: string | null
+  alertSent: boolean
 }
 
-export interface RegisterExternalStaffWithPasswordInput {
-  firstName: string;
-  lastName: string;
-  workEmail: string;
-  phoneNumber: string;
-  idNumber: string;
-  password: string; // Non-resetable password created by department manager
-  personalEmail?: string;
-  securityRole: SecurityRole;
-  assignedGate?: GateLocation;
-  badgeNumber?: string;
-  securityCompanyId?: string;
-  reportsTo?: string;
-  profilePicUrl?: string;
-  userPhotoUrl?: string;
-  videoUrl?: string;
-}
-
-export interface ResetExternalStaffPasswordInput {
-  staffId: string;
-  newPassword: string;
-  resetReason?: string;
-}
-
-// ============================================================================
-// Department Overview Queries
-// ============================================================================
-
-export async function getSecurityDepartmentOverview(): Promise<SecurityDepartmentOverview> {
-  const query = `
-    query GetSecurityDepartmentOverview {
-      securityDepartmentOverview {
-        internalStaffCount
-        externalStaffCount
-        visitorsToday
-        activeIncidents
-        gateCoverage {
-          gate
-          gateName
-          covered
-          staffId
-          staffName
-          staffBadgeNumber
-          shiftStartTime
-          shiftEndTime
-        }
-        recentActivity {
-          id
-          type
-          description
-          timestamp
-          staffId
-          staffName
-          metadata
-        }
-        trends {
-          visitorsChange
-          incidentsChange
-          staffChange
-        }
+/** Dates are YYYY-MM-DD */
+export async function getIncidents(params: { severity?: IncidentSeverity; resolved?: boolean; startDate?: string; endDate?: string } = {}): Promise<SecurityIncident[]> {
+  const data = await graphql<{ getIncidents: SecurityIncident[] }>(
+    `query SecurityIncidents($severity: IncidentSeverity, $resolved: Boolean, $startDate: NaiveDate, $endDate: NaiveDate, $limit: Int) {
+      getIncidents(severity: $severity, resolved: $resolved, startDate: $startDate, endDate: $endDate, limit: $limit) {
+        id incidentType severity description location reportedByStaffId incidentTime resolved resolvedAt resolvedByStaffId resolutionNotes alertSent
       }
-    }
-  `;
-
-  const data = await graphql<{ securityDepartmentOverview: SecurityDepartmentOverview }>(query);
-  return data.securityDepartmentOverview;
+    }`,
+    { limit: 100, ...params },
+  )
+  return data.getIncidents
 }
 
-// ============================================================================
-// Department Staff Queries
-// ============================================================================
-
-export async function getDepartmentInternalStaff(filters?: {
-  role?: SecurityRole;
-  searchQuery?: string;
-}): Promise<InternalSecurityStaff[]> {
-  const query = `
-    query GetDepartmentInternalStaff($filters: DepartmentStaffFilters) {
-      departmentInternalStaff(filters: $filters) {
-        id
-        firstName
-        lastName
-        workEmail
-        phoneNumber
-        securityRole
-        permissions
-        department
-        badgeNumber
-        assignedGate
-        profilePicUrl
-        isActive
-        createdAt
-        lastActive
-        shiftsWorked
-        incidentsReported
-      }
-    }
-  `;
-
-  const data = await graphql<{ departmentInternalStaff: InternalSecurityStaff[] }>(query, { filters });
-  return data.departmentInternalStaff;
+export async function resolveIncident(incidentId: string, resolutionNotes: string): Promise<void> {
+  await graphql(
+    `mutation ResolveSecurityIncident($incidentId: ID!, $resolutionNotes: String!) { resolveIncident(incidentId: $incidentId, resolutionNotes: $resolutionNotes) { id } }`,
+    { incidentId, resolutionNotes },
+  )
 }
 
-export async function getDepartmentExternalStaff(filters?: {
-  role?: SecurityRole;
-  gate?: GateLocation;
-  companyId?: string;
-  status?: 'active' | 'inactive' | 'suspended';
-  searchQuery?: string;
-}): Promise<ExternalSecurityStaff[]> {
-  const query = `
-    query GetSecurityDepartmentExternalStaff {
-      securityDepartmentExternalStaff {
-        id
-        firstName
-        lastName
-        workEmail
-        phoneNumber
-        idNumber
-        badgeNumber
-        securityRole
-        assignedGate
-        isActive
-        organizationId
-        organizationType
-      }
-    }
-  `;
-
-  const data = await graphql<{ securityDepartmentExternalStaff: ExternalSecurityStaff[] }>(query);
-  return data.securityDepartmentExternalStaff;
+/** Critical incidents alert the security managers at once */
+export async function reportIncident(input: { incidentType: string; severity: IncidentSeverity; description: string; location: string; incidentTime?: string }): Promise<void> {
+  await graphql(`mutation ReportSecurityIncident($input: ReportIncidentInput!) { reportIncident(input: $input) { id } }`, { input })
 }
 
-// ============================================================================
-// Department Visitors
-// ============================================================================
-
-export async function getDepartmentVisitors(filters: {
-  startDate?: string;
-  endDate?: string;
-  status?: 'checked_in' | 'checked_out' | 'pending' | 'served';
-  gate?: GateLocation;
-  searchQuery?: string;
-}): Promise<DepartmentVisitor[]> {
-  const query = `
-    query GetDepartmentVisitors($filters: DepartmentVisitorFilters!) {
-      departmentVisitors(filters: $filters) {
-        id
-        firstName
-        lastName
-        phoneNumber
-        idNumber
-        purpose
-        destination
-        departmentId
-        departmentName
-        status
-        checkInTime
-        checkOutTime
-        assignedToStaffId
-        assignedToStaffName
-        gateLocation
-        profilePicUrl
-      }
-    }
-  `;
-
-  const data = await graphql<{ departmentVisitors: DepartmentVisitor[] }>(query, { filters });
-  return data.departmentVisitors;
-}
-
-export async function assignVisitorToStaff(input: {
-  visitorId: string;
-  staffId: string;
-}): Promise<{ success: boolean; message: string }> {
-  const mutation = `
-    mutation AssignVisitorToStaff($input: AssignVisitorInput!) {
-      assignVisitorToStaff(input: $input) {
-        success
-        message
-      }
-    }
-  `;
-
-  const data = await graphql<{ assignVisitorToStaff: { success: boolean; message: string } }>(
-    mutation,
-    { input }
-  );
-  return data.assignVisitorToStaff;
-}
-
-export async function markVisitorServed(
-  visitorId: string,
-  notes?: string
-): Promise<{ success: boolean; message: string }> {
-  const mutation = `
-    mutation MarkVisitorServed($visitorId: String!, $notes: String) {
-      markVisitorServed(visitorId: $visitorId, notes: $notes) {
-        success
-        message
-      }
-    }
-  `;
-
-  const data = await graphql<{ markVisitorServed: { success: boolean; message: string } }>(
-    mutation,
-    { visitorId, notes }
-  );
-  return data.markVisitorServed;
-}
-
-// ============================================================================
-// Incidents
-// ============================================================================
-
-export async function getSecurityIncidents(filters?: {
-  severity?: 'low' | 'medium' | 'high' | 'critical';
-  status?: 'open' | 'investigating' | 'resolved' | 'closed';
-  gate?: GateLocation;
-  startDate?: string;
-  endDate?: string;
-}): Promise<SecurityIncident[]> {
-  const query = `
-    query GetSecurityIncidents($filters: SecurityIncidentFilters) {
-      securityIncidents(filters: $filters) {
-        id
-        title
-        description
-        severity
-        status
-        gateLocation
-        reportedBy
-        reportedByName
-        reportedAt
-        resolvedAt
-        resolutionNotes
-        attachments
-      }
-    }
-  `;
-
-  const data = await graphql<{ securityIncidents: SecurityIncident[] }>(query, { filters });
-  return data.securityIncidents;
-}
-
-export async function resolveIncident(input: {
-  incidentId: string;
-  resolutionNotes: string;
-}): Promise<{ success: boolean; message: string }> {
-  const mutation = `
-    mutation ResolveIncident($input: ResolveIncidentInput!) {
-      resolveIncident(input: $input) {
-        success
-        message
-      }
-    }
-  `;
-
-  const data = await graphql<{ resolveIncident: { success: boolean; message: string } }>(
-    mutation,
-    { input }
-  );
-  return data.resolveIncident;
-}
-
-// ============================================================================
-// Password Management (Department Manager Only)
-// ============================================================================
-
-/**
- * Register external staff with non-resetable password
- * CRITICAL: Password created by department manager cannot be reset by staff member
- */
-export async function registerExternalStaffByDepartmentManager(
-  input: RegisterExternalStaffWithPasswordInput
-): Promise<{ success: boolean; message: string; staffId?: string }> {
-  const mutation = `
-    mutation RegisterExternalStaffWithPassword($input: RegisterExternalStaffWithPasswordInput!) {
-      registerExternalStaffWithPassword(input: $input) {
-        success
-        message
-        staffId
-      }
-    }
-  `;
-
-  const data = await graphql<{
-    registerExternalStaffWithPassword: { success: boolean; message: string; staffId?: string };
-  }>(mutation, { input });
-  return data.registerExternalStaffWithPassword;
-}
-
-/**
- * Reset password for external staff (department manager or admin only)
- * External staff cannot reset their own passwords
- */
-export async function resetExternalStaffPassword(
-  input: ResetExternalStaffPasswordInput
-): Promise<{ success: boolean; message: string }> {
-  const mutation = `
-    mutation ResetExternalStaffPassword($input: ResetExternalStaffPasswordInput!) {
-      resetExternalStaffPassword(input: $input) {
-        success
-        message
-      }
-    }
-  `;
-
-  const data = await graphql<{
-    resetExternalStaffPassword: { success: boolean; message: string };
-  }>(mutation, { input });
-  return data.resetExternalStaffPassword;
-}
-
-// ============================================================================
-// Shift Management
-// ============================================================================
-
-export interface ShiftAssignment {
-  id: string;
-  staffId: string;
-  companyId: string;
-  gateLocation: GateLocation;
-  shiftStart: string;
-  shiftEnd: string;
-  actualCheckIn?: string;
-  actualCheckOut?: string;
-  status: 'SCHEDULED' | 'ACTIVE' | 'COMPLETED' | 'MISSED' | 'CANCELLED';
-  requiresHandover: boolean;
-  handoverCompleted: boolean;
-  notes?: string;
-  organizationId: string;
-  organizationType: string;
-  createdAt: string;
-  updatedAt: string;
-}
-
-export async function getShiftAssignments(params?: {
-  staffId?: string;
-  gateLocation?: GateLocation;
-  status?: 'SCHEDULED' | 'ACTIVE' | 'COMPLETED' | 'MISSED' | 'CANCELLED';
-  startDate?: string;
-  endDate?: string;
-  limit?: number;
-  offset?: number;
-}): Promise<ShiftAssignment[]> {
-  const query = `
-    query GetShiftAssignments(
-      $staffId: ID
-      $gateLocation: GateLocation
-      $status: ShiftStatus
-      $startDate: NaiveDate
-      $endDate: NaiveDate
-      $limit: Int
-      $offset: Int
-    ) {
-      getShiftAssignments(
-        staffId: $staffId
-        gateLocation: $gateLocation
-        status: $status
-        startDate: $startDate
-        endDate: $endDate
-        limit: $limit
-        offset: $offset
-      ) {
-        id
-        staffId
-        companyId
-        gateLocation
-        shiftStart
-        shiftEnd
-        actualCheckIn
-        actualCheckOut
-        status
-        requiresHandover
-        handoverCompleted
-        notes
-        organizationId
-        organizationType
-        createdAt
-        updatedAt
-      }
-    }
-  `;
-
-  const data = await graphql<{ getShiftAssignments: ShiftAssignment[] }>(query, params || {});
-  return data.getShiftAssignments;
-}
-
-// ============================================================================
-// Gate Assignment
-// ============================================================================
-
-export async function assignGateToExternalStaff(input: {
-  staffId: string;
-  gateLocation: GateLocation;
-}): Promise<{ success: boolean; message: string }> {
-  const mutation = `
-    mutation AssignGateToExternalStaff($input: AssignGateInput!) {
-      assignGateToExternalStaff(input: $input) {
-        success
-        message
-      }
-    }
-  `;
-
-  const data = await graphql<{
-    assignGateToExternalStaff: { success: boolean; message: string };
-  }>(mutation, { input });
-  return data.assignGateToExternalStaff;
-}
-
-// ============================================================================
-// Staff Status Management
-// ============================================================================
-
-export async function deactivateExternalStaff(
-  staffId: string,
-  reason?: string
-): Promise<{ success: boolean; message: string }> {
-  const mutation = `
-    mutation DeactivateExternalStaff($staffId: String!, $reason: String) {
-      deactivateExternalStaff(staffId: $staffId, reason: $reason) {
-        success
-        message
-      }
-    }
-  `;
-
-  const data = await graphql<{
-    deactivateExternalStaff: { success: boolean; message: string };
-  }>(mutation, { staffId, reason });
-  return data.deactivateExternalStaff;
-}
-
-export async function reactivateExternalStaff(
-  staffId: string
-): Promise<{ success: boolean; message: string }> {
-  const mutation = `
-    mutation ReactivateExternalStaff($staffId: String!) {
-      reactivateExternalStaff(staffId: $staffId) {
-        success
-        message
-      }
-    }
-  `;
-
-  const data = await graphql<{
-    reactivateExternalStaff: { success: boolean; message: string };
-  }>(mutation, { staffId });
-  return data.reactivateExternalStaff;
-}
-
-// ============================================================================
-// Reports & Analytics
-// ============================================================================
-
-export interface DepartmentAnalytics {
-  period: 'day' | 'week' | 'month' | 'year';
-  visitorStats: {
-    total: number;
-    checkIns: number;
-    checkOuts: number;
-    averageDuration: number;
-    peakHours: Array<{ hour: number; count: number }>;
-  };
-  staffPerformance: {
-    shiftsCompleted: number;
-    shiftsScheduled: number;
-    onTimeRate: number;
-    incidentsReported: number;
-  };
-  gateCoverage: {
-    totalShifts: number;
-    coveredShifts: number;
-    gapsDetected: number;
-    coverageRate: number;
-  };
-  incidentAnalysis: {
-    total: number;
-    bySecurityIncidentverity: Record<string, number>;
-    averageResolutionTime: number;
-    resolvedCount: number;
-  };
-}
-
-export async function getDepartmentAnalytics(
-  period: 'day' | 'week' | 'month' | 'year',
-  startDate?: string,
-  endDate?: string
-): Promise<DepartmentAnalytics> {
-  const query = `
-    query GetDepartmentAnalytics($period: String!, $startDate: String, $endDate: String) {
-      departmentAnalytics(period: $period, startDate: $startDate, endDate: $endDate) {
-        period
-        visitorStats {
-          total
-          checkIns
-          checkOuts
-          averageDuration
-          peakHours {
-            hour
-            count
-          }
-        }
-        staffPerformance {
-          shiftsCompleted
-          shiftsScheduled
-          onTimeRate
-          incidentsReported
-        }
-        gateCoverage {
-          totalShifts
-          coveredShifts
-          gapsDetected
-          coverageRate
-        }
-        incidentAnalysis {
-          total
-          bySeverity
-          averageResolutionTime
-          resolvedCount
-        }
-      }
-    }
-  `;
-
-  const data = await graphql<{ departmentAnalytics: DepartmentAnalytics }>(
-    query,
-    { period, startDate, endDate }
-  );
-  return data.departmentAnalytics;
-}
-
-export async function exportDepartmentReport(input: {
-  reportType: 'visitors' | 'staff_performance' | 'gate_coverage' | 'incidents';
-  format: 'pdf' | 'csv' | 'excel';
-  startDate: string;
-  endDate: string;
-}): Promise<{ success: boolean; downloadUrl?: string; message: string }> {
-  const mutation = `
-    mutation ExportDepartmentReport($input: ExportReportInput!) {
-      exportDepartmentReport(input: $input) {
-        success
-        downloadUrl
-        message
-      }
-    }
-  `;
-
-  const data = await graphql<{
-    exportDepartmentReport: { success: boolean; downloadUrl?: string; message: string };
-  }>(mutation, { input });
-  return data.exportDepartmentReport;
-}
-
-// ============================================================================
-// Utility Functions
-// ============================================================================
-
-export function formatGateLocation(gate: GateLocation): string {
-  return gate.split('_').map(word => word.charAt(0).toUpperCase() + word.slice(1)).join(' ');
-}
-
-export function getIncidentSeverityColor(severity: string): string {
-  const colors: Record<string, string> = {
-    low: 'blue',
-    medium: 'yellow',
-    high: 'orange',
-    critical: 'red',
-  };
-  return colors[severity] || 'zinc';
-}
-
-export function getIncidentStatusColor(status: string): string {
-  const colors: Record<string, string> = {
-    open: 'red',
-    investigating: 'yellow',
-    resolved: 'green',
-    closed: 'zinc',
-  };
-  return colors[status] || 'zinc';
-}
-
-export function getVisitorStatusColor(status: string): string {
-  const colors: Record<string, string> = {
-    checked_in: 'green',
-    checked_out: 'zinc',
-    pending: 'yellow',
-    served: 'blue',
-  };
-  return colors[status] || 'zinc';
-}
-
-// ============================================================================
-// Gate Management Functions
-// ============================================================================
+// ---------- Gates and locations (shared with /locations) ----------
 
 /**
  * Fetch all gates for the organization

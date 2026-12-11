@@ -1,5 +1,3 @@
-'use client';
-
 import { useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import { X, AlertTriangle, Check } from 'lucide-react';
@@ -92,29 +90,29 @@ export default function ReportIncidentModal({
   if (!isOpen) return null;
 
   const severityColors = {
-    low: 'bg-blue-500/10 border-blue-500/50 text-blue-400',
-    medium: 'bg-yellow-500/10 border-yellow-500/50 text-yellow-400',
-    high: 'bg-orange-500/10 border-orange-500/50 text-orange-400',
-    critical: 'bg-red-500/10 border-red-500/50 text-red-400',
+    low: 'bg-primary-soft border-primary/40 text-primary',
+    medium: 'bg-accent-soft border-accent/40 text-accent-text',
+    high: 'bg-accent-soft border-accent/40 text-accent-text',
+    critical: 'bg-danger-soft border-danger/40 text-danger',
   };
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm">
-      <div className="w-full max-w-2xl rounded-xl border border-white/10 bg-zinc-900 p-6 shadow-2xl">
+      <div className="w-full max-w-2xl rounded-xl border border-line bg-surface p-6 shadow-2xl">
         {/* Header */}
         <div className="mb-6 flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <div className="rounded-lg bg-red-500/10 p-2">
-              <AlertTriangle className="h-6 w-6 text-red-400" />
+            <div className="rounded-lg bg-danger-soft p-2">
+              <AlertTriangle className="h-6 w-6 text-danger" />
             </div>
             <div>
-              <h2 className="text-xl font-semibold text-white">Report Security Incident</h2>
-              <p className="text-sm text-zinc-400">Document security concerns or incidents</p>
+              <h2 className="text-xl font-semibold text-ink">Report Security Incident</h2>
+              <p className="text-sm text-ink-muted">Document security concerns or incidents</p>
             </div>
           </div>
           <button
             onClick={onClose}
-            className="rounded-lg p-2 text-zinc-400 transition-colors hover:bg-white/5 hover:text-white"
+            className="rounded-lg p-2 text-ink-muted transition-colors hover:bg-line-soft hover:text-ink"
           >
             <X className="h-5 w-5" />
           </button>
@@ -122,12 +120,12 @@ export default function ReportIncidentModal({
 
         {/* Success Message */}
         {showSuccess && (
-          <div className="mb-4 rounded-lg border border-green-500/50 bg-green-500/10 p-4">
+          <div className="mb-4 rounded-lg border border-success/40 bg-success-soft p-4">
             <div className="flex items-center gap-3">
-              <Check className="h-5 w-5 text-green-400" />
+              <Check className="h-5 w-5 text-success" />
               <div>
-                <p className="font-medium text-green-400">Incident Reported Successfully</p>
-                <p className="text-sm text-green-300">
+                <p className="font-medium text-success">Incident Reported Successfully</p>
+                <p className="text-sm text-success">
                   {severity === 'critical' && 'Security managers have been alerted.'}
                 </p>
               </div>
@@ -137,8 +135,8 @@ export default function ReportIncidentModal({
 
         {/* Error Message */}
         {reportMutation.error && (
-          <div className="mb-4 rounded-lg border border-red-500/50 bg-red-500/10 p-4">
-            <p className="text-sm text-red-400">
+          <div className="mb-4 rounded-lg border border-danger/40 bg-danger-soft p-4">
+            <p className="text-sm text-danger">
               {reportMutation.error instanceof Error
                 ? reportMutation.error.message
                 : 'Failed to report incident'}
@@ -150,23 +148,23 @@ export default function ReportIncidentModal({
         <form onSubmit={handleSubmit} className="space-y-4">
           {/* Incident Type */}
           <div>
-            <label className="mb-2 block text-sm font-medium text-white">
-              Incident Type <span className="text-red-400">*</span>
+            <label className="mb-2 block text-sm font-medium text-ink">
+              Incident Type <span className="text-danger">*</span>
             </label>
             <input
               type="text"
               value={incidentType}
               onChange={(e) => setIncidentType(e.target.value)}
               placeholder="e.g., Suspicious Activity, Unauthorized Entry, Safety Hazard"
-              className="w-full rounded-lg border border-white/10 bg-white/5 px-4 py-3 text-white placeholder-zinc-500 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+              className="w-full rounded-lg border border-line bg-canvas px-4 py-3 text-ink placeholder:text-ink-faint focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
               required
             />
           </div>
 
           {/* Severity */}
           <div>
-            <label className="mb-2 block text-sm font-medium text-white">
-              Severity <span className="text-red-400">*</span>
+            <label className="mb-2 block text-sm font-medium text-ink">
+              Severity <span className="text-danger">*</span>
             </label>
             <div className="grid grid-cols-4 gap-2">
               {(['low', 'medium', 'high', 'critical'] as IncidentSeverity[]).map((level) => (
@@ -177,7 +175,7 @@ export default function ReportIncidentModal({
                   className={`rounded-lg border px-4 py-3 text-sm font-medium transition-all ${
                     severity === level
                       ? severityColors[level]
-                      : 'border-white/10 bg-white/5 text-zinc-400 hover:bg-white/10'
+                      : 'border-line bg-canvas text-ink-muted hover:bg-line-soft'
                   }`}
                 >
                   {level.charAt(0).toUpperCase() + level.slice(1)}
@@ -185,7 +183,7 @@ export default function ReportIncidentModal({
               ))}
             </div>
             {severity === 'critical' && (
-              <p className="mt-2 text-xs text-red-400">
+              <p className="mt-2 text-xs text-danger">
                 Critical incidents will automatically alert security managers
               </p>
             )}
@@ -193,30 +191,30 @@ export default function ReportIncidentModal({
 
           {/* Location */}
           <div>
-            <label className="mb-2 block text-sm font-medium text-white">
-              Location <span className="text-red-400">*</span>
+            <label className="mb-2 block text-sm font-medium text-ink">
+              Location <span className="text-danger">*</span>
             </label>
             <input
               type="text"
               value={location}
               onChange={(e) => setLocation(e.target.value)}
               placeholder="e.g., Main Gate, Parking Area, Building A"
-              className="w-full rounded-lg border border-white/10 bg-white/5 px-4 py-3 text-white placeholder-zinc-500 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+              className="w-full rounded-lg border border-line bg-canvas px-4 py-3 text-ink placeholder:text-ink-faint focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
               required
             />
           </div>
 
           {/* Description */}
           <div>
-            <label className="mb-2 block text-sm font-medium text-white">
-              Description <span className="text-red-400">*</span>
+            <label className="mb-2 block text-sm font-medium text-ink">
+              Description <span className="text-danger">*</span>
             </label>
             <textarea
               value={description}
               onChange={(e) => setDescription(e.target.value)}
               placeholder="Provide detailed information about the incident..."
               rows={4}
-              className="w-full rounded-lg border border-white/10 bg-white/5 px-4 py-3 text-white placeholder-zinc-500 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+              className="w-full rounded-lg border border-line bg-canvas px-4 py-3 text-ink placeholder:text-ink-faint focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
               required
             />
           </div>
@@ -226,7 +224,7 @@ export default function ReportIncidentModal({
             <button
               type="button"
               onClick={onClose}
-              className="flex-1 rounded-lg border border-white/10 bg-white/5 px-6 py-3 font-medium text-white transition-colors hover:bg-white/10"
+              className="flex-1 rounded-lg border border-line bg-canvas px-6 py-3 font-medium text-ink transition-colors hover:bg-line-soft"
               disabled={reportMutation.isPending}
             >
               Cancel
@@ -234,7 +232,7 @@ export default function ReportIncidentModal({
             <button
               type="submit"
               disabled={reportMutation.isPending || !incidentType || !description || !location}
-              className="flex-1 rounded-lg bg-red-600 px-6 py-3 font-medium text-white transition-colors hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-50"
+              className="flex-1 rounded-lg bg-danger px-6 py-3 font-medium text-white transition-colors hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
             >
               {reportMutation.isPending ? 'Reporting...' : 'Report Incident'}
             </button>

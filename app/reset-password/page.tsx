@@ -33,7 +33,7 @@ function ResetPasswordForm() {
     setLoading(true)
     setError('')
     try {
-      const response = await post<{ status: string; message?: string }>('/auth/staff/reset-password', { token, new_password: password })
+      const response = await post<{ status: string; message?: string }>('/auth/password/reset', { token, new_password: password }, { skipAuth: true, skipRefresh: true })
       if (response.status === 'success') {
         setDone(true)
         setTimeout(() => router.push('/login'), 2000)

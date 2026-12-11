@@ -1,5 +1,3 @@
-'use client';
-
 /**
  * Every visit request the signed-in member of staff may look back on.
  *

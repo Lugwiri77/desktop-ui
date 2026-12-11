@@ -1,496 +1,263 @@
-'use client';
+'use client'
 
-import { useState, useEffect } from 'react';
-import { useRouter } from 'next/navigation';
-import { ApplicationLayout } from '@/app/components/application-layout';
-import { createLayoutUserInfo } from '@/lib/layout-utils';
-import { Heading } from '@/app/components/heading';
-import { Text } from '@/app/components/text';
-import { Button } from '@/app/components/button';
-import { Badge } from '@/app/components/badge';
-import { Link } from '@/app/components/link';
-import { isAuthenticated, logout } from '@/lib/api';
-import { loadUserInfo, type UserInfo } from '@/lib/roles';
-import { formatCurrency, formatDate } from '@/lib/formatting-utils';
-import {
-  HeartIcon,
-  HandRaisedIcon,
-  BuildingLibraryIcon,
-  GlobeAltIcon,
-  SparklesIcon,
-  ChartBarIcon,
-  QrCodeIcon,
-  DocumentChartBarIcon,
-  UsersIcon,
-} from '@heroicons/react/20/solid';
+/**
+ * Giving: what members gave, by fund and by day, and the gifts themselves.
+ *
+ * Every figure is money that arrived in the organisation's wallet: members give from
+ * theirs in the Kastaem app. An anonymous gift counts in every total but never shows who
+ * gave it. (This page used to be a "coming soon" placeholder.)
+ */
 
-interface GivingStatistics {
-  totalCollected: number;
-  totalThisMonth: number;
-  totalMembers: number;
-  averageGiving: number;
-  currency: string;
+import { useState } from 'react'
+import Link from 'next/link'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { HeartIcon } from '@heroicons/react/24/outline'
+import { formatKes, getGifts, getGivingFunds, getGivingSummary, GivingSummary, setUpGiving } from '@/lib/church-giving-api'
+import { Button } from '../components/button'
+import { DesktopPage } from '../components/desktop-page'
+import { EmptyState, LoadingRows, Notice, PageHeader, Panel, StatGrid, Tabs } from '../components/kastaem-kit'
+import { Select } from '../components/select'
+import { message } from '../payments/payments-ui'
+import { canManageGiving, giftTime, Period, periodRange, PERIODS } from './giving-ui'
+
+const PAGE = 50
+
+export default function GivingPage() {
+    return (
+        <DesktopPage allow={canManageGiving} elsewhere="/payments">
+            {() => <Giving />}
+        </DesktopPage>
+    )
 }
 
-interface OfferingTypeStats {
-  type: string;
-  label: string;
-  icon: string;
-  amount: number;
-  contributorCount: number;
-  color: string;
-}
+function Giving() {
+    const qc = useQueryClient()
+    const { data: funds, isLoading: fundsLoading, error: fundsError } = useQuery({ queryKey: ['givingFunds'], queryFn: getGivingFunds })
+    const setUp = useMutation({
+        mutationFn: setUpGiving,
+        onSuccess: (f) => qc.setQueryData(['givingFunds'], f),
+    })
 
-interface RecentContribution {
-  id: string;
-  donorName: string;
-  amount: number;
-  currency: string;
-  offeringType: string;
-  date: string;
-  isAnonymous: boolean;
-}
+    if (fundsLoading) return <LoadingRows />
 
-export default function ChurchGivingPage() {
-  const router = useRouter();
-  const [userInfo, setUserInfo] = useState<UserInfo | null>(null);
-  const [statistics, setStatistics] = useState<GivingStatistics | null>(null);
-  const [offeringStats, setOfferingStats] = useState<OfferingTypeStats[]>([]);
-  const [recentContributions, setRecentContributions] = useState<RecentContribution[]>([]);
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    if (!isAuthenticated()) {
-      router.push('/login');
-      return;
-    }
-
-    const info = loadUserInfo();
-    if (!info) {
-      router.push('/login');
-      return;
-    }
-
-    // Check if organization is a church/religious institution
-    const isChurch =
-      info.organizationType?.toLowerCase().includes('church') ||
-      info.organizationType?.toLowerCase().includes('religious');
-    if (!isChurch) {
-      router.push('/payments');
-      return;
-    }
-
-    setUserInfo(info);
-    loadGivingData();
-  }, [router]);
-
-  const loadGivingData = async () => {
-    setLoading(true);
-    try {
-      // TODO: Implement GraphQL queries for church giving data
-      // Mock data for now
-      setStatistics({
-        totalCollected: 8450000,
-        totalThisMonth: 650000,
-        totalMembers: 342,
-        averageGiving: 24700,
-        currency: 'KES',
-      });
-
-      setOfferingStats([
-        {
-          type: 'tithe',
-          label: 'Tithe',
-          icon: '🙏',
-          amount: 4200000,
-          contributorCount: 245,
-          color: 'blue',
-        },
-        {
-          type: 'offering',
-          label: 'General Offering',
-          icon: '❤️',
-          amount: 2100000,
-          contributorCount: 312,
-          color: 'green',
-        },
-        {
-          type: 'building_fund',
-          label: 'Building Fund',
-          icon: '🏗️',
-          amount: 1450000,
-          contributorCount: 128,
-          color: 'purple',
-        },
-        {
-          type: 'missions',
-          label: 'Missions',
-          icon: '🌍',
-          amount: 520000,
-          contributorCount: 89,
-          color: 'orange',
-        },
-        {
-          type: 'thanksgiving',
-          label: 'Thanksgiving',
-          icon: '🎉',
-          amount: 180000,
-          contributorCount: 54,
-          color: 'yellow',
-        },
-      ]);
-
-      setRecentContributions([
-        {
-          id: '1',
-          donorName: 'John Kamau',
-          amount: 25000,
-          currency: 'KES',
-          offeringType: 'Tithe',
-          date: new Date().toISOString(),
-          isAnonymous: false,
-        },
-        {
-          id: '2',
-          donorName: 'Anonymous',
-          amount: 15000,
-          currency: 'KES',
-          offeringType: 'Building Fund',
-          date: new Date(Date.now() - 3600000).toISOString(),
-          isAnonymous: true,
-        },
-        {
-          id: '3',
-          donorName: 'Mary Wanjiru',
-          amount: 10000,
-          currency: 'KES',
-          offeringType: 'General Offering',
-          date: new Date(Date.now() - 7200000).toISOString(),
-          isAnonymous: false,
-        },
-      ]);
-    } catch (error) {
-      console.error('Failed to load giving data:', error);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleLogout = async () => {
-    try {
-      await logout();
-      router.push('/login');
-    } catch (error) {
-      console.error('Logout failed:', error);
-      localStorage.clear();
-      router.push('/login');
-    }
-  };
-
-  if (!userInfo) {
-    return null;
-  }
-
-  const getColorClass = (color: string) => {
-    const colors: Record<string, string> = {
-      blue: 'bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-950/50 dark:text-blue-400 dark:border-blue-900',
-      green: 'bg-green-50 text-green-700 border-green-200 dark:bg-green-950/50 dark:text-green-400 dark:border-green-900',
-      purple: 'bg-purple-50 text-purple-700 border-purple-200 dark:bg-purple-950/50 dark:text-purple-400 dark:border-purple-900',
-      orange: 'bg-orange-50 text-orange-700 border-orange-200 dark:bg-orange-950/50 dark:text-orange-400 dark:border-orange-900',
-      yellow: 'bg-yellow-50 text-yellow-700 border-yellow-200 dark:bg-yellow-950/50 dark:text-yellow-400 dark:border-yellow-900',
-    };
-    return colors[color] || colors.blue;
-  };
-
-  return (
-    <ApplicationLayout userInfo={createLayoutUserInfo(userInfo)} onLogout={handleLogout}>
-    <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-8">
-      {/* Header */}
-      <div className="mb-8">
-        <div className="flex items-center justify-between">
-          <div>
-            <Heading>Church Giving & Offerings</Heading>
-            <Text className="mt-2">
-              Manage offerings, track contributions, and engage with your congregation
-            </Text>
-            <Badge color="purple" className="mt-2">
-              {userInfo.organizationName}
-            </Badge>
-          </div>
-          <div className="flex gap-3">
-            <Button href="/wallet/offering" color="blue">
-              <QrCodeIcon className="h-5 w-5 mr-2" />
-              Generate QR Code
-            </Button>
-            <Button href="/church-giving/reports" outline>
-              <DocumentChartBarIcon className="h-5 w-5 mr-2" />
-              View Reports
-            </Button>
-          </div>
-        </div>
-      </div>
-
-      {/* Statistics Cards */}
-      {loading ? (
-        <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-4 mb-8">
-          {[...Array(4)].map((_, i) => (
-            <div
-              key={i}
-              className="h-32 animate-pulse rounded-lg bg-zinc-100 dark:bg-zinc-800"
+    return (
+        <div className="space-y-6">
+            <PageHeader
+                title="Giving"
+                description="Tithes, offerings and other gifts members give from the Kastaem app, straight into your wallet."
+                actions={funds && funds.length > 0 ? <Button outline href="/church-giving/funds">Funds and QR code</Button> : undefined}
             />
-          ))}
-        </div>
-      ) : statistics ? (
-        <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-4 mb-8">
-          <StatCard
-            title="Total Collected"
-            value={formatCurrency(statistics.totalCollected, statistics.currency)}
-            icon={HeartIcon}
-            color="green"
-            subtitle="All time"
-          />
-          <StatCard
-            title="This Month"
-            value={formatCurrency(statistics.totalThisMonth, statistics.currency)}
-            icon={HandRaisedIcon}
-            color="blue"
-            subtitle="Current month"
-          />
-          <StatCard
-            title="Active Givers"
-            value={statistics.totalMembers.toString()}
-            icon={UsersIcon}
-            color="purple"
-            subtitle="Members giving"
-          />
-          <StatCard
-            title="Average Giving"
-            value={formatCurrency(statistics.averageGiving, statistics.currency)}
-            icon={ChartBarIcon}
-            color="orange"
-            subtitle="Per member"
-          />
-        </div>
-      ) : null}
 
-      {/* Offering Types Breakdown */}
-      <div className="mb-8">
-        <div className="flex items-center justify-between mb-4">
-          <Heading level={2}>Offerings by Type</Heading>
-          <Link href="/church-giving/campaigns">Manage Campaigns →</Link>
-        </div>
+            {fundsError && <Notice tone="error">{message(fundsError, 'Couldn’t load giving.')}</Notice>}
 
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {loading ? (
-            <>
-              {[...Array(5)].map((_, i) => (
-                <div
-                  key={i}
-                  className="h-40 animate-pulse rounded-lg bg-zinc-100 dark:bg-zinc-800"
-                />
-              ))}
-            </>
-          ) : offeringStats.length > 0 ? (
-            offeringStats.map((offering) => (
-              <div
-                key={offering.type}
-                className={`rounded-lg border-2 p-6 transition hover:shadow-md ${getColorClass(
-                  offering.color
-                )}`}
-              >
-                <div className="flex items-start justify-between mb-4">
-                  <div className="flex items-center gap-3">
-                    <span className="text-3xl">{offering.icon}</span>
-                    <Heading level={3} className="text-lg">
-                      {offering.label}
-                    </Heading>
-                  </div>
+            {funds && funds.length === 0 ? (
+                <div className="card">
+                    <EmptyState
+                        icon={HeartIcon}
+                        title="Start taking gifts"
+                        text="Members choose a fund when they give: for a church, Tithe, Offering, Thanksgiving and Building fund to start with. You can rename them, add your own or switch any off afterwards."
+                        action={
+                            <Button className="btn-primary" disabled={setUp.isPending} onClick={() => setUp.mutate()}>
+                                {setUp.isPending ? 'Setting up…' : 'Set up giving'}
+                            </Button>
+                        }
+                    />
+                    {setUp.error && <Notice tone="error" className="m-4">{message(setUp.error, 'Couldn’t set up giving.')}</Notice>}
                 </div>
+            ) : (
+                funds && <Overview funds={funds.map((f) => ({ id: f.id, name: f.name }))} />
+            )}
+        </div>
+    )
+}
 
-                <div className="space-y-3">
-                  <div>
-                    <Text className="text-3xl font-bold">
-                      {formatCurrency(offering.amount, 'KES')}
-                    </Text>
-                  </div>
-                  <div className="flex items-center justify-between text-sm">
-                    <Text className="text-zinc-600 dark:text-zinc-400">
-                      {offering.contributorCount} contributors
-                    </Text>
-                    <Link
-                      href={`/church-giving/reports?type=${offering.type}`}
-                      className="text-xs"
+function Overview({ funds }: { funds: { id: string; name: string }[] }) {
+    const [period, setPeriod] = useState<Period>('month')
+    const [fundId, setFundId] = useState('')
+    const [page, setPage] = useState(0)
+    const { from, to } = periodRange(period)
+
+    const { data: summary, isLoading, error } = useQuery({
+        queryKey: ['givingSummary', from, to],
+        queryFn: () => getGivingSummary(from, to),
+        refetchInterval: 60_000,
+    })
+    const { data: gifts, isLoading: giftsLoading } = useQuery({
+        queryKey: ['gifts', from, to, fundId, page],
+        queryFn: () => getGifts(from, to, { fundId, limit: PAGE, offset: page * PAGE }),
+        refetchInterval: 60_000,
+    })
+
+    const changePeriod = (p: Period) => {
+        setPeriod(p)
+        setPage(0)
+    }
+
+    return (
+        <div className="space-y-6">
+            <Tabs<Period> value={period} onChange={changePeriod} tabs={PERIODS} />
+
+            {error && <Notice tone="error">{message(error, 'Couldn’t load the totals.')}</Notice>}
+
+            <StatGrid
+                loading={isLoading}
+                items={[
+                    { label: 'Given', value: formatKes(summary?.totalKes), tone: 'success' },
+                    { label: 'Gifts', value: summary?.giftCount ?? 0 },
+                    { label: 'Givers', value: summary?.giverCount ?? 0, hint: 'Anonymous givers included' },
+                    { label: 'Given anonymously', value: formatKes(summary?.anonymousKes) },
+                ]}
+            />
+
+            {summary && summary.giftCount > 0 && (
+                <div className="grid gap-6 lg:grid-cols-2">
+                    <Panel title="By fund">
+                        <ByFund summary={summary} />
+                    </Panel>
+                    <Panel title={period === 'year' ? 'Month by month' : 'Day by day'}>
+                        <Trend summary={summary} from={from} to={to} byMonth={period === 'year'} />
+                    </Panel>
+                </div>
+            )}
+
+            <Panel
+                title="Gifts"
+                actions={
+                    <Select
+                        aria-label="Fund"
+                        value={fundId}
+                        onChange={(e) => {
+                            setFundId(e.target.value)
+                            setPage(0)
+                        }}
                     >
-                      View details →
-                    </Link>
-                  </div>
-                </div>
-              </div>
-            ))
-          ) : null}
-        </div>
-      </div>
-
-      {/* Recent Contributions */}
-      <div className="mb-8">
-        <div className="flex items-center justify-between mb-4">
-          <Heading level={2}>Recent Contributions</Heading>
-          <Link href="/payments/transactions">View all →</Link>
-        </div>
-
-        <div className="overflow-hidden rounded-lg border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900">
-          {loading ? (
-            <div className="p-8">
-              <div className="space-y-4">
-                {[...Array(3)].map((_, i) => (
-                  <div
-                    key={i}
-                    className="h-16 animate-pulse rounded bg-zinc-100 dark:bg-zinc-800"
-                  />
-                ))}
-              </div>
-            </div>
-          ) : recentContributions.length > 0 ? (
-            <table className="w-full">
-              <thead className="border-b border-zinc-200 bg-zinc-50 dark:border-zinc-800 dark:bg-zinc-800">
-                <tr>
-                  <th className="px-6 py-3 text-left text-xs font-medium uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
-                    Donor
-                  </th>
-                  <th className="px-6 py-3 text-left text-xs font-medium uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
-                    Amount
-                  </th>
-                  <th className="px-6 py-3 text-left text-xs font-medium uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
-                    Type
-                  </th>
-                  <th className="px-6 py-3 text-left text-xs font-medium uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
-                    Date
-                  </th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-zinc-200 dark:divide-zinc-800">
-                {recentContributions.map((contribution) => (
-                  <tr
-                    key={contribution.id}
-                    className="transition hover:bg-zinc-50 dark:hover:bg-zinc-800/50"
-                  >
-                    <td className="whitespace-nowrap px-6 py-4">
-                      <div className="flex items-center gap-2">
-                        <Text className="font-medium">{contribution.donorName}</Text>
-                        {contribution.isAnonymous && (
-                          <Badge color="zinc" className="text-xs">
-                            Anonymous
-                          </Badge>
+                        <option value="">All funds</option>
+                        {funds.map((f) => (
+                            <option key={f.id} value={f.id}>{f.name}</option>
+                        ))}
+                    </Select>
+                }
+            >
+                {giftsLoading ? (
+                    <LoadingRows />
+                ) : !gifts || gifts.items.length === 0 ? (
+                    <EmptyState icon={HeartIcon} title="No gifts in this period" />
+                ) : (
+                    <>
+                        <div className="overflow-x-auto">
+                            <table className="w-full text-sm">
+                                <thead>
+                                <tr className="border-b border-line text-left text-xs uppercase tracking-wide text-ink-faint">
+                                    <th className="py-2 pr-4 font-semibold">When</th>
+                                    <th className="py-2 pr-4 font-semibold">Fund</th>
+                                    <th className="py-2 pr-4 font-semibold">From</th>
+                                    <th className="py-2 pr-4 font-semibold">Note</th>
+                                    <th className="py-2 text-right font-semibold">Amount</th>
+                                </tr>
+                                </thead>
+                                <tbody className="divide-y divide-line-soft">
+                                {gifts.items.map((g) => (
+                                    <tr key={g.id}>
+                                        <td className="whitespace-nowrap py-2.5 pr-4 text-ink-muted">{giftTime(g.givenAt)}</td>
+                                        <td className="py-2.5 pr-4 text-ink">{g.fundName}</td>
+                                        <td className="py-2.5 pr-4">
+                                            {g.giverId ? (
+                                                <Link
+                                                    href={`/church-giving/statement?giver=${g.giverId}&year=${new Date(g.givenAt).getFullYear()}`}
+                                                    className="font-medium text-primary hover:underline"
+                                                >
+                                                    {g.giverName}
+                                                </Link>
+                                            ) : (
+                                                <span className="italic text-ink-faint">Anonymous</span>
+                                            )}
+                                        </td>
+                                        <td className="max-w-xs truncate py-2.5 pr-4 text-ink-muted">{g.note}</td>
+                                        <td className="whitespace-nowrap py-2.5 text-right font-medium tabular-nums text-ink">{formatKes(g.amountKes)}</td>
+                                    </tr>
+                                ))}
+                                </tbody>
+                            </table>
+                        </div>
+                        {gifts.total > PAGE && (
+                            <div className="mt-4 flex items-center justify-between text-sm text-ink-muted">
+                                <span>
+                                    {page * PAGE + 1}–{Math.min((page + 1) * PAGE, gifts.total)} of {gifts.total}
+                                </span>
+                                <span className="flex gap-2">
+                                    <Button outline disabled={page === 0} onClick={() => setPage((p) => p - 1)}>Previous</Button>
+                                    <Button outline disabled={(page + 1) * PAGE >= gifts.total} onClick={() => setPage((p) => p + 1)}>Next</Button>
+                                </span>
+                            </div>
                         )}
-                      </div>
-                    </td>
-                    <td className="whitespace-nowrap px-6 py-4">
-                      <Text className="font-semibold text-green-600 dark:text-green-400">
-                        {formatCurrency(contribution.amount, contribution.currency)}
-                      </Text>
-                    </td>
-                    <td className="whitespace-nowrap px-6 py-4">
-                      <Text className="text-sm">{contribution.offeringType}</Text>
-                    </td>
-                    <td className="whitespace-nowrap px-6 py-4">
-                      <Text className="text-sm text-zinc-500 dark:text-zinc-400">
-                        {formatDate(contribution.date, 'datetime')}
-                      </Text>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          ) : (
-            <div className="p-8 text-center">
-              <HeartIcon className="mx-auto h-12 w-12 text-zinc-400" />
-              <Heading level={4} className="mt-4">
-                No contributions yet
-              </Heading>
-              <Text className="mt-2 text-zinc-500">
-                Contributions will appear here as members give
-              </Text>
-            </div>
-          )}
+                    </>
+                )}
+            </Panel>
         </div>
-      </div>
-
-      {/* Quick Actions */}
-      <div>
-        <Heading level={2} className="mb-4">
-          Quick Actions
-        </Heading>
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          <Button href="/wallet/offering" outline className="justify-start h-auto py-4">
-            <QrCodeIcon className="h-5 w-5 mr-3" />
-            <div className="text-left">
-              <div className="font-semibold">Generate QR Code</div>
-              <div className="text-xs text-zinc-500 mt-1">For offerings during service</div>
-            </div>
-          </Button>
-
-          <Button href="/church-giving/reports" outline className="justify-start h-auto py-4">
-            <DocumentChartBarIcon className="h-5 w-5 mr-3" />
-            <div className="text-left">
-              <div className="font-semibold">Giving Reports</div>
-              <div className="text-xs text-zinc-500 mt-1">Detailed analytics and insights</div>
-            </div>
-          </Button>
-
-          <Button href="/church-giving/campaigns" outline className="justify-start h-auto py-4">
-            <BuildingLibraryIcon className="h-5 w-5 mr-3" />
-            <div className="text-left">
-              <div className="font-semibold">Campaigns & Projects</div>
-              <div className="text-xs text-zinc-500 mt-1">Track special fundraising</div>
-            </div>
-          </Button>
-
-          <Button href="/church-giving/members" outline className="justify-start h-auto py-4">
-            <UsersIcon className="h-5 w-5 mr-3" />
-            <div className="text-left">
-              <div className="font-semibold">Member Giving</div>
-              <div className="text-xs text-zinc-500 mt-1">Track individual contributions</div>
-            </div>
-          </Button>
-        </div>
-      </div>
-    </div>
-    </ApplicationLayout>
-  );
+    )
 }
 
-interface StatCardProps {
-  title: string;
-  value: string;
-  subtitle?: string;
-  icon: React.ComponentType<{ className?: string }>;
-  color?: 'green' | 'blue' | 'purple' | 'orange';
+function ByFund({ summary }: { summary: GivingSummary }) {
+    const total = Number(summary.totalKes) || 1
+    return (
+        <ul className="space-y-3">
+            {summary.byFund.map((f) => {
+                const share = (Number(f.totalKes) / total) * 100
+                return (
+                    <li key={f.fundId}>
+                        <div className="flex items-baseline justify-between gap-4 text-sm">
+                            <span className="font-medium text-ink">{f.name}</span>
+                            <span className="tabular-nums text-ink">
+                                {formatKes(f.totalKes)} <span className="text-ink-faint">· {Math.round(share)}%</span>
+                            </span>
+                        </div>
+                        <div className="mt-1.5 h-2 rounded-full bg-canvas">
+                            <div className="h-2 rounded-full bg-primary" style={{ width: `${Math.max(share, 1)}%` }} />
+                        </div>
+                    </li>
+                )
+            })}
+        </ul>
+    )
 }
 
-function StatCard({ title, value, subtitle, icon: Icon, color = 'blue' }: StatCardProps) {
-  const colorClasses = {
-    green: 'bg-green-50 text-green-700 dark:bg-green-950/50 dark:text-green-400',
-    blue: 'bg-blue-50 text-blue-700 dark:bg-blue-950/50 dark:text-blue-400',
-    purple: 'bg-purple-50 text-purple-700 dark:bg-purple-950/50 dark:text-purple-400',
-    orange: 'bg-orange-50 text-orange-700 dark:bg-orange-950/50 dark:text-orange-400',
-  };
+/** Bars for every day (or month) in the range, empty ones included, so gaps show. */
+function Trend({ summary, from, to, byMonth }: { summary: GivingSummary; from: string; to: string; byMonth: boolean }) {
+    const totals = new Map<string, number>()
+    for (const d of summary.byDay) {
+        const key = byMonth ? d.date.slice(0, 7) : d.date
+        totals.set(key, (totals.get(key) ?? 0) + Number(d.totalKes))
+    }
+    const buckets: { key: string; label: string }[] = []
+    const cursor = new Date(`${from}T00:00:00`)
+    const end = new Date(`${to}T00:00:00`)
+    while (cursor <= end) {
+        const y = cursor.getFullYear()
+        const m = String(cursor.getMonth() + 1).padStart(2, '0')
+        const d = String(cursor.getDate()).padStart(2, '0')
+        if (byMonth) {
+            buckets.push({ key: `${y}-${m}`, label: cursor.toLocaleDateString('en-GB', { month: 'short' }) })
+            cursor.setMonth(cursor.getMonth() + 1, 1)
+        } else {
+            buckets.push({ key: `${y}-${m}-${d}`, label: cursor.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) })
+            cursor.setDate(cursor.getDate() + 1)
+        }
+    }
+    const max = Math.max(...buckets.map((b) => totals.get(b.key) ?? 0), 1)
 
-  return (
-    <div className="rounded-lg border border-zinc-200 bg-white p-6 shadow-sm dark:border-zinc-800 dark:bg-zinc-900">
-      <div className="flex items-start justify-between">
-        <div className="flex-1">
-          <Text className="text-sm font-medium text-zinc-500 dark:text-zinc-400">{title}</Text>
-          <Heading level={2} className="mt-2 text-3xl font-semibold">
-            {value}
-          </Heading>
-          {subtitle && (
-            <Text className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">{subtitle}</Text>
-          )}
+    return (
+        <div className="flex h-40 items-end gap-1">
+            {buckets.map((b) => {
+                const value = totals.get(b.key) ?? 0
+                return (
+                    <div key={b.key} className="group flex h-full flex-1 flex-col justify-end" title={`${b.label}: ${formatKes(value)}`}>
+                        <div
+                            className={`rounded-t ${value ? 'bg-primary group-hover:bg-primary-hover' : 'bg-line-soft'}`}
+                            style={{ height: `${value ? Math.max((value / max) * 100, 3) : 2}%` }}
+                        />
+                    </div>
+                )
+            })}
         </div>
-        <div className={`rounded-lg p-3 ${colorClasses[color]}`}>
-          <Icon className="h-6 w-6" />
-        </div>
-      </div>
-    </div>
-  );
+    )
 }

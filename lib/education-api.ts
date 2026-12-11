@@ -8,7 +8,7 @@
  * Queries are plain template strings, not gql tagged templates.
  */
 
-import { graphql } from './graphql';
+import { graphql, graphqlOrQueue } from './graphql';
 
 // Re-export graphql for use in components
 export { graphql };
@@ -722,24 +722,22 @@ export const SEARCH_LIBRARY_BOOKS = `
  * Backend: get_my_book_loans
  */
 export const GET_MY_BOOK_LOANS = `
-  query GetMyBookLoans($institutionId: String!) {
-    getMyBookLoans(institutionId: $institutionId) {
+  query GetMyBookLoans($institutionId: String!, $includeReturned: Boolean) {
+    getMyBookLoans(institutionId: $institutionId, includeReturned: $includeReturned) {
       id
       institutionId
       bookId
-      bookTitle
       borrowerStudentId
       borrowerStaffId
       borrowerName
-      borrowerType
-      checkedOutBy
       checkoutDate
       dueDate
       returnDate
       renewalCount
+      maxRenewals
       status
-      createdAt
-      updatedAt
+      isOverdue
+      daysUntilDue
     }
   }
 `;
@@ -749,24 +747,22 @@ export const GET_MY_BOOK_LOANS = `
  * Backend: get_all_book_loans
  */
 export const GET_ALL_BOOK_LOANS = `
-  query GetAllBookLoans($institutionId: String!) {
-    getAllBookLoans(institutionId: $institutionId) {
+  query GetAllBookLoans($institutionId: String!, $statusFilter: String) {
+    getAllBookLoans(institutionId: $institutionId, statusFilter: $statusFilter) {
       id
       institutionId
       bookId
-      bookTitle
       borrowerStudentId
       borrowerStaffId
       borrowerName
-      borrowerType
-      checkedOutBy
       checkoutDate
       dueDate
       returnDate
       renewalCount
+      maxRenewals
       status
-      createdAt
-      updatedAt
+      isOverdue
+      daysUntilDue
     }
   }
 `;
@@ -781,19 +777,17 @@ export const GET_OVERDUE_BOOKS = `
       id
       institutionId
       bookId
-      bookTitle
       borrowerStudentId
       borrowerStaffId
       borrowerName
-      borrowerType
-      checkedOutBy
       checkoutDate
       dueDate
       returnDate
       renewalCount
+      maxRenewals
       status
-      createdAt
-      updatedAt
+      isOverdue
+      daysUntilDue
     }
   }
 `;
@@ -806,18 +800,9 @@ export const ADD_BOOK = `
   mutation AddBook($input: AddBookInput!) {
     addBook(input: $input) {
       id
-      institutionId
       title
-      authors
-      isbn
-      publisher
-      publicationYear
-      category
       totalCopies
       availableCopies
-      isActive
-      createdAt
-      updatedAt
     }
   }
 `;
@@ -829,8 +814,20 @@ export const ADD_BOOK = `
 export const CHECKOUT_BOOK = `
   mutation CheckoutBook($input: CheckoutBookInput!) {
     checkoutBook(input: $input) {
-      success
-      message
+      id
+      institutionId
+      bookId
+      borrowerStudentId
+      borrowerStaffId
+      borrowerName
+      checkoutDate
+      dueDate
+      returnDate
+      renewalCount
+      maxRenewals
+      status
+      isOverdue
+      daysUntilDue
     }
   }
 `;
@@ -840,10 +837,22 @@ export const CHECKOUT_BOOK = `
  * Backend: return_book
  */
 export const RETURN_BOOK = `
-  mutation ReturnBook($loanId: String!) {
-    returnBook(loanId: $loanId) {
-      success
-      message
+  mutation ReturnBook($input: ReturnBookInput!) {
+    returnBook(input: $input) {
+      id
+      institutionId
+      bookId
+      borrowerStudentId
+      borrowerStaffId
+      borrowerName
+      checkoutDate
+      dueDate
+      returnDate
+      renewalCount
+      maxRenewals
+      status
+      isOverdue
+      daysUntilDue
     }
   }
 `;
@@ -853,24 +862,22 @@ export const RETURN_BOOK = `
  * Backend: renew_book
  */
 export const RENEW_BOOK = `
-  mutation RenewBook($loanId: String!) {
-    renewBook(loanId: $loanId) {
+  mutation RenewBook($input: RenewBookInput!) {
+    renewBook(input: $input) {
       id
       institutionId
       bookId
-      bookTitle
       borrowerStudentId
       borrowerStaffId
       borrowerName
-      borrowerType
-      checkedOutBy
       checkoutDate
       dueDate
       returnDate
       renewalCount
+      maxRenewals
       status
-      createdAt
-      updatedAt
+      isOverdue
+      daysUntilDue
     }
   }
 `;
@@ -884,7 +891,7 @@ export const RENEW_BOOK = `
  * Backend: get_student_diary
  */
 export const GET_STUDENT_DIARY = `
-  query GetStudentDiary($studentId: String!, $startDate: String, $endDate: String) {
+  query GetStudentDiary($studentId: String!, $startDate: NaiveDate, $endDate: NaiveDate) {
     getStudentDiary(studentId: $studentId, startDate: $startDate, endDate: $endDate) {
       id
       studentId
@@ -1135,17 +1142,23 @@ interface MutationResponse {
 }
 
 export async function addDiaryEntry(input: Types.AddDiaryEntryInput): Promise<MutationResponse> {
-  const data = await graphql<{ addDiaryEntry: MutationResponse }>(
+  // Safe to send later: the server re-checks it when it arrives
+  const data = await graphqlOrQueue<{ addDiaryEntry: MutationResponse }>(
     ADD_DIARY_ENTRY,
-    { input }
+    { input },
+    { module: 'education', operation: 'Diary entry' },
+    { addDiaryEntry: { success: true, message: 'Saved offline. It will be sent when you’re back online.' } },
   );
   return data.addDiaryEntry;
 }
 
 export async function addDiaryAssignment(input: Types.AddDiaryAssignmentInput): Promise<MutationResponse> {
-  const data = await graphql<{ addDiaryAssignment: MutationResponse }>(
+  // Safe to send later: the server re-checks it when it arrives
+  const data = await graphqlOrQueue<{ addDiaryAssignment: MutationResponse }>(
     ADD_DIARY_ASSIGNMENT,
-    { input }
+    { input },
+    { module: 'education', operation: 'Diary assignment' },
+    { addDiaryAssignment: { success: true, message: 'Saved offline. It will be sent when you’re back online.' } },
   );
   return data.addDiaryAssignment;
 }
@@ -1159,9 +1172,12 @@ export async function acknowledgeDiary(input: Types.AcknowledgeDiaryInput): Prom
 }
 
 export async function addTimetableSlot(input: Types.AddTimetableSlotInput): Promise<MutationResponse> {
-  const data = await graphql<{ addTimetableSlot: MutationResponse }>(
+  // Safe to send later: the server re-checks it when it arrives
+  const data = await graphqlOrQueue<{ addTimetableSlot: MutationResponse }>(
     ADD_TIMETABLE_SLOT,
-    { input }
+    { input },
+    { module: 'education', operation: 'Timetable slot' },
+    { addTimetableSlot: { success: true, message: 'Saved offline. It will be sent when you’re back online.' } },
   );
   return data.addTimetableSlot;
 }
@@ -1175,9 +1191,12 @@ export async function checkoutBook(input: Types.CheckoutBookInput): Promise<Muta
 }
 
 export async function returnBook(loanId: string): Promise<MutationResponse> {
-  const data = await graphql<{ returnBook: MutationResponse }>(
+  // Safe to send later: the server re-checks it when it arrives
+  const data = await graphqlOrQueue<{ returnBook: MutationResponse }>(
     RETURN_BOOK,
-    { loanId }
+    { loanId },
+    { module: 'education', operation: 'Book return' },
+    { returnBook: { success: true, message: 'Saved offline. It will be sent when you’re back online.' } },
   );
   return data.returnBook;
 }
@@ -1227,7 +1246,6 @@ export const GET_FEE_STRUCTURES = `
       applyLateFeeAfterDays
       isActive
       createdAt
-      updatedAt
     }
   }
 `;

@@ -1,5 +1,3 @@
-'use client';
-
 /**
  * Who is expected at this gate today (§18).
  *
@@ -86,59 +84,59 @@ export default function ExpectedToday() {
   const due = expected.filter((v) => v.status !== 'checked_in');
 
   return (
-    <section className="rounded-lg border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900">
-      <header className="flex items-center justify-between border-b border-zinc-200 px-4 py-3 dark:border-zinc-800">
+    <section className="rounded-lg border border-line bg-surface">
+      <header className="flex items-center justify-between border-b border-line px-4 py-3">
         <div className="flex items-center gap-2">
-          <Clock className="size-4 text-zinc-400" />
-          <h2 className="text-sm font-semibold text-zinc-900 dark:text-white">
+          <Clock className="size-4 text-ink-muted" />
+          <h2 className="text-sm font-semibold text-ink">
             Expected today
           </h2>
         </div>
-        <span className="text-xs text-zinc-500">
+        <span className="text-xs text-ink-faint">
           {due.length} due · {arrived.length} arrived
         </span>
       </header>
 
       {isLoading ? (
-        <p className="px-4 py-8 text-center text-sm text-zinc-500">Loading…</p>
+        <p className="px-4 py-8 text-center text-sm text-ink-faint">Loading…</p>
       ) : isError ? (
-        <p className="px-4 py-8 text-center text-sm text-red-600">
+        <p className="px-4 py-8 text-center text-sm text-danger">
           Could not read today&apos;s arrivals.
         </p>
       ) : expected.length === 0 ? (
-        <p className="px-4 py-10 text-center text-sm text-zinc-500">
+        <p className="px-4 py-10 text-center text-sm text-ink-faint">
           Nobody is expected today. Anyone who turns up is a walk-in — use Manual entry.
         </p>
       ) : (
-        <ul className="divide-y divide-zinc-200 dark:divide-zinc-800">
+        <ul className="divide-y divide-line-soft">
           {[...due, ...arrived].map((visitor) => (
             <li
               key={visitor.id}
               className={
                 fresh.has(visitor.id)
-                  ? 'flex items-start gap-3 bg-blue-50 px-4 py-3 dark:bg-blue-950/30'
+                  ? 'flex items-start gap-3 bg-primary-soft px-4 py-3'
                   : 'flex items-start gap-3 px-4 py-3'
               }
             >
-              <span className="w-12 shrink-0 pt-0.5 text-sm font-medium tabular-nums text-zinc-900 dark:text-white">
+              <span className="w-12 shrink-0 pt-0.5 text-sm font-medium tabular-nums text-ink">
                 {hhmm(visitor.scheduledTimeStart)}
               </span>
 
               <div className="min-w-0 flex-1">
-                <p className="truncate text-sm font-medium text-zinc-900 dark:text-white">
+                <p className="truncate text-sm font-medium text-ink">
                   {visitor.visitorName}
                   {visitor.numberOfVisitors > 1 && (
-                    <span className="ml-1.5 text-xs font-normal text-zinc-500">
+                    <span className="ml-1.5 text-xs font-normal text-ink-faint">
                       +{visitor.numberOfVisitors - 1}
                     </span>
                   )}
                   {fresh.has(visitor.id) && (
-                    <span className="ml-2 text-xs font-normal text-blue-700 dark:text-blue-400">
+                    <span className="ml-2 text-xs font-normal text-primary">
                       just added
                     </span>
                   )}
                 </p>
-                <p className="truncate text-xs text-zinc-500">
+                <p className="truncate text-xs text-ink-faint">
                   {visitor.purposeOfVisit}
                   {visitor.hostName && ` · to see ${visitor.hostName}`}
                   {visitor.visitorOrganization && ` · ${visitor.visitorOrganization}`}
@@ -147,7 +145,7 @@ export default function ExpectedToday() {
                 {/* What changes what the guard has to do, rather than what is merely
                     true about the booking. */}
                 {(visitor.hasVehicle || visitor.requiresEscort || visitor.requiresParking) && (
-                  <p className="mt-1 flex flex-wrap items-center gap-2 text-xs text-zinc-600 dark:text-zinc-400">
+                  <p className="mt-1 flex flex-wrap items-center gap-2 text-xs text-ink-faint">
                     {visitor.hasVehicle && (
                       <span className="inline-flex items-center gap-1">
                         <Car className="size-3" />
@@ -156,7 +154,7 @@ export default function ExpectedToday() {
                     )}
                     {visitor.requiresParking && <span>needs parking</span>}
                     {visitor.requiresEscort && (
-                      <span className="inline-flex items-center gap-1 text-amber-700 dark:text-amber-400">
+                      <span className="inline-flex items-center gap-1 text-accent-text">
                         <ShieldAlert className="size-3" /> escort required
                       </span>
                     )}
@@ -181,7 +179,7 @@ export default function ExpectedToday() {
       )}
 
       {expected.length > 0 && (
-        <p className="border-t border-zinc-200 px-4 py-2 text-xs text-zinc-500 dark:border-zinc-800">
+        <p className="border-t border-line px-4 py-2 text-xs text-ink-faint">
           <Users className="mr-1 inline size-3" />
           Updates every thirty seconds. Somebody booked in this afternoon appears here
           without reloading.

@@ -14,7 +14,6 @@ export function SearchButton() {
 
   const handleClick = () => {
     // TODO: Implement search modal/functionality
-    console.log('Search clicked')
   }
 
   return (

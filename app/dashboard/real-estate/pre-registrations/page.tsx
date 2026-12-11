@@ -1,320 +1,267 @@
-'use client';
+'use client'
 
-import { useEffect, useState } from 'react';
-import { useRouter } from 'next/navigation';
-import { useQuery } from '@tanstack/react-query';
-import { ApplicationLayout } from '../../../components/application-layout';
-import { isAuthenticated, loadUserInfo, isAdministrator, getUserRoleDisplayName, type UserInfo } from '@/lib/roles';
-import { createLayoutUserInfo } from '@/lib/layout-utils';
-import { getMyProperties, getPreRegistrationsByProperty, getTodaysExpectedVisitors } from '@/lib/real-estate-api';
-import type { Property, VisitorPreRegistration, PreRegistrationStatus } from '@/types/real-estate';
-import { Button } from '@/app/components/button';
-import { Input } from '@/app/components/input';
-import { Select } from '@/app/components/select';
-import { Badge } from '@/app/components/badge';
-import { Table, TableHead, TableBody, TableRow, TableHeader, TableCell } from '@/app/components/table';
-import { ClipboardDocumentCheckIcon, QrCodeIcon, CalendarIcon } from '@heroicons/react/20/solid';
+/**
+ * Pre-registered visitors: people tenants told the gate to expect. The gate checks them
+ * in here when they arrive; tenants register them in the app.
+ *
+ * Fixed here: units and tenants showed as raw ids, "Check in" and "View QR" were alert()
+ * placeholders (check-in now goes through the server, which opens the visitor's log and
+ * their parking space), "Cancel" did nothing and there is no server action for it, and
+ * arrival dates could show a day early (parsed as UTC).
+ */
+
+import { Suspense, useMemo, useState } from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { MagnifyingGlassIcon } from '@heroicons/react/16/solid'
+import { BuildingOffice2Icon, ClipboardDocumentCheckIcon } from '@heroicons/react/24/outline'
+import { checkInPreRegisteredVisitor, getPreRegistrationsByProperty, getTenantsByProperty, getUnitsByProperty } from '@/lib/real-estate-api'
+import { isAdministrator, type UserInfo } from '@/lib/roles'
+import type { PreRegistrationStatus, VisitorPreRegistration } from '@/types/real-estate'
+import { Badge } from '../../../components/badge'
+import { Button } from '../../../components/button'
+import { Dialog, DialogActions, DialogBody, DialogTitle } from '../../../components/dialog'
+import { Description, Field, Label } from '../../../components/fieldset'
+import { Input, InputGroup } from '../../../components/input'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../../../components/table'
+import { DesktopPage } from '../../../components/desktop-page'
+import { EmptyState, FullPageSpinner, LoadingRows, Notice, PageHeader, Panel, StatGrid, Tabs } from '../../../components/kastaem-kit'
+import { localDate, message } from '../../../payments/payments-ui'
+import { PropertyPicker, useChosenProperty } from '../real-estate-ui'
+
+const canWatch = (u: UserInfo) =>
+    !!u.realEstateBusinessSubcategory && (isAdministrator(u.userRole) || u.department?.toLowerCase() === 'security' || u.staffRole === 'Security' || u.staffRole === 'SecurityManager')
 
 export default function PreRegistrationsPage() {
-  const router = useRouter();
-  const [userInfo, setUserInfo] = useState<UserInfo | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [selectedPropertyId, setSelectedPropertyId] = useState<string>('');
-  const [viewMode, setViewMode] = useState<'today' | 'all'>('today');
-  const [statusFilter, setStatusFilter] = useState<string>('all');
-
-  useEffect(() => {
-    if (!isAuthenticated()) {
-      router.push('/login');
-      return;
-    }
-
-    const info = loadUserInfo();
-    if (!info || !info.realEstateBusinessSubcategory) {
-      router.push('/dashboard');
-      return;
-    }
-
-    // Security staff or administrators can access
-    const canAccess = isAdministrator(info.userRole) ||
-                      info.staffRole === 'Security' ||
-                      info.department === 'Security';
-
-    if (!canAccess) {
-      router.push('/dashboard/real-estate/approvals');
-      return;
-    }
-
-    setUserInfo(info);
-    setLoading(false);
-  }, [router]);
-
-  // Fetch properties
-  const { data: properties } = useQuery({
-    queryKey: ['properties'],
-    queryFn: getMyProperties,
-    enabled: !!userInfo,
-  });
-
-  // Fetch pre-registrations based on view mode
-  const { data: preRegistrations, isLoading: preRegsLoading } = useQuery({
-    queryKey: ['pre-registrations', selectedPropertyId, viewMode],
-    queryFn: () =>
-      viewMode === 'today'
-        ? getTodaysExpectedVisitors(selectedPropertyId)
-        : getPreRegistrationsByProperty(selectedPropertyId),
-    enabled: !!selectedPropertyId,
-  });
-
-  const getStatusBadge = (status: PreRegistrationStatus) => {
-    const badges = {
-      pending: { color: 'amber' as const, label: 'Pending' },
-      approved: { color: 'lime' as const, label: 'Approved' },
-      rejected: { color: 'red' as const, label: 'Rejected' },
-      expired: { color: 'zinc' as const, label: 'Expired' },
-      checked_in: { color: 'blue' as const, label: 'Checked In' },
-      cancelled: { color: 'purple' as const, label: 'Cancelled' },
-    };
-    const badge = badges[status];
-    return <Badge color={badge.color}>{badge.label}</Badge>;
-  };
-
-  const formatDateTime = (date: string, time?: string) => {
-    const d = new Date(date);
-    const dateStr = d.toLocaleDateString('en-US', {
-      month: 'short',
-      day: 'numeric',
-      year: 'numeric',
-    });
-    return time ? `${dateStr} at ${time}` : dateStr;
-  };
-
-  if (loading || !userInfo) {
     return (
-      <div className="flex items-center justify-center min-h-screen">
-        <div className="text-center">
-          <div className="text-lg text-gray-600">Loading...</div>
-        </div>
-      </div>
-    );
-  }
-
-  // Filter pre-registrations by status
-  const filteredPreRegs = preRegistrations?.filter((preReg) =>
-    statusFilter === 'all' ? true : preReg.registrationStatus === statusFilter
-  );
-
-  const selectedProperty = properties?.find((p) => p.id === selectedPropertyId);
-
-  return (
-    <ApplicationLayout
-      userInfo={createLayoutUserInfo(userInfo)}
-      onLogout={() => {
-        localStorage.clear();
-        router.push('/login');
-      }}
-      roleDisplayName={getUserRoleDisplayName(userInfo.userRole)}
-      isAdmin={isAdministrator(userInfo.userRole)}
-    >
-      <div className="p-6">
-        <div className="mb-6 flex justify-between items-start">
-          <div>
-            <h1 className="text-2xl font-bold text-gray-900">Visitor Pre-Registrations</h1>
-            <p className="mt-1 text-sm text-gray-500">
-              View and manage pre-registered visitors created by tenants
-            </p>
-          </div>
-        </div>
-
-        {/* Controls */}
-        <div className="mb-6 space-y-4">
-          {/* Property Selector */}
-          <div className="flex items-center gap-4">
-            <Select
-              value={selectedPropertyId}
-              onChange={(e) => setSelectedPropertyId(e.target.value)}
-              className="w-96"
-            >
-              <option value="">Select a property...</option>
-              {properties?.map((property) => (
-                <option key={property.id} value={property.id}>
-                  {property.propertyName} ({property.propertyCode}) - {property.city}
-                </option>
-              ))}
-            </Select>
-
-            {selectedProperty && (
-              <Badge color="blue">{selectedProperty.propertyType.replace(/_/g, ' ')}</Badge>
+        <DesktopPage allow={canWatch}>
+            {() => (
+                <Suspense>
+                    <PreRegistrations />
+                </Suspense>
             )}
-          </div>
+        </DesktopPage>
+    )
+}
 
-          {/* View Mode and Filters */}
-          {selectedPropertyId && (
-            <div className="flex items-center gap-4">
-              <Select value={viewMode} onChange={(e) => setViewMode(e.target.value as 'today' | 'all')} className="w-48">
-                <option value="today">Today's Visitors</option>
-                <option value="all">All Pre-Registrations</option>
-              </Select>
+const STATUS: Record<PreRegistrationStatus, { label: string; color: 'amber' | 'lime' | 'red' | 'zinc' | 'blue' }> = {
+    pending: { label: 'Awaiting tenant', color: 'amber' },
+    approved: { label: 'Expected', color: 'blue' },
+    rejected: { label: 'Refused', color: 'red' },
+    expired: { label: 'Expired', color: 'zinc' },
+    checked_in: { label: 'Checked in', color: 'lime' },
+    cancelled: { label: 'Cancelled', color: 'zinc' },
+}
 
-              <Select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="w-48">
-                <option value="all">All Statuses</option>
-                <option value="pending">Pending</option>
-                <option value="approved">Approved</option>
-                <option value="checked_in">Checked In</option>
-                <option value="rejected">Rejected</option>
-                <option value="expired">Expired</option>
-                <option value="cancelled">Cancelled</option>
-              </Select>
+type View = 'today' | 'upcoming' | 'past'
 
-              {filteredPreRegs && (
-                <div className="text-sm text-gray-600">
-                  Showing {filteredPreRegs.length} {filteredPreRegs.length === 1 ? 'visitor' : 'visitors'}
+/** "2026-12-10" as a local day (new Date() reads it as UTC midnight, a day early west of UTC) */
+const day = (ymd: string) => {
+    const [y, m, d] = ymd.slice(0, 10).split('-').map(Number)
+    return new Date(y, m - 1, d).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })
+}
+const canCheckIn = (p: VisitorPreRegistration) => p.registrationStatus === 'approved' && !p.checkedInAt && !!p.qrCodeData
+
+function PreRegistrations() {
+    const { properties, list, chosen, choose } = useChosenProperty()
+    const [view, setView] = useState<View>('today')
+    const [search, setSearch] = useState('')
+    const [checkingIn, setCheckingIn] = useState<VisitorPreRegistration | null>(null)
+    const today = localDate()
+    const id = chosen?.id ?? ''
+
+    const regs = useQuery({ queryKey: ['pre-registrations', id], queryFn: () => getPreRegistrationsByProperty(id), enabled: !!id, refetchInterval: 30_000 })
+    const units = useQuery({ queryKey: ['units', id], queryFn: () => getUnitsByProperty(id), enabled: !!id })
+    const tenants = useQuery({ queryKey: ['tenants', id], queryFn: () => getTenantsByProperty(id), enabled: !!id })
+    const unitNumber = useMemo(() => new Map((units.data ?? []).map((u) => [u.id, u.unitNumber])), [units.data])
+    const tenantName = useMemo(() => new Map((tenants.data ?? []).map((t) => [t.id, `${t.firstName} ${t.lastName}`])), [tenants.data])
+
+    if (properties.isLoading) return <FullPageSpinner />
+    if (!list.length)
+        return <EmptyState icon={BuildingOffice2Icon} title="No properties yet" text="Pre-registered visitors appear here once the business has a property." />
+
+    const all = regs.data ?? []
+    const date = (p: VisitorPreRegistration) => p.expectedArrivalDate.slice(0, 10)
+    const todays = all.filter((p) => date(p) === today)
+    const upcoming = all.filter((p) => date(p) > today)
+    const past = all.filter((p) => date(p) < today)
+    const q = search.trim().toLowerCase()
+    const shown = (view === 'today' ? todays : view === 'upcoming' ? upcoming : past)
+        .filter(
+            (p) =>
+                !q ||
+                `${p.visitorFirstName} ${p.visitorLastName} ${p.visitorPhone} ${p.vehicleRegistration ?? ''} ${unitNumber.get(p.unitId) ?? ''} ${tenantName.get(p.tenantId) ?? ''}`
+                    .toLowerCase()
+                    .includes(q),
+        )
+        .sort((a, b) => (view === 'past' ? b : a).expectedArrivalDate.localeCompare((view === 'past' ? a : b).expectedArrivalDate) || (a.expectedArrivalTime ?? '').localeCompare(b.expectedArrivalTime ?? ''))
+
+    return (
+        <div className="space-y-6">
+            <PageHeader
+                eyebrow={chosen && list.length > 1 ? chosen.propertyName : 'Property'}
+                title="Expected visitors"
+                description="Visitors tenants registered ahead of time. Check them in when they reach the gate."
+                actions={<PropertyPicker list={list} chosen={chosen} choose={choose} />}
+            />
+
+            {regs.error && <Notice tone="error">{message(regs.error, 'Couldn’t load expected visitors.')}</Notice>}
+
+            <StatGrid
+                loading={regs.isLoading}
+                items={[
+                    { label: 'Expected today', value: todays.filter((p) => p.registrationStatus === 'approved').length, onClick: () => setView('today') },
+                    { label: 'Checked in today', value: todays.filter((p) => p.registrationStatus === 'checked_in').length, tone: 'success', onClick: () => setView('today') },
+                    { label: 'Need parking today', value: todays.filter((p) => p.parkingRequired && p.registrationStatus !== 'checked_in').length },
+                    { label: 'Coming up', value: upcoming.length, onClick: () => setView('upcoming') },
+                ]}
+            />
+
+            <Panel>
+                <div className="flex flex-wrap items-end justify-between gap-4">
+                    <Tabs<View>
+                        value={view}
+                        onChange={setView}
+                        tabs={[
+                            { id: 'today', label: 'Today', count: todays.length },
+                            { id: 'upcoming', label: 'Coming up', count: upcoming.length },
+                            { id: 'past', label: 'Earlier', count: past.length },
+                        ]}
+                    />
+                    <InputGroup className="sm:w-72">
+                        <MagnifyingGlassIcon data-slot="icon" className="size-4" />
+                        <Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Visitor, plate, unit or tenant" aria-label="Search" />
+                    </InputGroup>
                 </div>
-              )}
-            </div>
-          )}
+
+                <div className="mt-4">
+                    {regs.isLoading ? (
+                        <LoadingRows />
+                    ) : !shown.length ? (
+                        !regs.error && (
+                            <EmptyState
+                                icon={ClipboardDocumentCheckIcon}
+                                title={q ? 'Nobody matches' : view === 'today' ? 'Nobody expected today' : 'Nothing here'}
+                                text={q ? 'Try another name, plate or unit.' : 'Tenants register visitors in the Kastaem app.'}
+                            />
+                        )
+                    ) : (
+                        <Table bleed className="[--gutter:--spacing(6)]">
+                            <TableHead>
+                                <TableRow>
+                                    <TableHeader>Visitor</TableHeader>
+                                    <TableHeader>For</TableHeader>
+                                    <TableHeader>Expected</TableHeader>
+                                    <TableHeader>Vehicle</TableHeader>
+                                    <TableHeader>Status</TableHeader>
+                                    <TableHeader>
+                                        <span className="sr-only">Check in</span>
+                                    </TableHeader>
+                                </TableRow>
+                            </TableHead>
+                            <TableBody>
+                                {shown.map((p) => (
+                                    <TableRow key={p.id}>
+                                        <TableCell>
+                                            <p className="font-medium text-ink">
+                                                {p.visitorFirstName} {p.visitorLastName}
+                                            </p>
+                                            <p className="max-w-xs truncate text-xs text-ink-faint">{[p.visitorPhone, p.purposeOfVisit].filter(Boolean).join(' · ')}</p>
+                                        </TableCell>
+                                        <TableCell>
+                                            <p className="text-ink">Unit {unitNumber.get(p.unitId) ?? '…'}</p>
+                                            <p className="text-xs text-ink-faint">{tenantName.get(p.tenantId) ?? ''}</p>
+                                        </TableCell>
+                                        <TableCell className="text-ink-muted">
+                                            {view === 'today' ? 'Today' : day(p.expectedArrivalDate)}
+                                            {p.expectedArrivalTime && <span className="tabular-nums"> · {p.expectedArrivalTime.slice(0, 5)}</span>}
+                                        </TableCell>
+                                        <TableCell>
+                                            {p.hasVehicle ? (
+                                                <>
+                                                    <p className="font-mono text-sm text-ink">{p.vehicleRegistration || 'Vehicle'}</p>
+                                                    {p.parkingRequired && <p className="text-xs text-ink-faint">Needs parking</p>}
+                                                </>
+                                            ) : (
+                                                <span className="text-ink-faint">On foot</span>
+                                            )}
+                                        </TableCell>
+                                        <TableCell>
+                                            <Badge color={STATUS[p.registrationStatus]?.color ?? 'zinc'}>{STATUS[p.registrationStatus]?.label ?? p.registrationStatus}</Badge>
+                                            {p.checkedInAt && (
+                                                <p className="mt-1 text-xs tabular-nums text-ink-faint">
+                                                    {new Date(p.checkedInAt).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}
+                                                </p>
+                                            )}
+                                        </TableCell>
+                                        <TableCell className="text-right">
+                                            {canCheckIn(p) && date(p) === today && (
+                                                <Button outline onClick={() => setCheckingIn(p)}>
+                                                    Check in
+                                                </Button>
+                                            )}
+                                        </TableCell>
+                                    </TableRow>
+                                ))}
+                            </TableBody>
+                        </Table>
+                    )}
+                </div>
+            </Panel>
+
+            {checkingIn && <CheckInDialog reg={checkingIn} unit={unitNumber.get(checkingIn.unitId)} onClose={() => setCheckingIn(null)} />}
         </div>
+    )
+}
 
-        {/* Pre-Registrations List */}
-        {selectedPropertyId && (
-          <>
-            {preRegsLoading ? (
-              <div className="text-center py-12">
-                <div className="text-gray-500">Loading pre-registrations...</div>
-              </div>
-            ) : !filteredPreRegs || filteredPreRegs.length === 0 ? (
-              <div className="text-center py-12 bg-white rounded-lg border border-gray-200">
-                <ClipboardDocumentCheckIcon className="w-12 h-12 text-gray-400 mx-auto mb-3" />
-                <h3 className="text-lg font-medium text-gray-900 mb-2">
-                  {statusFilter !== 'all' ? 'No matching visitors' : 'No pre-registered visitors'}
-                </h3>
-                <p className="text-gray-500">
-                  {viewMode === 'today'
-                    ? 'There are no visitors expected today'
-                    : 'Tenants can pre-register visitors using the mobile app or SMS'}
+const GATE_KEY = 'kastaem.lastGate'
+
+function CheckInDialog({ reg, unit, onClose }: { reg: VisitorPreRegistration; unit?: string; onClose: () => void }) {
+    const qc = useQueryClient()
+    // The gate this desk usually works at (not personal data)
+    const [gate, setGate] = useState(() => (typeof window !== 'undefined' && localStorage.getItem(GATE_KEY)) || 'Main gate')
+    const name = `${reg.visitorFirstName} ${reg.visitorLastName}`
+
+    const checkIn = useMutation({
+        mutationFn: () => {
+            if (!gate.trim()) throw new Error('Say which gate they came in by.')
+            return checkInPreRegisteredVisitor(reg.qrCodeData!, gate.trim())
+        },
+        onSuccess: () => {
+            localStorage.setItem(GATE_KEY, gate.trim())
+            qc.invalidateQueries({ queryKey: ['pre-registrations'] })
+            qc.invalidateQueries({ queryKey: ['parking'] })
+            onClose()
+        },
+    })
+
+    return (
+        <Dialog open onClose={onClose}>
+            <DialogTitle>Check in {name}</DialogTitle>
+            <DialogBody className="space-y-4">
+                {checkIn.error && <Notice tone="error">{message(checkIn.error, 'Couldn’t check them in.')}</Notice>}
+                <p className="text-sm text-ink-muted">
+                    Visiting unit {unit ?? '…'}. Check their ID matches the name before letting them in.
+                    {reg.parkingRequired && ' Their reserved parking space is marked as taken.'}
                 </p>
-              </div>
-            ) : (
-              <div className="bg-white rounded-lg border border-gray-200">
-                <Table>
-                  <TableHead>
-                    <TableRow>
-                      <TableHeader>Visitor</TableHeader>
-                      <TableHeader>Tenant & Unit</TableHeader>
-                      <TableHeader>Expected Arrival</TableHeader>
-                      <TableHeader>Purpose</TableHeader>
-                      <TableHeader>Vehicle</TableHeader>
-                      <TableHeader>Status</TableHeader>
-                      <TableHeader>QR Code</TableHeader>
-                      <TableHeader>Actions</TableHeader>
-                    </TableRow>
-                  </TableHead>
-                  <TableBody>
-                    {filteredPreRegs.map((preReg) => (
-                      <TableRow key={preReg.id}>
-                        <TableCell>
-                          <div>
-                            <div className="font-medium text-gray-900">
-                              {preReg.visitorFirstName} {preReg.visitorLastName}
-                            </div>
-                            <div className="text-sm text-gray-500">{preReg.visitorPhone}</div>
-                          </div>
-                        </TableCell>
-                        <TableCell>
-                          <div className="text-sm">
-                            <div className="font-medium">Unit: {preReg.unitId}</div>
-                            <div className="text-gray-500">Tenant ID: {preReg.tenantId}</div>
-                          </div>
-                        </TableCell>
-                        <TableCell>
-                          <div className="text-sm">
-                            {formatDateTime(preReg.expectedArrivalDate, preReg.expectedArrivalTime)}
-                          </div>
-                          {preReg.checkedInAt && (
-                            <div className="text-xs text-blue-600 mt-1">
-                              Checked in: {new Date(preReg.checkedInAt).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short', hour12: true })}
-                            </div>
-                          )}
-                        </TableCell>
-                        <TableCell>
-                          <div className="text-sm text-gray-600 max-w-xs truncate">
-                            {preReg.purposeOfVisit}
-                          </div>
-                        </TableCell>
-                        <TableCell>
-                          {preReg.hasVehicle ? (
-                            <div className="text-sm">
-                              <div className="font-medium">{preReg.vehicleRegistration}</div>
-                              {preReg.parkingRequired && (
-                                <Badge color="green" className="text-xs mt-1">
-                                  Parking Required
-                                </Badge>
-                              )}
-                            </div>
-                          ) : (
-                            <span className="text-gray-400 text-sm">No vehicle</span>
-                          )}
-                        </TableCell>
-                        <TableCell>{getStatusBadge(preReg.registrationStatus)}</TableCell>
-                        <TableCell>
-                          {preReg.qrCodeData && preReg.registrationStatus === 'approved' ? (
-                            <Button
-                              plain
-                              onClick={() => {
-                                // Open QR code in modal or new window
-                                alert(`QR Code Data: ${preReg.qrCodeData}`);
-                              }}
-                            >
-                              <QrCodeIcon className="w-5 h-5" />
-                              View
-                            </Button>
-                          ) : (
-                            <span className="text-gray-400 text-sm">-</span>
-                          )}
-                        </TableCell>
-                        <TableCell>
-                          <div className="flex items-center gap-2">
-                            {preReg.registrationStatus === 'approved' && !preReg.checkedInAt && (
-                              <Button
-                                outline
-                                onClick={() => {
-                                  // TODO: Implement check-in functionality
-                                  alert('Check-in functionality coming soon');
-                                }}
-                              >
-                                Check In
-                              </Button>
-                            )}
-                            {preReg.registrationStatus === 'pending' && (
-                              <Button
-                                outline
-                                onClick={() => {
-                                  // TODO: Implement cancel functionality
-                                  alert('Cancel functionality coming soon');
-                                }}
-                              >
-                                Cancel
-                              </Button>
-                            )}
-                          </div>
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              </div>
-            )}
-          </>
-        )}
-
-        {!selectedPropertyId && (
-          <div className="text-center py-12 bg-white rounded-lg border border-gray-200">
-            <CalendarIcon className="w-12 h-12 text-gray-400 mx-auto mb-3" />
-            <h3 className="text-lg font-medium text-gray-900 mb-2">Select a property</h3>
-            <p className="text-gray-500">Choose a property to view pre-registered visitors</p>
-          </div>
-        )}
-      </div>
-    </ApplicationLayout>
-  );
+                {reg.hasVehicle && reg.vehicleRegistration && (
+                    <p className="text-sm text-ink">
+                        Vehicle: <span className="font-mono">{reg.vehicleRegistration}</span>
+                    </p>
+                )}
+                <Field>
+                    <Label>Gate</Label>
+                    <Input value={gate} onChange={(e) => setGate(e.target.value)} />
+                    <Description>Which gate they came in by.</Description>
+                </Field>
+            </DialogBody>
+            <DialogActions>
+                <Button plain onClick={onClose}>
+                    Not now
+                </Button>
+                <Button className="btn-primary" onClick={() => checkIn.mutate()} disabled={checkIn.isPending}>
+                    {checkIn.isPending ? 'Checking in…' : 'Check in'}
+                </Button>
+            </DialogActions>
+        </Dialog>
+    )
 }

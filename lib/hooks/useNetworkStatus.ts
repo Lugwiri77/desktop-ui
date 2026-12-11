@@ -40,18 +40,15 @@ export function useNetworkStatus(): NetworkStatus {
 
   useEffect(() => {
     const handleOnline = () => {
-      console.log('🌐 Network: Back online');
       setIsOnline(true);
 
       // If we were offline, trigger a notification
       if (wasOffline) {
         // You can add a toast notification here
-        console.log('✅ Connection restored - syncing data...');
       }
     };
 
     const handleOffline = () => {
-      console.log('📡 Network: Gone offline');
       setIsOnline(false);
       setWasOffline(true);
     };

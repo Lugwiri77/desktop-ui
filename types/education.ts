@@ -928,36 +928,43 @@ export interface UpdateTimetableSlotInput {
 export interface LibraryBook {
   id: string;
   institutionId: string;
-  title: string;
-  authors: string[];
   isbn?: string;
+  title: string;
+  subtitle?: string;
+  authors: string[];
   publisher?: string;
-  publicationYear?: number;
-  category?: string;
+  publicationDate?: string;
+  edition?: string;
+  language?: string;
+  category: string;
+  subcategory?: string;
+  deweyDecimal?: string;
   totalCopies: number;
   availableCopies: number;
+  /** Shelf or room */
+  location?: string;
+  description?: string;
+  coverImageUrl?: string;
+  pageCount?: number;
   isActive: boolean;
-  createdAt: string;
-  updatedAt: string;
 }
 
 export interface BookLoan {
   id: string;
   institutionId: string;
   bookId: string;
-  bookTitle?: string;
   borrowerStudentId?: string;
   borrowerStaffId?: string;
-  borrowerName?: string;
-  borrowerType?: string;
-  checkedOutBy?: string;
+  borrowerName: string;
   checkoutDate: string;
   dueDate: string;
   returnDate?: string;
   renewalCount: number;
-  status: 'active' | 'returned' | 'overdue' | 'lost';
-  createdAt: string;
-  updatedAt: string;
+  maxRenewals: number;
+  status: string;
+  isOverdue: boolean;
+  /** Negative once it's overdue */
+  daysUntilDue: number;
 }
 
 export interface LibraryLateFee {

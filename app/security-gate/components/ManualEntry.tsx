@@ -1,5 +1,3 @@
-'use client';
-
 import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import {
@@ -121,9 +119,8 @@ export default function ManualEntry({ onEntrySuccess }: ManualEntryProps) {
       // Looks like a phone number - normalize it
       try {
         searchQuery = normalizePhoneNumber(lookupQuery.trim(), DEFAULT_COUNTRY_CODE);
-      } catch (error) {
-        // If normalization fails (e.g., unsupported country), use original query
-        console.warn('Phone normalization failed, using original query:', error);
+      } catch {
+        // Not a phone number we can normalise (e.g. a name or ID); search as typed
       }
     }
 
@@ -169,7 +166,6 @@ export default function ManualEntry({ onEntrySuccess }: ManualEntryProps) {
         }));
       }
     } catch (error: any) {
-      console.error('Lookup error:', error);
       // On error, show new registration form
       setFoundVisitor(null);
       setShowForm(true);
@@ -195,6 +191,7 @@ export default function ManualEntry({ onEntrySuccess }: ManualEntryProps) {
     if (!foundVisitor) return;
     // The booking the check-in was admitted under, to say where they were sent
     let admittedTo: BookedVisit | null = null;
+    let idNotSaved = false;
 
     // Validate ID if visitor doesn't have one on file
     if (!foundVisitor.idNumber && mode === 'entry') {
@@ -250,10 +247,10 @@ export default function ManualEntry({ onEntrySuccess }: ManualEntryProps) {
                 captureIdType,
                 `ID verified at gate during check-in by security staff`
             );
-          } catch (idError: any) {
-            console.error('Failed to verify visitor ID:', idError);
-            // Don't fail the entire check-in if ID verification fails
-            // Just log the error and continue
+          } catch {
+            // The visitor is already in, so check-in stands; but the guard is told the ID
+            // wasn't saved, rather than believing it was.
+            idNotSaved = true;
           }
         }
       } else {
@@ -274,6 +271,7 @@ export default function ManualEntry({ onEntrySuccess }: ManualEntryProps) {
                 : admittedTo?.state === 'cleared'
                     ? `Booked visit — entry recorded, sent to ${admittedTo.departmentName ?? admittedTo.hostName ?? 'reception'}`
                     : 'Entry recorded successfully',
+        ...(idNotSaved ? { message: 'Entry recorded, but the ID number wasn’t saved. Ask the visitor for it again next time.' } : {}),
         visitorName: `${foundVisitor.firstName} ${foundVisitor.lastName}`,
         time: new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true }),
       });
@@ -288,7 +286,6 @@ export default function ManualEntry({ onEntrySuccess }: ManualEntryProps) {
 
       setTimeout(() => setLastResult(null), 3000);
     } catch (error: any) {
-      console.error('Process error:', error);
       setLastResult({
         success: false,
         message: gateErrorMessage(error, 'Operation failed'),
@@ -399,7 +396,6 @@ export default function ManualEntry({ onEntrySuccess }: ManualEntryProps) {
 
       setTimeout(() => setLastResult(null), 3000);
     } catch (error: any) {
-      console.error('Registration error:', error);
       setLastResult({
         success: false,
         message: gateErrorMessage(error, 'Registration failed'),
@@ -421,8 +417,8 @@ export default function ManualEntry({ onEntrySuccess }: ManualEntryProps) {
               }}
               className={`flex-1 rounded-lg border px-6 py-4 text-sm font-medium transition-all ${
                   mode === 'entry'
-                      ? 'border-green-500/50 bg-green-500/10 text-green-400'
-                      : 'border-white/10 bg-white/5 text-zinc-400 hover:bg-white/10 hover:text-white'
+                      ? 'border-success/40 bg-success-soft text-success'
+                      : 'border-line bg-canvas text-ink-muted hover:bg-line-soft hover:text-ink'
               }`}
           >
             <div className="flex items-center justify-center gap-2">
@@ -438,8 +434,8 @@ export default function ManualEntry({ onEntrySuccess }: ManualEntryProps) {
               }}
               className={`flex-1 rounded-lg border px-6 py-4 text-sm font-medium transition-all ${
                   mode === 'exit'
-                      ? 'border-blue-500/50 bg-blue-500/10 text-blue-400'
-                      : 'border-white/10 bg-white/5 text-zinc-400 hover:bg-white/10 hover:text-white'
+                      ? 'border-primary/40 bg-primary-soft text-primary'
+                      : 'border-line bg-canvas text-ink-muted hover:bg-line-soft hover:text-ink'
               }`}
           >
             <div className="flex items-center justify-center gap-2">
@@ -454,36 +450,36 @@ export default function ManualEntry({ onEntrySuccess }: ManualEntryProps) {
             <div
                 className={`rounded-lg border p-4 ${
                     lastResult.success
-                        ? 'border-green-500/50 bg-green-500/10'
-                        : 'border-red-500/50 bg-red-500/10'
+                        ? 'border-success/40 bg-success-soft'
+                        : 'border-danger/40 bg-danger-soft'
                 }`}
             >
               <div className="flex items-start gap-3">
                 {lastResult.success ? (
-                    <Check className="h-5 w-5 text-green-400 flex-shrink-0 mt-0.5" />
+                    <Check className="h-5 w-5 text-success flex-shrink-0 mt-0.5" />
                 ) : (
-                    <AlertCircle className="h-5 w-5 text-red-400 flex-shrink-0 mt-0.5" />
+                    <AlertCircle className="h-5 w-5 text-danger flex-shrink-0 mt-0.5" />
                 )}
                 <div className="flex-1">
                   <p
                       className={`font-medium ${
-                          lastResult.success ? 'text-green-400' : 'text-red-400'
+                          lastResult.success ? 'text-success' : 'text-danger'
                       }`}
                   >
                     {lastResult.message}
                   </p>
                   {lastResult.visitorName && (
-                      <p className="mt-1 text-sm text-zinc-300">
+                      <p className="mt-1 text-sm text-ink">
                         Visitor: {lastResult.visitorName}
                       </p>
                   )}
                   {lastResult.time && (
-                      <p className="mt-1 text-xs text-zinc-400">Time: {lastResult.time}</p>
+                      <p className="mt-1 text-xs text-ink-muted">Time: {lastResult.time}</p>
                   )}
                 </div>
                 <button
                     onClick={() => setLastResult(null)}
-                    className="text-zinc-400 hover:text-white"
+                    className="text-ink-muted hover:text-ink"
                 >
                   <X className="h-4 w-4" />
                 </button>
@@ -494,16 +490,16 @@ export default function ManualEntry({ onEntrySuccess }: ManualEntryProps) {
         {/* Quick Lookup Form */}
         {!foundVisitor && !showForm && (
             <form onSubmit={handleQuickLookup} className="space-y-4">
-              <div className="rounded-xl border border-white/10 bg-white/5 p-6">
+              <div className="rounded-xl border border-line bg-canvas p-6">
                 <div className="text-center space-y-4">
-                  <div className="mx-auto w-20 h-20 rounded-xl bg-gradient-to-br from-blue-500/20 to-purple-500/20 flex items-center justify-center">
-                    <Search className="h-10 w-10 text-blue-400" />
+                  <div className="mx-auto w-20 h-20 rounded-xl bg-primary-soft flex items-center justify-center">
+                    <Search className="h-10 w-10 text-primary" />
                   </div>
                   <div>
-                    <h3 className="text-lg font-semibold text-white">
+                    <h3 className="text-lg font-semibold text-ink">
                       {mode === 'entry' ? 'Check In Visitor' : 'Check Out Visitor'}
                     </h3>
-                    <p className="mt-1 text-sm text-zinc-400">
+                    <p className="mt-1 text-sm text-ink-muted">
                       Enter ID number or phone number to lookup visitor
                     </p>
                   </div>
@@ -512,14 +508,14 @@ export default function ManualEntry({ onEntrySuccess }: ManualEntryProps) {
                       type="text"
                       value={lookupQuery}
                       onChange={(e) => setLookupQuery(e.target.value)}
-                      className="w-full rounded-lg border border-white/10 bg-white/5 px-4 py-3 text-white placeholder-zinc-500 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                      className="w-full rounded-lg border border-line bg-canvas px-4 py-3 text-ink placeholder:text-ink-faint focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
                       placeholder="ID Number or Phone Number..."
                       disabled={isLookingUp}
                       autoFocus
                   />
 
                   {isLookingUp && (
-                      <div className="flex items-center justify-center gap-2 text-blue-400">
+                      <div className="flex items-center justify-center gap-2 text-primary">
                         <Loader2 className="h-5 w-5 animate-spin" />
                         <span className="text-sm">Searching...</span>
                       </div>
@@ -531,7 +527,7 @@ export default function ManualEntry({ onEntrySuccess }: ManualEntryProps) {
                 <button
                     type="submit"
                     disabled={!lookupQuery || isLookingUp}
-                    className="rounded-lg bg-blue-600 hover:bg-blue-700 px-6 py-3 font-medium text-white transition-all disabled:opacity-50 disabled:cursor-not-allowed"
+                    className="rounded-lg bg-primary hover:bg-primary-hover px-6 py-3 font-medium text-white transition-all disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   <div className="flex items-center justify-center gap-2">
                     <Search className="h-4 w-4" />
@@ -541,7 +537,7 @@ export default function ManualEntry({ onEntrySuccess }: ManualEntryProps) {
                 <button
                     type="button"
                     onClick={() => setShowForm(true)}
-                    className="rounded-lg border border-white/10 bg-white/5 hover:bg-white/10 px-6 py-3 font-medium text-white transition-all"
+                    className="rounded-lg border border-line bg-canvas hover:bg-line-soft px-6 py-3 font-medium text-ink transition-all"
                 >
                   <div className="flex items-center justify-center gap-2">
                     <UserPlus className="h-4 w-4" />
@@ -555,16 +551,16 @@ export default function ManualEntry({ onEntrySuccess }: ManualEntryProps) {
         {/* Found Visitor Details */}
         {foundVisitor && !showForm && (
             <div className="space-y-4">
-              <div className="rounded-xl border border-green-500/30 bg-green-500/5 p-6">
+              <div className="rounded-xl border border-success/40 bg-canvas p-6">
                 <div className="text-center space-y-4">
-                  <div className="mx-auto w-20 h-20 rounded-full bg-green-500/20 flex items-center justify-center">
-                    <Check className="h-10 w-10 text-green-400" />
+                  <div className="mx-auto w-20 h-20 rounded-full bg-success-soft flex items-center justify-center">
+                    <Check className="h-10 w-10 text-success" />
                   </div>
                   <div>
-                    <h3 className="text-lg font-semibold text-white">
+                    <h3 className="text-lg font-semibold text-ink">
                       {foundVisitor.firstVisit ? 'Booked guest — first visit' : 'Visitor Found'}
                     </h3>
-                    <p className="text-xl font-bold text-green-400 mt-2">
+                    <p className="text-xl font-bold text-success mt-2">
                       {foundVisitor.firstName} {foundVisitor.lastName}
                     </p>
                   </div>
@@ -579,42 +575,42 @@ export default function ManualEntry({ onEntrySuccess }: ManualEntryProps) {
                   <div className="grid grid-cols-2 gap-3 text-left mt-4">
                     {/* ID Number - Show or Capture */}
                     {foundVisitor.idNumber ? (
-                        <div className="col-span-2 rounded-lg border border-green-500/30 bg-green-500/10 p-3">
+                        <div className="col-span-2 rounded-lg border border-success/40 bg-success-soft p-3">
                           <div className="flex items-center gap-2 mb-1">
-                            <Shield className="h-4 w-4 text-green-400" />
-                            <p className="text-xs text-green-400">ID Verified</p>
+                            <Shield className="h-4 w-4 text-success" />
+                            <p className="text-xs text-success">ID Verified</p>
                           </div>
-                          <p className="text-sm text-white font-medium">
+                          <p className="text-sm text-ink font-medium">
                             ****{foundVisitor.idNumber.slice(-4)}
                           </p>
                         </div>
                     ) : mode === 'entry' && (
-                        <div className="col-span-2 rounded-lg border border-yellow-500/30 bg-yellow-500/10 p-4">
+                        <div className="col-span-2 rounded-lg border border-accent/40 bg-accent-soft p-4">
                           <div className="flex items-center gap-2 mb-3">
-                            <IdCard className="h-4 w-4 text-yellow-400" />
-                            <p className="text-xs text-yellow-400 font-medium">ID Verification Required</p>
+                            <IdCard className="h-4 w-4 text-accent-text" />
+                            <p className="text-xs text-accent-text font-medium">ID Verification Required</p>
                           </div>
                           <div className="space-y-3">
                             <div>
-                              <label className="block text-xs text-zinc-400 mb-1">
-                                ID/Passport Number <span className="text-red-400">*</span>
+                              <label className="block text-xs text-ink-muted mb-1">
+                                ID/Passport Number <span className="text-danger">*</span>
                               </label>
                               <input
                                   type="text"
                                   value={captureIdNumber}
                                   onChange={(e) => setCaptureIdNumber(e.target.value)}
-                                  className="w-full rounded-lg border border-yellow-500/30 bg-white/5 px-3 py-2 text-white text-sm placeholder-zinc-500 focus:border-yellow-500 focus:outline-none focus:ring-2 focus:ring-yellow-500/20"
+                                  className="w-full rounded-lg border border-accent/40 bg-canvas px-3 py-2 text-ink text-sm placeholder:text-ink-faint focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/20"
                                   placeholder="Enter ID number from physical document"
                               />
                             </div>
                             <div>
-                              <label className="block text-xs text-zinc-400 mb-1">
-                                ID Type <span className="text-red-400">*</span>
+                              <label className="block text-xs text-ink-muted mb-1">
+                                ID Type <span className="text-danger">*</span>
                               </label>
                               <select
                                   value={captureIdType}
                                   onChange={(e) => setCaptureIdType(e.target.value)}
-                                  className="w-full rounded-lg border border-yellow-500/30 bg-white/5 px-3 py-2 text-white text-sm focus:border-yellow-500 focus:outline-none focus:ring-2 focus:ring-yellow-500/20"
+                                  className="w-full rounded-lg border border-accent/40 bg-canvas px-3 py-2 text-ink text-sm focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/20"
                               >
                                 <option value="">Select ID Type</option>
                                 <option value="national_id">National ID</option>
@@ -628,33 +624,33 @@ export default function ManualEntry({ onEntrySuccess }: ManualEntryProps) {
                         </div>
                     )}
 
-                    <div className="rounded-lg border border-white/10 bg-white/5 p-3">
-                      <p className="text-xs text-zinc-400">Phone</p>
-                      <p className="text-sm text-white font-medium mt-1">
+                    <div className="rounded-lg border border-line bg-canvas p-3">
+                      <p className="text-xs text-ink-muted">Phone</p>
+                      <p className="text-sm text-ink font-medium mt-1">
                         {formatPhoneForDisplay(foundVisitor.phoneNumber, DEFAULT_COUNTRY_CODE, true)}
                       </p>
                     </div>
 
                     {foundVisitor.email && (
-                        <div className="rounded-lg border border-white/10 bg-white/5 p-3">
-                          <p className="text-xs text-zinc-400">Email</p>
-                          <p className="text-sm text-white font-medium mt-1">{foundVisitor.email}</p>
+                        <div className="rounded-lg border border-line bg-canvas p-3">
+                          <p className="text-xs text-ink-muted">Email</p>
+                          <p className="text-sm text-ink font-medium mt-1">{foundVisitor.email}</p>
                         </div>
                     )}
 
                     {/* Organization Staff - Visit Type Selector */}
                     {foundVisitor.company && mode === 'entry' && (
-                        <div className="col-span-2 rounded-lg border border-blue-500/30 bg-blue-500/10 p-4">
+                        <div className="col-span-2 rounded-lg border border-primary/40 bg-primary-soft p-4">
                           <div className="flex items-center gap-2 mb-3">
-                            <Shield className="h-4 w-4 text-blue-400" />
+                            <Shield className="h-4 w-4 text-primary" />
                             <div>
-                              <p className="text-xs text-blue-400 font-medium">Organization Staff</p>
-                              <p className="text-xs text-zinc-400">{foundVisitor.company}</p>
+                              <p className="text-xs text-primary font-medium">Organization Staff</p>
+                              <p className="text-xs text-ink-muted">{foundVisitor.company}</p>
                             </div>
                           </div>
                           <div>
-                            <label className="block text-xs text-zinc-400 mb-2">
-                              Visit Type <span className="text-red-400">*</span>
+                            <label className="block text-xs text-ink-muted mb-2">
+                              Visit Type <span className="text-danger">*</span>
                             </label>
                             <div className="grid grid-cols-2 gap-2">
                               <button
@@ -662,8 +658,8 @@ export default function ManualEntry({ onEntrySuccess }: ManualEntryProps) {
                                   onClick={() => setFoundVisitor({ ...foundVisitor, visitType: 'official' })}
                                   className={`rounded-lg border px-3 py-2 text-sm font-medium transition-all ${
                                       foundVisitor.visitType === 'official'
-                                          ? 'border-blue-500 bg-blue-500/20 text-blue-400'
-                                          : 'border-white/10 bg-white/5 text-zinc-400 hover:bg-white/10'
+                                          ? 'border-primary bg-primary-soft text-primary'
+                                          : 'border-line bg-canvas text-ink-muted hover:bg-line-soft'
                                   }`}
                               >
                                 Official
@@ -673,14 +669,14 @@ export default function ManualEntry({ onEntrySuccess }: ManualEntryProps) {
                                   onClick={() => setFoundVisitor({ ...foundVisitor, visitType: 'personal' })}
                                   className={`rounded-lg border px-3 py-2 text-sm font-medium transition-all ${
                                       foundVisitor.visitType === 'personal'
-                                          ? 'border-green-500 bg-green-500/20 text-green-400'
-                                          : 'border-white/10 bg-white/5 text-zinc-400 hover:bg-white/10'
+                                          ? 'border-success bg-success-soft text-success'
+                                          : 'border-line bg-canvas text-ink-muted hover:bg-line-soft'
                                   }`}
                               >
                                 Personal
                               </button>
                             </div>
-                            <p className="text-xs text-zinc-500 mt-2">
+                            <p className="text-xs text-ink-faint mt-2">
                               {foundVisitor.visitType === 'official'
                                   ? '📋 Official: Pre-authorized visit on behalf of organization'
                                   : '🏠 Personal: Private visit, not representing organization'}
@@ -696,10 +692,10 @@ export default function ManualEntry({ onEntrySuccess }: ManualEntryProps) {
               <div className="grid grid-cols-2 gap-3">
                 <button
                     onClick={handleQuickProcess}
-                    className={`rounded-lg px-6 py-4 font-medium text-white transition-all ${
+                    className={`rounded-lg px-6 py-4 font-medium text-ink transition-all ${
                         mode === 'entry'
-                            ? 'bg-green-600 hover:bg-green-700'
-                            : 'bg-blue-600 hover:bg-blue-700'
+                            ? 'bg-success hover:opacity-90'
+                            : 'bg-primary hover:bg-primary-hover'
                     }`}
                 >
                   {mode === 'entry' ? 'Check In' : 'Check Out'}
@@ -711,7 +707,7 @@ export default function ManualEntry({ onEntrySuccess }: ManualEntryProps) {
                       setCaptureIdNumber('');
                       setCaptureIdType('');
                     }}
-                    className="rounded-lg border border-white/10 bg-white/5 hover:bg-white/10 px-6 py-4 font-medium text-white transition-all"
+                    className="rounded-lg border border-line bg-canvas hover:bg-line-soft px-6 py-4 font-medium text-ink transition-all"
                 >
                   Cancel
                 </button>
@@ -722,9 +718,9 @@ export default function ManualEntry({ onEntrySuccess }: ManualEntryProps) {
         {/* New Visitor Registration Form - SAME AS BEFORE (lines 493-732) */}
         {showForm && (
             <form onSubmit={handleNewVisitorSubmit} className="space-y-4">
-              <div className="rounded-xl border border-white/10 bg-white/5 p-6">
+              <div className="rounded-xl border border-line bg-canvas p-6">
                 <div className="flex items-center justify-between mb-4">
-                  <h3 className="text-lg font-semibold text-white">New Visitor Registration</h3>
+                  <h3 className="text-lg font-semibold text-ink">New Visitor Registration</h3>
                   <button
                       type="button"
                       onClick={() => {
@@ -748,7 +744,7 @@ export default function ManualEntry({ onEntrySuccess }: ManualEntryProps) {
                           parkingSlot: '',
                         });
                       }}
-                      className="text-zinc-400 hover:text-white"
+                      className="text-ink-muted hover:text-ink"
                   >
                     <X className="h-5 w-5" />
                   </button>
@@ -757,14 +753,14 @@ export default function ManualEntry({ onEntrySuccess }: ManualEntryProps) {
                 <div className="grid grid-cols-2 gap-4">
                   {/* First Name */}
                   <div>
-                    <label className="block text-sm text-zinc-400 mb-2">
-                      First Name <span className="text-red-400">*</span>
+                    <label className="block text-sm text-ink-muted mb-2">
+                      First Name <span className="text-danger">*</span>
                     </label>
                     <input
                         type="text"
                         value={formData.firstName}
                         onChange={(e) => setFormData({ ...formData, firstName: e.target.value })}
-                        className="w-full rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-white placeholder-zinc-500 focus:border-blue-500 focus:outline-none"
+                        className="w-full rounded-lg border border-line bg-canvas px-3 py-2 text-ink placeholder:text-ink-faint focus:border-primary focus:outline-none"
                         placeholder="John"
                         required
                     />
@@ -772,14 +768,14 @@ export default function ManualEntry({ onEntrySuccess }: ManualEntryProps) {
 
                   {/* Last Name */}
                   <div>
-                    <label className="block text-sm text-zinc-400 mb-2">
-                      Last Name <span className="text-red-400">*</span>
+                    <label className="block text-sm text-ink-muted mb-2">
+                      Last Name <span className="text-danger">*</span>
                     </label>
                     <input
                         type="text"
                         value={formData.lastName}
                         onChange={(e) => setFormData({ ...formData, lastName: e.target.value })}
-                        className="w-full rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-white placeholder-zinc-500 focus:border-blue-500 focus:outline-none"
+                        className="w-full rounded-lg border border-line bg-canvas px-3 py-2 text-ink placeholder:text-ink-faint focus:border-primary focus:outline-none"
                         placeholder="Doe"
                         required
                     />
@@ -787,14 +783,14 @@ export default function ManualEntry({ onEntrySuccess }: ManualEntryProps) {
 
                   {/* ID Number */}
                   <div>
-                    <label className="block text-sm text-zinc-400 mb-2">
-                      ID Number <span className="text-red-400">*</span>
+                    <label className="block text-sm text-ink-muted mb-2">
+                      ID Number <span className="text-danger">*</span>
                     </label>
                     <input
                         type="text"
                         value={formData.idNumber}
                         onChange={(e) => setFormData({ ...formData, idNumber: e.target.value })}
-                        className="w-full rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-white placeholder-zinc-500 focus:border-blue-500 focus:outline-none"
+                        className="w-full rounded-lg border border-line bg-canvas px-3 py-2 text-ink placeholder:text-ink-faint focus:border-primary focus:outline-none"
                         placeholder="12345678"
                         required
                     />
@@ -802,14 +798,14 @@ export default function ManualEntry({ onEntrySuccess }: ManualEntryProps) {
 
                   {/* Phone Number */}
                   <div>
-                    <label className="block text-sm text-zinc-400 mb-2">
-                      Phone Number <span className="text-red-400">*</span>
+                    <label className="block text-sm text-ink-muted mb-2">
+                      Phone Number <span className="text-danger">*</span>
                     </label>
                     <input
                         type="tel"
                         value={formData.phoneNumber}
                         onChange={(e) => setFormData({ ...formData, phoneNumber: e.target.value })}
-                        className="w-full rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-white placeholder-zinc-500 focus:border-blue-500 focus:outline-none"
+                        className="w-full rounded-lg border border-line bg-canvas px-3 py-2 text-ink placeholder:text-ink-faint focus:border-primary focus:outline-none"
                         placeholder="+254712345678"
                         required
                     />
@@ -817,48 +813,48 @@ export default function ManualEntry({ onEntrySuccess }: ManualEntryProps) {
 
                   {/* Email */}
                   <div className="col-span-2">
-                    <label className="block text-sm text-zinc-400 mb-2">Email</label>
+                    <label className="block text-sm text-ink-muted mb-2">Email</label>
                     <input
                         type="email"
                         value={formData.email}
                         onChange={(e) => setFormData({ ...formData, email: e.target.value })}
-                        className="w-full rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-white placeholder-zinc-500 focus:border-blue-500 focus:outline-none"
+                        className="w-full rounded-lg border border-line bg-canvas px-3 py-2 text-ink placeholder:text-ink-faint focus:border-primary focus:outline-none"
                         placeholder="john.doe@example.com"
                     />
                   </div>
 
                   {/* Company */}
                   <div className="col-span-2">
-                    <label className="block text-sm text-zinc-400 mb-2">Company/Organization</label>
+                    <label className="block text-sm text-ink-muted mb-2">Company/Organization</label>
                     <input
                         type="text"
                         value={formData.company}
                         onChange={(e) => setFormData({ ...formData, company: e.target.value })}
-                        className="w-full rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-white placeholder-zinc-500 focus:border-blue-500 focus:outline-none"
+                        className="w-full rounded-lg border border-line bg-canvas px-3 py-2 text-ink placeholder:text-ink-faint focus:border-primary focus:outline-none"
                         placeholder="Tech Corp"
                     />
                   </div>
 
                   {/* Purpose of Visit */}
                   <div className="col-span-2">
-                    <label className="block text-sm text-zinc-400 mb-2">Purpose of Visit</label>
+                    <label className="block text-sm text-ink-muted mb-2">Purpose of Visit</label>
                     <input
                         type="text"
                         value={formData.purposeOfVisit}
                         onChange={(e) => setFormData({ ...formData, purposeOfVisit: e.target.value })}
-                        className="w-full rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-white placeholder-zinc-500 focus:border-blue-500 focus:outline-none"
+                        className="w-full rounded-lg border border-line bg-canvas px-3 py-2 text-ink placeholder:text-ink-faint focus:border-primary focus:outline-none"
                         placeholder="Meeting, Interview, Delivery, etc."
                     />
                   </div>
 
                   {/* Person to Visit */}
                   <div className="col-span-2">
-                    <label className="block text-sm text-zinc-400 mb-2">Person to Visit</label>
+                    <label className="block text-sm text-ink-muted mb-2">Person to Visit</label>
                     <input
                         type="text"
                         value={formData.personToVisit}
                         onChange={(e) => setFormData({ ...formData, personToVisit: e.target.value })}
-                        className="w-full rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-white placeholder-zinc-500 focus:border-blue-500 focus:outline-none"
+                        className="w-full rounded-lg border border-line bg-canvas px-3 py-2 text-ink placeholder:text-ink-faint focus:border-primary focus:outline-none"
                         placeholder="Jane Smith, HR Department"
                     />
                   </div>
@@ -866,10 +862,10 @@ export default function ManualEntry({ onEntrySuccess }: ManualEntryProps) {
               </div>
 
               {/* Vehicle Information Section */}
-              <div className="rounded-xl border border-white/10 bg-white/5 p-6">
+              <div className="rounded-xl border border-line bg-canvas p-6">
                 <div className="flex items-center gap-3 mb-4">
-                  <Car className="h-5 w-5 text-blue-400" />
-                  <h4 className="text-sm font-semibold text-white">Vehicle Information</h4>
+                  <Car className="h-5 w-5 text-primary" />
+                  <h4 className="text-sm font-semibold text-ink">Vehicle Information</h4>
                 </div>
 
                 {/* Has Vehicle Checkbox */}
@@ -879,9 +875,9 @@ export default function ManualEntry({ onEntrySuccess }: ManualEntryProps) {
                         type="checkbox"
                         checked={formData.hasVehicle}
                         onChange={(e) => setFormData({ ...formData, hasVehicle: e.target.checked })}
-                        className="w-4 h-4 rounded border-white/10 bg-white/5 text-blue-600 focus:ring-2 focus:ring-blue-500/20"
+                        className="w-4 h-4 rounded border-line bg-canvas text-primary focus:ring-2 focus:ring-primary/20"
                     />
-                    <span className="text-sm text-zinc-300">Visitor arrived with a vehicle</span>
+                    <span className="text-sm text-ink">Visitor arrived with a vehicle</span>
                   </label>
                 </div>
 
@@ -889,14 +885,14 @@ export default function ManualEntry({ onEntrySuccess }: ManualEntryProps) {
                     <div className="grid grid-cols-2 gap-4 mt-4">
                       {/* Vehicle Registration */}
                       <div className="col-span-2">
-                        <label className="block text-sm text-zinc-400 mb-2">
-                          Vehicle Registration <span className="text-red-400">*</span>
+                        <label className="block text-sm text-ink-muted mb-2">
+                          Vehicle Registration <span className="text-danger">*</span>
                         </label>
                         <input
                             type="text"
                             value={formData.vehicleRegistration}
                             onChange={(e) => setFormData({ ...formData, vehicleRegistration: e.target.value })}
-                            className="w-full rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-white placeholder-zinc-500 focus:border-blue-500 focus:outline-none"
+                            className="w-full rounded-lg border border-line bg-canvas px-3 py-2 text-ink placeholder:text-ink-faint focus:border-primary focus:outline-none"
                             placeholder="KXX 123Y"
                             required={formData.hasVehicle}
                         />
@@ -904,48 +900,48 @@ export default function ManualEntry({ onEntrySuccess }: ManualEntryProps) {
 
                       {/* Vehicle Make */}
                       <div>
-                        <label className="block text-sm text-zinc-400 mb-2">Make</label>
+                        <label className="block text-sm text-ink-muted mb-2">Make</label>
                         <input
                             type="text"
                             value={formData.vehicleMake}
                             onChange={(e) => setFormData({ ...formData, vehicleMake: e.target.value })}
-                            className="w-full rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-white placeholder-zinc-500 focus:border-blue-500 focus:outline-none"
+                            className="w-full rounded-lg border border-line bg-canvas px-3 py-2 text-ink placeholder:text-ink-faint focus:border-primary focus:outline-none"
                             placeholder="Toyota"
                         />
                       </div>
 
                       {/* Vehicle Model */}
                       <div>
-                        <label className="block text-sm text-zinc-400 mb-2">Model</label>
+                        <label className="block text-sm text-ink-muted mb-2">Model</label>
                         <input
                             type="text"
                             value={formData.vehicleModel}
                             onChange={(e) => setFormData({ ...formData, vehicleModel: e.target.value })}
-                            className="w-full rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-white placeholder-zinc-500 focus:border-blue-500 focus:outline-none"
+                            className="w-full rounded-lg border border-line bg-canvas px-3 py-2 text-ink placeholder:text-ink-faint focus:border-primary focus:outline-none"
                             placeholder="Camry"
                         />
                       </div>
 
                       {/* Vehicle Color */}
                       <div>
-                        <label className="block text-sm text-zinc-400 mb-2">Color</label>
+                        <label className="block text-sm text-ink-muted mb-2">Color</label>
                         <input
                             type="text"
                             value={formData.vehicleColor}
                             onChange={(e) => setFormData({ ...formData, vehicleColor: e.target.value })}
-                            className="w-full rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-white placeholder-zinc-500 focus:border-blue-500 focus:outline-none"
+                            className="w-full rounded-lg border border-line bg-canvas px-3 py-2 text-ink placeholder:text-ink-faint focus:border-primary focus:outline-none"
                             placeholder="Silver"
                         />
                       </div>
 
                       {/* Parking Slot */}
                       <div>
-                        <label className="block text-sm text-zinc-400 mb-2">Parking Slot</label>
+                        <label className="block text-sm text-ink-muted mb-2">Parking Slot</label>
                         <input
                             type="text"
                             value={formData.parkingSlot}
                             onChange={(e) => setFormData({ ...formData, parkingSlot: e.target.value })}
-                            className="w-full rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-white placeholder-zinc-500 focus:border-blue-500 focus:outline-none"
+                            className="w-full rounded-lg border border-line bg-canvas px-3 py-2 text-ink placeholder:text-ink-faint focus:border-primary focus:outline-none"
                             placeholder="A12"
                         />
                       </div>
@@ -955,7 +951,7 @@ export default function ManualEntry({ onEntrySuccess }: ManualEntryProps) {
 
               <button
                   type="submit"
-                  className="w-full rounded-lg bg-green-600 hover:bg-green-700 px-6 py-4 font-medium text-white transition-all"
+                  className="w-full rounded-lg bg-success hover:opacity-90 px-6 py-4 font-medium text-white transition-all"
               >
                 Register & Check In
               </button>
@@ -963,9 +959,9 @@ export default function ManualEntry({ onEntrySuccess }: ManualEntryProps) {
         )}
 
         {/* Instructions */}
-        <div className="rounded-lg border border-white/10 bg-white/5 p-4">
-          <h4 className="text-sm font-medium text-white mb-2">Instructions:</h4>
-          <ul className="text-sm text-zinc-400 space-y-1">
+        <div className="rounded-lg border border-line bg-canvas p-4">
+          <h4 className="text-sm font-medium text-ink mb-2">Instructions:</h4>
+          <ul className="text-sm text-ink-muted space-y-1">
             <li>• Search by ID or phone for returning visitors, and for guests somebody booked in</li>
             <li>• If visitor has no ID on file, capture it during check-in</li>
             <li>• Organization staff: Select "Official" for work visits, "Personal" for private visits</li>

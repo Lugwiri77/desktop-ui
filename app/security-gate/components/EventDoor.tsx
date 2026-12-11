@@ -1,5 +1,3 @@
-'use client';
-
 /**
  * Admitting ticket holders from the gate screen (§19.2).
  *
@@ -112,7 +110,7 @@ export default function EventDoor() {
 
   if (assignments.length === 0) {
     return (
-      <div className="rounded-lg border border-white/10 bg-white/5 p-4 text-sm text-zinc-400">
+      <div className="rounded-lg border border-line bg-canvas p-4 text-sm text-ink-muted">
         You are not on any event door at the moment. An administrator puts people on a door
         from Events → Our events → Door.
       </div>
@@ -126,13 +124,13 @@ export default function EventDoor() {
           key={a.eventId}
           className={`rounded-lg border p-3 text-sm ${
             a.isOpenNow
-              ? 'border-green-500/30 bg-green-500/10 text-green-200'
-              : 'border-white/10 bg-white/5 text-zinc-400'
+              ? 'border-success/40 bg-success-soft text-success'
+              : 'border-line bg-canvas text-ink-muted'
           }`}
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <p className="font-medium text-white">{a.eventTitle}</p>
+              <p className="font-medium text-ink">{a.eventTitle}</p>
               <p className="text-xs opacity-80">
                 {formatEventWhen(a.startsAt)}
                 {a.venueName ? ` · ${a.venueName}` : ''} ·{' '}
@@ -155,7 +153,7 @@ export default function EventDoor() {
         className="flex items-end gap-3"
       >
         <div className="flex-1">
-          <label className="mb-1 block text-xs font-medium text-zinc-400">
+          <label className="mb-1 block text-xs font-medium text-ink-muted">
             Scan a ticket — or the person&apos;s Kastaem code
           </label>
           <input
@@ -164,7 +162,7 @@ export default function EventDoor() {
             onChange={(e) => setCode(e.target.value)}
             placeholder="Point the reader at the ticket"
             autoComplete="off"
-            className="w-full rounded-lg border border-white/10 bg-zinc-800 px-4 py-3 text-white placeholder-zinc-500 focus:border-blue-400 focus:outline-none"
+            className="w-full rounded-lg border border-line bg-canvas px-4 py-3 text-ink placeholder:text-ink-faint focus:border-primary focus:outline-none"
             // Refocused after every blur that is not a move to another control, so a
             // reader's keystrokes never land somewhere else.
             onBlur={(e) => {
@@ -177,7 +175,7 @@ export default function EventDoor() {
         <button
           type="submit"
           disabled={check.isPending || !code.trim()}
-          className="flex items-center gap-2 rounded-lg bg-blue-600 px-5 py-3 text-sm font-medium text-white hover:bg-blue-500 disabled:opacity-50"
+          className="flex items-center gap-2 rounded-lg bg-primary px-5 py-3 text-sm font-medium text-white hover:bg-primary-hover disabled:opacity-50"
         >
           {check.isPending ? (
             <Loader2 className="h-4 w-4 animate-spin" />
@@ -188,7 +186,7 @@ export default function EventDoor() {
         </button>
       </form>
 
-      <p className="text-xs text-zinc-500">
+      <p className="text-xs text-ink-faint">
         Admitted {admittedCount} · refused {refusedCount} this session. A ticket admits once;
         a person&apos;s own code does not admit on its own — it finds what they are here for.
       </p>
@@ -216,22 +214,22 @@ function Verdict({
     <div
       className={`rounded-xl border p-5 ${
         good
-          ? 'border-green-500/30 bg-green-500/10'
-          : 'border-red-500/30 bg-red-500/10'
+          ? 'border-success/40 bg-success-soft'
+          : 'border-danger/40 bg-danger-soft'
       }`}
     >
       <div className="flex items-start gap-3">
         {good ? (
-          <Check className="mt-0.5 h-6 w-6 flex-shrink-0 text-green-400" />
+          <Check className="mt-0.5 h-6 w-6 flex-shrink-0 text-success" />
         ) : (
-          <AlertCircle className="mt-0.5 h-6 w-6 flex-shrink-0 text-red-400" />
+          <AlertCircle className="mt-0.5 h-6 w-6 flex-shrink-0 text-danger" />
         )}
 
         <div className="min-w-0 flex-1">
           {outcome.kind === 'ticket' ? (
             <>
               <div className="flex items-start justify-between gap-3">
-                <p className={`text-lg font-semibold ${good ? 'text-green-200' : 'text-red-200'}`}>
+                <p className={`text-lg font-semibold ${good ? 'text-success' : 'text-danger-text'}`}>
                   {good ? 'Let them in' : 'Do not admit'}
                 </p>
                 {/* The tier, large, beside the verdict. At a tiered event "let them in"
@@ -239,15 +237,15 @@ function Verdict({
                     reading "VVIP" out of a detail line will eventually wave somebody into
                     the wrong room. */}
                 {good && outcome.result.ticket?.ticketTypeName && (
-                  <span className="flex-shrink-0 rounded-md bg-white/15 px-3 py-1.5 text-base font-bold tracking-wide text-white uppercase">
+                  <span className="flex-shrink-0 rounded-md bg-canvas px-3 py-1.5 text-base font-bold tracking-wide text-ink uppercase">
                     {outcome.result.ticket.ticketTypeName}
                   </span>
                 )}
               </div>
-              <p className="mt-0.5 text-sm text-zinc-300">{outcome.result.message}</p>
+              <p className="mt-0.5 text-sm text-ink">{outcome.result.message}</p>
               {outcome.result.ticket && (
-                <p className="mt-2 text-sm text-zinc-400">
-                  <span className="font-medium text-white">
+                <p className="mt-2 text-sm text-ink-muted">
+                  <span className="font-medium text-ink">
                     {outcome.result.ticket.holderName || 'No name given'}
                   </span>
                   {' · '}
@@ -257,14 +255,14 @@ function Verdict({
             </>
           ) : (
             <>
-              <p className={`text-lg font-semibold ${good ? 'text-green-200' : 'text-red-200'}`}>
+              <p className={`text-lg font-semibold ${good ? 'text-success' : 'text-danger-text'}`}>
                 {!outcome.result.found
                   ? 'Not recognised'
                   : good
                     ? 'Found them'
                     : 'Nothing admits them'}
               </p>
-              <p className="mt-0.5 text-sm text-zinc-300">
+              <p className="mt-0.5 text-sm text-ink">
                 {outcome.result.name ? `${outcome.result.name} — ` : ''}
                 {outcome.result.message}
               </p>
@@ -274,27 +272,27 @@ function Verdict({
                   {outcome.result.admissions.map((a) => (
                     <li
                       key={`${a.kind}-${a.id}`}
-                      className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-black/20 p-3"
+                      className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-canvas p-3"
                     >
                       <div>
-                        <p className="text-sm font-medium text-white">
+                        <p className="text-sm font-medium text-ink">
                           {a.title}
-                          <span className="ml-2 text-xs font-normal text-zinc-400">
+                          <span className="ml-2 text-xs font-normal text-ink-muted">
                             {a.kind === 'pre_visit' ? 'visit' : a.kind}
                           </span>
                         </p>
-                        <p className="text-xs text-zinc-400">
+                        <p className="text-xs text-ink-muted">
                           {[a.detail, a.startsAt ? formatEventWhen(a.startsAt) : null]
                             .filter(Boolean)
                             .join(' · ')}
                         </p>
-                        <p className="text-xs font-medium text-zinc-300">{a.statusLabel}</p>
+                        <p className="text-xs font-medium text-ink">{a.statusLabel}</p>
                       </div>
                       {a.admitsNow && a.qrCodeToken && (
                         <button
                           disabled={busy}
                           onClick={() => onAdmit(a.qrCodeToken!)}
-                          className="flex items-center gap-2 rounded-lg bg-green-600 px-4 py-2 text-sm font-medium text-white hover:bg-green-500 disabled:opacity-50"
+                          className="flex items-center gap-2 rounded-lg bg-success px-4 py-2 text-sm font-medium text-white hover:opacity-90 disabled:opacity-50"
                         >
                           {busy ? (
                             <Loader2 className="h-4 w-4 animate-spin" />

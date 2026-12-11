@@ -1,5 +1,3 @@
-'use client';
-
 import { useState, useRef, useEffect } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import {
@@ -121,7 +119,7 @@ export default function QuickSearch({ onClose }: QuickSearchProps) {
       {/* Search Input */}
       <div className="relative">
         <div className="absolute left-3 top-1/2 -translate-y-1/2">
-          <Search className="h-4 w-4 text-zinc-400" />
+          <Search className="h-4 w-4 text-ink-muted" />
         </div>
         <input
           ref={inputRef}
@@ -130,7 +128,7 @@ export default function QuickSearch({ onClose }: QuickSearchProps) {
           onChange={(e) => setQuery(e.target.value)}
           onKeyPress={handleKeyPress}
           placeholder="Search by name or phone (last 4 digits)..."
-          className="w-full rounded-lg border border-white/10 bg-white/5 pl-10 pr-24 py-3 text-sm text-white placeholder-zinc-500 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+          className="w-full rounded-lg border border-line bg-canvas pl-10 pr-24 py-3 text-sm text-ink placeholder:text-ink-faint focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
           disabled={isSearching}
           aria-label="Search for visitor"
         />
@@ -143,16 +141,16 @@ export default function QuickSearch({ onClose }: QuickSearchProps) {
                 setError(null);
                 inputRef.current?.focus();
               }}
-              className="p-1.5 rounded hover:bg-white/10 transition-colors"
+              className="p-1.5 rounded hover:bg-line-soft transition-colors"
               aria-label="Clear search"
             >
-              <X className="h-4 w-4 text-zinc-400" />
+              <X className="h-4 w-4 text-ink-muted" />
             </button>
           )}
           <button
             onClick={handleSearch}
             disabled={isSearching || !query.trim()}
-            className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+            className="px-3 py-1.5 rounded-lg bg-primary hover:bg-primary-hover text-white text-xs font-medium disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
           >
             {isSearching ? (
               <Loader2 className="h-4 w-4 animate-spin" />
@@ -165,32 +163,32 @@ export default function QuickSearch({ onClose }: QuickSearchProps) {
 
       {/* Error Message */}
       {error && (
-        <div className="rounded-lg border border-red-500/50 bg-red-500/10 p-3 flex items-start gap-2">
-          <AlertCircle className="h-4 w-4 text-red-400 flex-shrink-0 mt-0.5" />
-          <p className="text-sm text-red-400">{error}</p>
+        <div className="rounded-lg border border-danger/40 bg-danger-soft p-3 flex items-start gap-2">
+          <AlertCircle className="h-4 w-4 text-danger flex-shrink-0 mt-0.5" />
+          <p className="text-sm text-danger">{error}</p>
         </div>
       )}
 
       {/* Search Results */}
       {results.length > 0 && (
         <div className="space-y-2 max-h-[400px] overflow-y-auto">
-          <p className="text-xs text-zinc-400 mb-2">
+          <p className="text-xs text-ink-muted mb-2">
             Found {results.length} visitor{results.length !== 1 ? 's' : ''}
           </p>
           {results.map((visitor) => (
             <div
               key={visitor.id}
-              className="rounded-lg border border-white/10 bg-white/5 p-4 hover:bg-white/10 transition-colors"
+              className="rounded-lg border border-line bg-canvas p-4 hover:bg-line-soft transition-colors"
             >
               <div className="flex items-start justify-between gap-3">
                 <div className="flex-1 min-w-0">
                   {/* Visitor Name & Phone */}
                   <div className="flex items-center gap-2 mb-2">
-                    <h4 className="font-medium text-white">
+                    <h4 className="font-medium text-ink">
                       {visitor.visitorFullName}
                     </h4>
-                    <span className="text-xs text-zinc-500">•</span>
-                    <span className="text-sm text-zinc-400">
+                    <span className="text-xs text-ink-faint">•</span>
+                    <span className="text-sm text-ink-muted">
                       {maskPhone(visitor.visitorPhoneNumber)}
                     </span>
                   </div>
@@ -200,8 +198,8 @@ export default function QuickSearch({ onClose }: QuickSearchProps) {
                     <div
                       className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-lg text-xs font-medium ${
                         visitor.status === 'inside'
-                          ? 'bg-green-500/10 text-green-400 border border-green-500/50'
-                          : 'bg-zinc-500/10 text-zinc-400 border border-zinc-500/50'
+                          ? 'bg-success-soft text-success border border-success/40'
+                          : 'bg-canvas text-ink-muted border border-line'
                       }`}
                     >
                       {visitor.status === 'inside' ? (
@@ -214,7 +212,7 @@ export default function QuickSearch({ onClose }: QuickSearchProps) {
                   </div>
 
                   {/* Details */}
-                  <div className="space-y-1.5 text-xs text-zinc-400">
+                  <div className="space-y-1.5 text-xs text-ink-muted">
                     {visitor.entryTime && (
                       <div className="flex items-center gap-2">
                         <Clock className="h-3 w-3" />
@@ -237,7 +235,7 @@ export default function QuickSearch({ onClose }: QuickSearchProps) {
                   <button
                     onClick={() => handleManualCheckout(visitor)}
                     disabled={checkoutMutation.isPending}
-                    className="px-3 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium flex items-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                    className="px-3 py-2 rounded-lg bg-primary hover:bg-primary-hover text-white text-xs font-medium flex items-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
                   >
                     <LogOut className="h-3 w-3" />
                     Check Out
@@ -252,29 +250,29 @@ export default function QuickSearch({ onClose }: QuickSearchProps) {
       {/* Loading State */}
       {isSearching && (
         <div className="flex items-center justify-center py-8">
-          <Loader2 className="h-6 w-6 text-blue-400 animate-spin" />
+          <Loader2 className="h-6 w-6 text-primary animate-spin" />
         </div>
       )}
 
       {/* Confirmation Dialog */}
       {selectedVisitor && (
         <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
-          <div className="bg-zinc-900 rounded-xl border border-white/10 max-w-md w-full p-6">
-            <h3 className="text-lg font-semibold text-white mb-2">
+          <div className="bg-surface rounded-xl border border-line max-w-md w-full p-6">
+            <h3 className="text-lg font-semibold text-ink mb-2">
               Confirm Manual Checkout
             </h3>
-            <p className="text-sm text-zinc-400 mb-4">
+            <p className="text-sm text-ink-muted mb-4">
               Are you sure you want to manually check out{' '}
-              <span className="text-white font-medium">
+              <span className="text-ink font-medium">
                 {selectedVisitor.visitorFullName}
               </span>
               ?
             </p>
 
-            <div className="rounded-lg border border-orange-500/50 bg-orange-500/10 p-3 mb-4">
+            <div className="rounded-lg border border-accent/40 bg-accent-soft p-3 mb-4">
               <div className="flex items-start gap-2">
-                <AlertCircle className="h-4 w-4 text-orange-400 flex-shrink-0 mt-0.5" />
-                <p className="text-xs text-orange-400">
+                <AlertCircle className="h-4 w-4 text-accent-text flex-shrink-0 mt-0.5" />
+                <p className="text-xs text-accent-text">
                   This action will record an exit without scanning their QR code.
                   Only use this if the visitor has already left the premises.
                 </p>
@@ -285,14 +283,14 @@ export default function QuickSearch({ onClose }: QuickSearchProps) {
               <button
                 onClick={() => setSelectedVisitor(null)}
                 disabled={checkoutMutation.isPending}
-                className="flex-1 px-4 py-2 rounded-lg border border-white/10 bg-white/5 hover:bg-white/10 text-white text-sm font-medium transition-colors disabled:opacity-50"
+                className="flex-1 px-4 py-2 rounded-lg border border-line bg-canvas hover:bg-line-soft text-ink text-sm font-medium transition-colors disabled:opacity-50"
               >
                 Cancel
               </button>
               <button
                 onClick={confirmCheckout}
                 disabled={checkoutMutation.isPending}
-                className="flex-1 px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium flex items-center justify-center gap-2 disabled:opacity-50 transition-colors"
+                className="flex-1 px-4 py-2 rounded-lg bg-primary hover:bg-primary-hover text-white text-sm font-medium flex items-center justify-center gap-2 disabled:opacity-50 transition-colors"
               >
                 {checkoutMutation.isPending ? (
                   <>
@@ -309,9 +307,9 @@ export default function QuickSearch({ onClose }: QuickSearchProps) {
       )}
 
       {/* Instructions */}
-      <div className="rounded-lg border border-white/10 bg-white/5 p-3">
-        <p className="text-xs text-zinc-400">
-          <strong className="text-zinc-300">Search tips:</strong> Enter at least 3
+      <div className="rounded-lg border border-line bg-canvas p-3">
+        <p className="text-xs text-ink-muted">
+          <strong className="text-ink">Search tips:</strong> Enter at least 3
           characters. You can search by full/partial name or the last 4 digits of
           the phone number.
         </p>

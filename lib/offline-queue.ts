@@ -1,5 +1,13 @@
+import { apiRequest } from './api';
+
 /**
  * Offline Mutation Queue
+ *
+ * Holds GraphQL writes made while offline, exactly as they would have been sent
+ * (`body` is `{ query, variables }`), and replays them through the normal request path
+ * (`apiRequest`: the Tauri side, the token, refresh) once the network is back. Only
+ * writes that are safe to apply later are queued (see `graphqlOrQueue` in graphql.ts);
+ * every other write fails at once while offline.
  *
  * Stores failed mutations and retries them when online.
  * Works across ALL desktop-ui modules: Real Estate, Education, Visitor Management, etc.
@@ -22,7 +30,8 @@ export interface QueuedMutation {
   failedAt?: number;
 }
 
-const QUEUE_STORAGE_KEY = 'offline_mutation_queue_v1';
+// v2: entries hold the GraphQL request itself (v1 held form values, which couldn't be replayed)
+const QUEUE_STORAGE_KEY = 'offline_mutation_queue_v2';
 const MAX_QUEUE_SIZE = 100;
 const MAX_QUEUE_AGE_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 
@@ -45,7 +54,6 @@ export function getQueuedMutations(): QueuedMutation[] {
     // Update storage if any were removed
     if (validQueue.length !== queue.length) {
       localStorage.setItem(QUEUE_STORAGE_KEY, JSON.stringify(validQueue));
-      console.log(`🗑️ Removed ${queue.length - validQueue.length} expired mutations`);
     }
 
     return validQueue;
@@ -63,17 +71,9 @@ export function queueMutation(mutation: Omit<QueuedMutation, 'id' | 'timestamp' 
 
   const queue = getQueuedMutations();
 
-  // Check if queue is full
+  // Full: refuse the new change rather than silently dropping an older one
   if (queue.length >= MAX_QUEUE_SIZE) {
-    console.warn('⚠️ Mutation queue is full. Removing oldest low-priority item.');
-    // Remove oldest low-priority item
-    const lowPriorityIndex = queue.findIndex(m => m.priority === 'low');
-    if (lowPriorityIndex !== -1) {
-      queue.splice(lowPriorityIndex, 1);
-    } else {
-      // If no low priority items, remove oldest
-      queue.shift();
-    }
+    throw new Error(`${MAX_QUEUE_SIZE} changes are already waiting to be sent. Reconnect before making more.`);
   }
 
   const queuedMutation: QueuedMutation = {
@@ -97,7 +97,6 @@ export function queueMutation(mutation: Omit<QueuedMutation, 'id' | 'timestamp' 
 
   localStorage.setItem(QUEUE_STORAGE_KEY, JSON.stringify(queue));
 
-  console.log(`📦 Queued mutation: [${mutation.module}] ${mutation.operation} (${queue.length} in queue)`);
 
   // Dispatch event for UI updates
   window.dispatchEvent(new CustomEvent('queueUpdated', { detail: { queue } }));
@@ -116,7 +115,6 @@ export function dequeueMutation(id: string): void {
 
   localStorage.setItem(QUEUE_STORAGE_KEY, JSON.stringify(filtered));
 
-  console.log(`✅ Dequeued mutation: ${id} (${filtered.length} remaining)`);
 
   // Dispatch event for UI updates
   window.dispatchEvent(new CustomEvent('queueUpdated', { detail: { queue: filtered } }));
@@ -162,7 +160,6 @@ export function updateMutationRetryCount(id: string, error?: string): boolean {
 export function clearQueue(): void {
   if (typeof window === 'undefined') return;
   localStorage.removeItem(QUEUE_STORAGE_KEY);
-  console.log('🗑️ Cleared all queued mutations');
   window.dispatchEvent(new CustomEvent('queueUpdated', { detail: { queue: [] } }));
 }
 
@@ -176,7 +173,6 @@ export function clearModuleQueue(module: string): void {
   const filtered = queue.filter(m => m.module !== module);
 
   localStorage.setItem(QUEUE_STORAGE_KEY, JSON.stringify(filtered));
-  console.log(`🗑️ Cleared ${queue.length - filtered.length} mutations for module: ${module}`);
   window.dispatchEvent(new CustomEvent('queueUpdated', { detail: { queue: filtered } }));
 }
 
@@ -213,11 +209,9 @@ export async function processQueue(
   const queue = getQueuedMutations();
 
   if (queue.length === 0) {
-    console.log('📭 No queued mutations to process');
     return { success: 0, failed: 0, errors: [] };
   }
 
-  console.log(`🔄 Processing ${queue.length} queued mutations...`);
 
   // Dispatch sync start event
   window.dispatchEvent(new CustomEvent('syncStart', { detail: { total: queue.length } }));
@@ -259,7 +253,6 @@ export async function processQueue(
     }
   }
 
-  console.log(`✅ Queue processing complete: ${success} success, ${failed} failed permanently`);
 
   // Dispatch sync complete event
   window.dispatchEvent(new CustomEvent('syncComplete', {
@@ -286,7 +279,6 @@ export function retryMutation(id: string): void {
     mutation.failedAt = undefined;
 
     localStorage.setItem(QUEUE_STORAGE_KEY, JSON.stringify(queue));
-    console.log(`🔄 Resetting mutation for retry: [${mutation.module}] ${mutation.operation}`);
     window.dispatchEvent(new CustomEvent('queueUpdated', { detail: { queue } }));
   }
 }
@@ -296,4 +288,24 @@ export function retryMutation(id: string): void {
  */
 export function removeMutation(id: string): void {
   dequeueMutation(id);
+}
+
+/**
+ * Send one queued write to the server. Throws with the server's message if it refuses
+ * (a GraphQL error, or a `{ success: false, message }` answer), so the entry stays in
+ * the queue as failed and the user sees why.
+ */
+export async function replayQueuedMutation(mutation: QueuedMutation): Promise<void> {
+  const response = await apiRequest<{ data?: Record<string, unknown>; errors?: Array<{ message: string }> }>(
+    mutation.endpoint,
+    { method: mutation.method, body: mutation.body },
+  );
+  if (response.errors?.length) {
+    throw new Error(response.errors.map((e) => e.message).join(', '));
+  }
+  for (const value of Object.values(response.data ?? {})) {
+    if (value && typeof value === 'object' && (value as { success?: unknown }).success === false) {
+      throw new Error(String((value as { message?: unknown }).message ?? 'The server refused this change'));
+    }
+  }
 }

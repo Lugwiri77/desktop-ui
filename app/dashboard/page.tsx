@@ -6,10 +6,14 @@
  *   property administrators → Property management.
  * Everyone else sees figures that are real (schools' come from the server) and links to
  * the screens they can use. No placeholder numbers.
+ *
+ * Guards go to the gate screen. They used to have their stored sign-in wiped and land on the
+ * sign-in page, with their session still open on the server.
  */
 
 import { useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
+import { useQuery } from '@tanstack/react-query'
 import {
   BanknotesIcon,
   BuildingOfficeIcon,
@@ -20,13 +24,14 @@ import {
   UsersIcon,
   VideoCameraIcon,
 } from '@heroicons/react/24/outline'
-import { logout, isAuthenticated } from '@/lib/api'
+import { isAuthenticated } from '@/lib/api'
 import { departmentManagerHome } from '@/lib/department-home'
 import { getMyVisitorAccess, isFrontDesk } from '@/lib/visitor-management'
 import { loadUserInfo, isAdministrator, getUserRoleDisplayName, getAccountTypeDisplayName, isAllowedUser, UserInfo } from '@/lib/roles'
 import { createLayoutUserInfo } from '@/lib/layout-utils'
 import { graphql } from '@/lib/graphql'
-import { ApplicationLayout } from '../components/application-layout'
+import { DesktopPage } from '../components/desktop-page'
+import { VerifyBanner } from '../components/verify-banner'
 import { FullPageSpinner, LinkCard, Notice, PageHeader, StatGrid } from '../components/kastaem-kit'
 
 interface InstitutionStatistics {
@@ -60,17 +65,15 @@ const SUBCATEGORY_NAME: Record<string, string> = {
 
 export default function DashboardPage() {
   const router = useRouter()
-  const [userInfo, setUserInfo] = useState<UserInfo | null>(null)
-  const [stats, setStats] = useState<InstitutionStatistics | null>(null)
-  const [statsError, setStatsError] = useState(false)
+  // Whether this person stays here; decided before anything is drawn, so nobody sees the
+  // dashboard flash before being sent to their own home screen.
+  const [stays, setStays] = useState(false)
 
   useEffect(() => {
     if (!isAuthenticated()) return router.replace('/login')
+    if (localStorage.getItem('security_staff_info')) return router.replace('/security-gate')
     const info = loadUserInfo()
-    if (!info || !isAllowedUser(info.userRole)) {
-      localStorage.clear()
-      return router.replace('/login')
-    }
+    if (!info || !isAllowedUser(info.userRole)) return router.replace('/login')
 
     if (!isAdministrator(info.userRole)) {
       // Front desk → Reception; department managers → their department
@@ -82,7 +85,7 @@ export default function DashboardPage() {
             if (cancelled) return
             if (frontDesk) router.replace('/reception')
             else if (info.staffRole === 'DepartmentManager') router.replace(departmentManagerHome(info.department))
-            else setUserInfo(info)
+            else setStays(true)
           })
       return () => {
         cancelled = true
@@ -90,45 +93,38 @@ export default function DashboardPage() {
     }
 
     if (info.realEstateBusinessSubcategory) return router.replace('/property-management')
-    setUserInfo(info)
+    setStays(true)
   }, [router])
 
-  const isSchool = userInfo?.organizationType === 'EducationalInstitution'
+  if (!stays) return <FullPageSpinner />
+  return <DesktopPage>{(user) => <Home userInfo={user} />}</DesktopPage>
+}
 
-  useEffect(() => {
-    if (!userInfo?.organizationId || !isSchool) return
-    graphql<{ getInstitutionStatistics: InstitutionStatistics }>(INSTITUTION_STATISTICS, { institutionId: userInfo.organizationId })
-        .then((r) => setStats(r.getInstitutionStatistics))
-        .catch((e: unknown) => {
-          setStatsError(true)
-          console.error('Institution statistics failed:', e instanceof Error ? e.message : String(e))
-        })
-  }, [userInfo, isSchool])
-
-  const handleLogout = async () => {
-    try {
-      await logout()
-    } catch {
-      localStorage.clear()
-    }
-    router.push('/login')
-  }
-
-  if (!userInfo) return <FullPageSpinner />
-
+function Home({ userInfo }: { userInfo: UserInfo }) {
+  const isSchool = userInfo.organizationType === 'EducationalInstitution'
   const admin = isAdministrator(userInfo.userRole)
+
+  const { data: stats, isError: statsError } = useQuery({
+    queryKey: ['institutionStatistics', userInfo.organizationId],
+    queryFn: () =>
+        graphql<{ getInstitutionStatistics: InstitutionStatistics }>(INSTITUTION_STATISTICS, { institutionId: userInfo.organizationId })
+            .then((r) => r.getInstitutionStatistics),
+    enabled: admin && isSchool && !!userInfo.organizationId,
+  })
+
   const layoutUser = createLayoutUserInfo(userInfo)
   const sub = layoutUser.educationalInstitutionSubcategory ?? ''
   const higher = sub === 'University' || sub === 'College'
 
   return (
-      <ApplicationLayout userInfo={layoutUser} onLogout={handleLogout} roleDisplayName={getUserRoleDisplayName(userInfo.userRole)} isAdmin={admin}>
         <div className="space-y-8">
           <PageHeader
               eyebrow={getAccountTypeDisplayName(userInfo.accountType)}
               title={layoutUser.organizationName ? `Welcome, ${layoutUser.organizationName}` : 'Welcome'}
               description={`Signed in as ${getUserRoleDisplayName(userInfo.userRole)}.`}
           />
+
+          {admin && <VerifyBanner />}
 
           {admin && isSchool && (
               <>
@@ -183,7 +179,6 @@ export default function DashboardPage() {
 
           {!admin && <Notice>Some screens depend on your role. Ask your administrator if you need access to more.</Notice>}
         </div>
-      </ApplicationLayout>
   )
 }
 

@@ -59,7 +59,6 @@ export default function InstitutionSettingsSection({
 
     try {
       // TODO: Implement GraphQL mutation to save settings
-      console.log('Saving institution settings:', settings);
       await new Promise(resolve => setTimeout(resolve, 1000));
 
       setSuccess('Institution settings saved successfully!');

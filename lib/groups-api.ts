@@ -536,6 +536,12 @@ export const GET_CAMPAIGN = `
     getCampaign(campaignId: $campaignId) {
       id
       groupId
+      creatorId
+      beneficiaryName
+      location
+      allowAnonymousDonations
+      showDonorNames
+      createdAt
       title
       description
       story
@@ -575,6 +581,8 @@ export const GET_CAMPAIGN_DONATIONS = `
     getCampaignDonations(campaignId: $campaignId, limit: $limit) {
       id
       amount
+      currency
+      showMessagePublicly
       isAnonymous
       donorName
       message

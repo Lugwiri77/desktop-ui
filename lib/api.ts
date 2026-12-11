@@ -118,6 +118,13 @@ export async function apiRequest<T = any>(
     throw new Error('No authentication token found');
   }
 
+  // Offline, a write can't reach the server. Say so plainly instead of waiting for a
+  // network error; reads go ahead (the cache answers them). Writes that are safe to send
+  // later are queued before they get here (graphqlOrQueue in graphql.ts).
+  if (typeof navigator !== 'undefined' && !navigator.onLine && isWrite(endpoint, method, body)) {
+    throw new Error('You’re offline, so this wasn’t saved. Try again once you’re connected.');
+  }
+
   // Construct full URL
   const url = endpoint.startsWith('http')
       ? endpoint
@@ -206,6 +213,15 @@ export async function apiRequest<T = any>(
   }
 }
 
+/** Anything but a read: a non-GET request, or a GraphQL mutation. */
+function isWrite(endpoint: string, method: string, body: any): boolean {
+  if (method === 'GET') return false;
+  if (endpoint.endsWith('/graphql') && typeof body?.query === 'string') {
+    return /^\s*mutation\b/.test(body.query);
+  }
+  return true;
+}
+
 /**
  * Logout and clear all stored tokens
  */
@@ -221,12 +237,19 @@ export async function logout(): Promise<void> {
     }
   }
 
-  // Clear all stored data
-  localStorage.removeItem('auth_token');
-  localStorage.removeItem('refresh_token');
-  localStorage.removeItem('user_email');
-  localStorage.removeItem('username');
+  // Forget everything this person left on the machine: tokens, their profile (role,
+  // organisation, department), the saved query cache with their organisation's data,
+  // and any queued offline changes. Removing four keys used to leave the rest for the
+  // next person to sign in here. Only device settings that aren't anyone's data stay.
+  const keep = DEVICE_KEYS.map((key) => [key, localStorage.getItem(key)] as const);
+  localStorage.clear();
+  for (const [key, value] of keep) {
+    if (value !== null) localStorage.setItem(key, value);
+  }
 }
+
+/** localStorage keys that describe this computer, not the person, so sign-out keeps them. */
+const DEVICE_KEYS = ['kastaem.lastGate'];
 
 /**
  * Check if user is authenticated

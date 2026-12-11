@@ -1,441 +1,366 @@
-'use client';
+'use client'
 
-import { useEffect, useState } from 'react';
-import { useRouter } from 'next/navigation';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { ApplicationLayout } from '../../components/application-layout';
-import { isAuthenticated, loadUserInfo, isAdministrator, getUserRoleDisplayName, AccountType, type UserInfo } from '@/lib/roles';
-import { createLayoutUserInfo } from '@/lib/layout-utils';
-import { getStudentDiary, getUnacknowledgedDiaries, addDiaryEntry, addDiaryAssignment, acknowledgeDiary, graphql } from '@/lib/education-api';
-import { GET_MY_CHILDREN } from '@/lib/education-api';
-import type { StudentDiaryEntry, AddDiaryEntryInput, AddDiaryAssignmentInput, AcknowledgeDiaryInput, AttendanceStatus, AssignmentType } from '@/types/education';
-import { Button } from '@/app/components/button';
-import { Input } from '@/app/components/input';
-import { Select } from '@/app/components/select';
-import { DatePicker } from '@/app/components/DatePicker';
-import { Dialog, DialogTitle, DialogBody, DialogActions } from '@/app/components/dialog';
-import { Field, Label, FieldGroup } from '@/app/components/fieldset';
-import { Badge } from '@/app/components/badge';
-import { toast } from 'sonner';
-import { CheckCircleIcon, ClockIcon, PencilIcon } from '@heroicons/react/20/solid';
+/**
+ * Student diary: the day's notes and homework that parents read and sign in the Kastaem
+ * app. Staff pick a student, see the last month, write today's entry and add homework.
+ *
+ * Fixed here: the page was built around "my children", a parent's view, through a query
+ * the server rejects, so on the desktop (staff accounts) it never had a student to show.
+ * The diary query also sent its dates as the wrong type. It now starts from the school's
+ * students.
+ */
 
-interface Child {
-  id: string;
-  firstName: string;
-  lastName: string;
-  gradeLevel: string;
-  institutionId: string;
-}
+import { useState } from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { MagnifyingGlassIcon, PencilSquareIcon, PlusIcon } from '@heroicons/react/16/solid'
+import { BookOpenIcon, UserIcon } from '@heroicons/react/24/outline'
+import { addDiaryAssignment, addDiaryEntry, getStudentDiary, graphql } from '@/lib/education-api'
+import { isEducationInstitution, type UserInfo } from '@/lib/roles'
+import type { AssignmentType, AttendanceStatus, StudentDiaryEntry } from '@/types/education'
+import { Badge } from '../../components/badge'
+import { Button } from '../../components/button'
+import { Checkbox, CheckboxField } from '../../components/checkbox'
+import { DatePicker } from '../../components/DatePicker'
+import { Dialog, DialogActions, DialogBody, DialogDescription, DialogTitle } from '../../components/dialog'
+import { Field, FieldGroup, Label } from '../../components/fieldset'
+import { Input, InputGroup } from '../../components/input'
+import { Select } from '../../components/select'
+import { Textarea } from '../../components/textarea'
+import { DesktopPage } from '../../components/desktop-page'
+import { EmptyState, LoadingRows, Notice, PageHeader, Panel } from '../../components/kastaem-kit'
+import { addDays, day, localDate } from '../../payments/payments-ui'
+
+type Student = { id: string; firstName: string; lastName: string; studentIdNumber: string; gradeLevel?: string; classSection?: string }
+const message = (e: unknown, fallback: string) => (e instanceof Error && e.message) || fallback
+const ATTENDANCE: Record<AttendanceStatus, string> = { present: 'Present', late: 'Late', absent: 'Absent', early_dismissal: 'Left early' }
+const KINDS: Record<AssignmentType, string> = { homework: 'Homework', reading: 'Reading', project: 'Project', study: 'Revision', practice: 'Practice' }
 
 export default function DiaryPage() {
-  const router = useRouter();
-  const queryClient = useQueryClient();
-  const [userInfo, setUserInfo] = useState<UserInfo | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [selectedStudentId, setSelectedStudentId] = useState('');
-  const [isAddEntryDialogOpen, setIsAddEntryDialogOpen] = useState(false);
-  const [selectedEntry, setSelectedEntry] = useState<StudentDiaryEntry | null>(null);
-  const [entryDate, setEntryDate] = useState(new Date().toISOString().split('T')[0]);
+    return <DesktopPage allow={(u) => isEducationInstitution(u.accountType, u.organizationType)}>{(user) => <Diary user={user} />}</DesktopPage>
+}
 
-  // Primary school check
-  const isPrimarySchool = userInfo?.educationalInstitutionSubcategory === 'Primary' ||
-                          userInfo?.educationalInstitutionSubcategory === 'PrimarySchool';
+function Diary({ user }: { user: UserInfo }) {
+    const institutionId = user.organizationId ?? ''
+    const [search, setSearch] = useState('')
+    const [student, setStudent] = useState<Student | null>(null)
+    const [writing, setWriting] = useState(false)
+    const [homeworkFor, setHomeworkFor] = useState<StudentDiaryEntry | null>(null)
+    const [notice, setNotice] = useState('')
 
-  const isTeacher = userInfo?.staffRole === 'Administrator' ||
-                   userInfo?.staffRole === 'DepartmentManager' ||
-                   userInfo?.accountType === AccountType.Institution;
+    const students = useQuery({
+        queryKey: ['institution-students', institutionId],
+        enabled: !!institutionId,
+        queryFn: () =>
+            graphql<{ getInstitutionStudents: Student[] }>(
+                `query Students($institutionId: String!) { getInstitutionStudents(institutionId: $institutionId) { id firstName lastName studentIdNumber gradeLevel classSection } }`,
+                { institutionId },
+            ).then((d) => d.getInstitutionStudents),
+    })
+    const diary = useQuery({
+        queryKey: ['diary', student?.id],
+        enabled: !!student,
+        queryFn: () => getStudentDiary(student!.id, addDays(-30), addDays(14)),
+    })
 
-  const isParent = userInfo?.accountType === AccountType.Personal;
+    const q = search.trim().toLowerCase()
+    const matches = q.length >= 2 ? (students.data ?? []).filter((s) => `${s.firstName} ${s.lastName} ${s.studentIdNumber}`.toLowerCase().includes(q)).slice(0, 30) : []
+    const entries = [...(diary.data ?? [])].sort((a, b) => b.entryDate.localeCompare(a.entryDate))
+    const today = entries.find((e) => e.entryDate.slice(0, 10) === localDate())
 
-  useEffect(() => {
-    if (!isAuthenticated()) {
-      router.push('/login');
-      return;
-    }
-
-    const info = loadUserInfo();
-    if (!info) {
-      router.push('/login');
-      return;
-    }
-
-    setUserInfo(info);
-    setLoading(false);
-  }, [router]);
-
-  // Fetch children for parents
-  const { data: children } = useQuery({
-    queryKey: ['my-children', userInfo?.organizationId],
-    queryFn: async () => {
-      const data = await graphql<{ getMyChildren: Child[] }>(GET_MY_CHILDREN, {
-        institutionId: userInfo?.organizationId,
-      });
-      return data.getMyChildren;
-    },
-    enabled: !!userInfo && isParent && isPrimarySchool,
-  });
-
-  // Fetch diary entries
-  const { data: diaryEntries, refetch: refetchDiary } = useQuery({
-    queryKey: ['student-diary', selectedStudentId],
-    queryFn: () => getStudentDiary(selectedStudentId),
-    enabled: !!selectedStudentId && isPrimarySchool,
-  });
-
-  // Fetch unacknowledged diaries for parents
-  const { data: unacknowledgedDiaries } = useQuery({
-    queryKey: ['unacknowledged-diaries'],
-    queryFn: () => getUnacknowledgedDiaries(),
-    enabled: isParent && isPrimarySchool,
-  });
-
-  // Mutations
-  const addEntryMutation = useMutation({
-    mutationFn: addDiaryEntry,
-    onSuccess: () => {
-      toast.success('Diary entry added successfully');
-      refetchDiary();
-      setIsAddEntryDialogOpen(false);
-    },
-    onError: (error: Error) => {
-      toast.error(`Failed to add entry: ${error.message}`);
-    },
-  });
-
-  const acknowledgeMutation = useMutation({
-    mutationFn: acknowledgeDiary,
-    onSuccess: () => {
-      toast.success('Diary acknowledged successfully');
-      queryClient.invalidateQueries({ queryKey: ['student-diary'] });
-      queryClient.invalidateQueries({ queryKey: ['unacknowledged-diaries'] });
-    },
-    onError: (error: Error) => {
-      toast.error(`Failed to acknowledge: ${error.message}`);
-    },
-  });
-
-  if (!userInfo || loading) {
     return (
-      <div className="flex items-center justify-center min-h-screen">
-        <div className="text-gray-600">Loading...</div>
-      </div>
-    );
-  }
+        <div className="space-y-6">
+            <PageHeader title="Diary" description="Notes and homework that parents read and sign in the Kastaem app." />
 
-  // Not a primary school - show message
-  if (!isPrimarySchool) {
-    return (
-      <ApplicationLayout
-        userInfo={createLayoutUserInfo(userInfo)}
-        onLogout={() => {
-          localStorage.clear();
-          router.push('/login');
-        }}
-        roleDisplayName={getUserRoleDisplayName(userInfo.userRole)}
-        isAdmin={isAdministrator(userInfo.userRole)}
-      >
-        <div className="p-6">
-          <div className="max-w-2xl mx-auto text-center py-16">
-            <div className="mb-6">
-              <Badge color="amber" className="text-lg">
-                {userInfo.educationalInstitutionSubcategory}
-              </Badge>
-            </div>
-            <h2 className="text-3xl font-bold text-gray-900 mb-4">📖 Online Diary System</h2>
-            <p className="text-lg text-gray-600 mb-4">
-              The online diary system is available for <strong>Primary Schools only</strong>.
-            </p>
-            <p className="text-sm text-gray-500">
-              Secondary schools, universities, and colleges use different communication systems.
-            </p>
-          </div>
-        </div>
-      </ApplicationLayout>
-    );
-  }
-
-  return (
-    <ApplicationLayout
-      userInfo={createLayoutUserInfo(userInfo)}
-      onLogout={() => {
-        localStorage.clear();
-        router.push('/login');
-      }}
-      roleDisplayName={getUserRoleDisplayName(userInfo.userRole)}
-      isAdmin={isAdministrator(userInfo.userRole)}
-    >
-      <div className="p-6 max-w-6xl mx-auto">
-        <div className="mb-6 flex justify-between items-start">
-          <div>
-            <h1 className="text-2xl font-bold text-gray-900">Student Diary</h1>
-            <p className="mt-1 text-sm text-gray-500">
-              {isTeacher ? 'Add daily diary entries and assignments' : 'View and acknowledge daily diary entries'}
-            </p>
-          </div>
-          <Badge color="green">Primary School</Badge>
-        </div>
-
-        {/* Parent View: Unacknowledged Diaries Alert */}
-        {isParent && unacknowledgedDiaries && unacknowledgedDiaries.length > 0 && (
-          <div className="mb-6 p-4 bg-amber-50 border-l-4 border-amber-400 rounded-r-lg">
-            <div className="flex items-center">
-              <ClockIcon className="w-5 h-5 text-amber-600 mr-2" />
-              <p className="font-semibold text-amber-900">
-                You have {unacknowledgedDiaries.length} unacknowledged diary {unacknowledgedDiaries.length === 1 ? 'entry' : 'entries'}
-              </p>
-            </div>
-          </div>
-        )}
-
-        {/* Student/Child Selector */}
-        <div className="mb-6 flex items-center gap-4">
-          <Select
-            value={selectedStudentId}
-            onChange={(e) => setSelectedStudentId(e.target.value)}
-            className="w-64"
-          >
-            <option value="">Select a student...</option>
-            {isParent && children?.map((child) => (
-              <option key={child.id} value={child.id}>
-                {child.firstName} {child.lastName} - {child.gradeLevel}
-              </option>
-            ))}
-          </Select>
-
-          {isTeacher && selectedStudentId && (
-            <Button color="blue" onClick={() => setIsAddEntryDialogOpen(true)}>
-              <PencilIcon />
-              Add Diary Entry
-            </Button>
-          )}
-        </div>
-
-        {/* Diary Entries Timeline */}
-        {selectedStudentId && diaryEntries && (
-          <div className="space-y-6">
-            {diaryEntries.map((entry) => (
-              <div
-                key={entry.id}
-                className={`border rounded-lg p-6 shadow-sm transition-all ${
-                  !entry.isAcknowledged ? 'border-amber-300 bg-amber-50' : 'bg-white border-gray-200'
-                }`}
-              >
-                <div className="flex justify-between items-start mb-4">
-                  <div>
-                    <h3 className="text-lg font-bold text-gray-900">
-                      {new Date(entry.entryDate).toLocaleDateString('en-US', {
-                        weekday: 'long',
-                        year: 'numeric',
-                        month: 'long',
-                        day: 'numeric',
-                      })}
-                    </h3>
-                    {entry.teacherName && (
-                      <p className="text-sm text-gray-600">Teacher: {entry.teacherName}</p>
-                    )}
-                  </div>
-                  <div className="flex items-center gap-2">
-                    {entry.attendanceStatus && (
-                      <Badge
-                        color={
-                          entry.attendanceStatus === 'present'
-                            ? 'lime'
-                            : entry.attendanceStatus === 'absent'
-                            ? 'red'
-                            : 'amber'
-                        }
-                      >
-                        {entry.attendanceStatus}
-                      </Badge>
-                    )}
-                    {entry.isAcknowledged && (
-                      <Badge color="green">
-                        <CheckCircleIcon className="w-4 h-4 mr-1" />
-                        Acknowledged
-                      </Badge>
-                    )}
-                  </div>
-                </div>
-
-                {entry.generalNotes && (
-                  <div className="mb-3">
-                    <p className="text-sm font-semibold text-gray-700 mb-1">General Notes:</p>
-                    <p className="text-gray-900">{entry.generalNotes}</p>
-                  </div>
-                )}
-
-                {entry.behaviorNotes && (
-                  <div className="mb-3">
-                    <p className="text-sm font-semibold text-gray-700 mb-1">Behavior Notes:</p>
-                    <p className="text-gray-900">{entry.behaviorNotes}</p>
-                  </div>
-                )}
-
-                {/* Assignments */}
-                {entry.assignments && entry.assignments.length > 0 && (
-                  <div className="mt-4 border-t pt-4">
-                    <p className="text-sm font-semibold text-gray-700 mb-3">📚 Assignments:</p>
-                    <div className="space-y-3">
-                      {entry.assignments.map((assignment) => (
-                        <div
-                          key={assignment.id}
-                          className="flex items-start gap-3 p-3 bg-gray-50 rounded-lg"
-                        >
-                          <input
-                            type="checkbox"
-                            checked={assignment.isCompleted}
-                            disabled={entry.isAcknowledged || !isParent}
-                            className="mt-1"
-                            readOnly
-                          />
-                          <div className="flex-1">
-                            <div className="flex items-center gap-2">
-                              <span className="font-medium text-gray-900">{assignment.title}</span>
-                              {assignment.isUrgent && (
-                                <Badge color="red">
-                                  Urgent
-                                </Badge>
-                              )}
-                            </div>
-                            <p className="text-sm text-gray-600 mt-1">{assignment.subjectName}</p>
-                            {assignment.description && (
-                              <p className="text-sm text-gray-600 mt-1">{assignment.description}</p>
-                            )}
-                            {assignment.dueDate && (
-                              <p className="text-xs text-gray-500 mt-1">
-                                Due: {new Date(assignment.dueDate).toLocaleDateString()}
-                              </p>
-                            )}
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                {/* Acknowledgment for Parents */}
-                {isParent && !entry.isAcknowledged && (
-                  <div className="mt-6 border-t pt-4">
-                    <Button
-                      color="green"
-                      onClick={() => {
-                        const completedAssignments = entry.assignments
-                          .filter((a) => a.isCompleted)
-                          .map((a) => a.id);
-                        acknowledgeMutation.mutate({
-                          diaryEntryId: entry.id,
-                          assignmentsCompleted: completedAssignments,
-                        });
-                      }}
-                      disabled={acknowledgeMutation.isPending}
-                    >
-                      {acknowledgeMutation.isPending ? 'Acknowledging...' : '✓ Acknowledge & Sign'}
-                    </Button>
-                  </div>
-                )}
-
-                {/* Acknowledgment Info */}
-                {entry.isAcknowledged && entry.acknowledgmentDate && (
-                  <div className="mt-4 flex items-center gap-2 text-sm text-green-700">
-                    <CheckCircleIcon className="w-4 h-4" />
-                    <span>
-                      Acknowledged on {new Date(entry.acknowledgmentDate).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short', hour12: true })}
-                    </span>
-                  </div>
-                )}
-              </div>
-            ))}
-
-            {diaryEntries.length === 0 && (
-              <div className="text-center py-16 bg-gray-50 rounded-lg border-2 border-dashed border-gray-300">
-                <p className="text-gray-500 text-lg">📖 No diary entries yet</p>
-                {isTeacher && (
-                  <Button className="mt-4" onClick={() => setIsAddEntryDialogOpen(true)}>
-                    Add First Entry
-                  </Button>
-                )}
-              </div>
+            {notice && (
+                <Notice tone="success" onDismiss={() => setNotice('')}>
+                    {notice}
+                </Notice>
             )}
-          </div>
-        )}
 
-        {!selectedStudentId && (
-          <div className="text-center py-16 bg-gray-50 rounded-lg border-2 border-dashed border-gray-300">
-            <p className="text-gray-500 text-lg">
-              {isParent ? '👨‍👩‍👧‍👦 Select your child to view diary entries' : '👨‍🎓 Select a student to view or add diary entries'}
-            </p>
-          </div>
-        )}
-      </div>
+            <div className="grid gap-6 lg:grid-cols-5">
+                <Panel className="lg:col-span-2">
+                    <InputGroup>
+                        <MagnifyingGlassIcon data-slot="icon" className="size-4" />
+                        <Input autoFocus type="search" placeholder="Student name or number" value={search} onChange={(e) => setSearch(e.target.value)} aria-label="Find a student" />
+                    </InputGroup>
+                    <div className="mt-4">
+                        {students.error ? (
+                            <Notice tone="error">{message(students.error, 'Couldn’t load the students.')}</Notice>
+                        ) : q.length < 2 ? (
+                            <p className="text-sm text-ink-muted">Type at least two letters to find a student.</p>
+                        ) : students.isLoading ? (
+                            <LoadingRows rows={3} />
+                        ) : !matches.length ? (
+                            <p className="text-sm text-ink-muted">No student matches “{search.trim()}”.</p>
+                        ) : (
+                            <ul className="-mx-2 space-y-1">
+                                {matches.map((s) => (
+                                    <li key={s.id}>
+                                        <button type="button" onClick={() => setStudent(s)} className={`w-full rounded-lg px-2 py-2 text-left hover:bg-canvas ${student?.id === s.id ? 'bg-primary-soft' : ''}`}>
+                                            <span className="block font-medium text-ink">
+                                                {s.firstName} {s.lastName}
+                                            </span>
+                                            <span className="block text-xs text-ink-faint">
+                                                {s.studentIdNumber}
+                                                {s.gradeLevel && ` · ${s.gradeLevel}${s.classSection ? ` ${s.classSection}` : ''}`}
+                                            </span>
+                                        </button>
+                                    </li>
+                                ))}
+                            </ul>
+                        )}
+                    </div>
+                </Panel>
 
-      {/* Add Diary Entry Dialog (Teachers only) */}
-      <Dialog open={isAddEntryDialogOpen} onClose={() => setIsAddEntryDialogOpen(false)} size="2xl">
-        <DialogTitle>Add Diary Entry</DialogTitle>
-        <DialogBody>
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              const formData = new FormData(e.currentTarget);
-              addEntryMutation.mutate({
-                studentId: selectedStudentId,
-                entryDate: entryDate,
-                generalNotes: formData.get('generalNotes') as string || undefined,
-                behaviorNotes: formData.get('behaviorNotes') as string || undefined,
-                attendanceStatus: (formData.get('attendanceStatus') as AttendanceStatus) || undefined,
-              });
-            }}
-            className="space-y-4"
-          >
-            <DatePicker
-              label="Date"
-              name="entryDate"
-              value={entryDate}
-              onChange={(e) => setEntryDate(e.target.value)}
-              required
-              maxDate={new Date().toISOString().split('T')[0]}
-            />
+                <div className="space-y-6 lg:col-span-3">
+                    {!student ? (
+                        <Panel>
+                            <EmptyState icon={UserIcon} title="Find a student" text="Their diary for the last month shows here." />
+                        </Panel>
+                    ) : (
+                        <>
+                            <div className="flex flex-wrap items-center justify-between gap-3">
+                                <div>
+                                    <h2 className="font-display text-lg font-semibold text-ink">
+                                        {student.firstName} {student.lastName}
+                                    </h2>
+                                    <p className="text-sm text-ink-muted">{[student.gradeLevel, student.classSection].filter(Boolean).join(' ') || student.studentIdNumber}</p>
+                                </div>
+                                <Button className="btn-primary" onClick={() => setWriting(true)}>
+                                    <PencilSquareIcon data-slot="icon" className="size-4" />
+                                    {today ? 'Edit today’s entry' : 'Write today’s entry'}
+                                </Button>
+                            </div>
 
-            <Field>
-              <Label>Attendance Status</Label>
-              <Select name="attendanceStatus">
-                <option value="">Select status...</option>
-                <option value="present">Present</option>
-                <option value="absent">Absent</option>
-                <option value="late">Late</option>
-                <option value="early_dismissal">Early Dismissal</option>
-              </Select>
-            </Field>
+                            {diary.error ? (
+                                <Notice tone="error">{message(diary.error, 'Couldn’t load the diary.')}</Notice>
+                            ) : diary.isLoading ? (
+                                <Panel>
+                                    <LoadingRows />
+                                </Panel>
+                            ) : !entries.length ? (
+                                <Panel>
+                                    <EmptyState icon={BookOpenIcon} title="Nothing in the last month" text="Entries you write appear here and in the parents’ app." />
+                                </Panel>
+                            ) : (
+                                entries.map((e) => (
+                                    <Panel
+                                        key={e.id}
+                                        title={day(e.entryDate.slice(0, 10))}
+                                        actions={
+                                            <div className="flex items-center gap-2">
+                                                {e.attendanceStatus && <Badge color={e.attendanceStatus === 'absent' ? 'red' : e.attendanceStatus === 'late' ? 'amber' : 'green'}>{ATTENDANCE[e.attendanceStatus as AttendanceStatus] ?? e.attendanceStatus}</Badge>}
+                                                {e.isAcknowledged ? <Badge color="blue">Signed by parent</Badge> : <Badge color="zinc">Not signed yet</Badge>}
+                                            </div>
+                                        }
+                                    >
+                                        {e.teacherName && <p className="text-xs text-ink-faint">By {e.teacherName}</p>}
+                                        {e.generalNotes && <p className="mt-2 whitespace-pre-wrap text-sm text-ink">{e.generalNotes}</p>}
+                                        {e.behaviorNotes && (
+                                            <p className="mt-2 whitespace-pre-wrap text-sm text-ink-muted">
+                                                <span className="font-medium text-ink">Behaviour: </span>
+                                                {e.behaviorNotes}
+                                            </p>
+                                        )}
+                                        {!!e.assignments?.length && (
+                                            <ul className="mt-4 space-y-2 border-t border-line-soft pt-4">
+                                                {e.assignments.map((a) => (
+                                                    <li key={a.id} className="text-sm">
+                                                        <span className="font-medium text-ink">
+                                                            {a.subjectName}: {a.title}
+                                                        </span>
+                                                        {a.isUrgent && (
+                                                            <Badge color="red" className="ml-2">
+                                                                Urgent
+                                                            </Badge>
+                                                        )}
+                                                        {a.isCompleted && (
+                                                            <Badge color="green" className="ml-2">
+                                                                Done
+                                                            </Badge>
+                                                        )}
+                                                        <span className="block text-xs text-ink-faint">
+                                                            {KINDS[a.assignmentType as AssignmentType] ?? a.assignmentType}
+                                                            {a.dueDate && ` · due ${day(a.dueDate.slice(0, 10))}`}
+                                                        </span>
+                                                        {a.description && <span className="block text-ink-muted">{a.description}</span>}
+                                                    </li>
+                                                ))}
+                                            </ul>
+                                        )}
+                                        <Button plain className="mt-3" onClick={() => setHomeworkFor(e)}>
+                                            <PlusIcon data-slot="icon" className="size-4" />
+                                            Add homework
+                                        </Button>
+                                    </Panel>
+                                ))
+                            )}
+                        </>
+                    )}
+                </div>
+            </div>
 
-            <Field>
-              <Label>General Notes</Label>
-              <textarea
-                name="generalNotes"
-                rows={3}
-                className="block w-full rounded-lg border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500 sm:text-sm"
-                placeholder="General notes about the day..."
-              />
-            </Field>
+            {writing && student && (
+                <EntryDialog
+                    student={student}
+                    existing={today}
+                    onClose={() => setWriting(false)}
+                    onDone={() => {
+                        setWriting(false)
+                        setNotice('Saved. Parents see it in the Kastaem app.')
+                    }}
+                />
+            )}
+            {homeworkFor && student && (
+                <HomeworkDialog
+                    entry={homeworkFor}
+                    studentId={student.id}
+                    onClose={() => setHomeworkFor(null)}
+                    onDone={() => {
+                        setHomeworkFor(null)
+                        setNotice('Homework added.')
+                    }}
+                />
+            )}
+        </div>
+    )
+}
 
-            <Field>
-              <Label>Behavior Notes</Label>
-              <textarea
-                name="behaviorNotes"
-                rows={3}
-                className="block w-full rounded-lg border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500 sm:text-sm"
-                placeholder="Behavior observations..."
-              />
-            </Field>
-          </form>
-        </DialogBody>
-        <DialogActions>
-          <Button plain onClick={() => setIsAddEntryDialogOpen(false)}>
-            Cancel
-          </Button>
-          <Button type="submit" disabled={addEntryMutation.isPending}>
-            {addEntryMutation.isPending ? 'Adding...' : 'Add Entry'}
-          </Button>
-        </DialogActions>
-      </Dialog>
-    </ApplicationLayout>
-  );
+/** One entry per student per day: saving again for the same day replaces it. */
+function EntryDialog({ student, existing, onClose, onDone }: { student: Student; existing?: StudentDiaryEntry; onClose: () => void; onDone: () => void }) {
+    const qc = useQueryClient()
+    const [attendance, setAttendance] = useState<AttendanceStatus>(existing?.attendanceStatus ?? 'present')
+    const [notes, setNotes] = useState(existing?.generalNotes ?? '')
+    const [behaviour, setBehaviour] = useState(existing?.behaviorNotes ?? '')
+    const save = useMutation({
+        mutationFn: async () => {
+            if (!notes.trim() && !behaviour.trim()) throw new Error('Write a note or a word on behaviour.')
+            const r = await addDiaryEntry({ studentId: student.id, entryDate: localDate(), attendanceStatus: attendance, generalNotes: notes.trim() || undefined, behaviorNotes: behaviour.trim() || undefined })
+            if (!r.success) throw new Error(r.message)
+        },
+        onSuccess: () => {
+            qc.invalidateQueries({ queryKey: ['diary', student.id] })
+            onDone()
+        },
+    })
+    return (
+        <Dialog open onClose={onClose}>
+            <DialogTitle>
+                {student.firstName}’s diary, {day(localDate())}
+            </DialogTitle>
+            <DialogDescription>{existing ? 'Saving replaces what was written today.' : 'Parents are told in the Kastaem app.'}</DialogDescription>
+            <DialogBody>
+                {save.error && (
+                    <Notice tone="error" className="mb-4">
+                        {message(save.error, 'Couldn’t save.')}
+                    </Notice>
+                )}
+                <FieldGroup>
+                    <Field className="max-w-48">
+                        <Label>Attendance</Label>
+                        <Select value={attendance} onChange={(e) => setAttendance(e.target.value as AttendanceStatus)}>
+                            {Object.entries(ATTENDANCE).map(([v, l]) => (
+                                <option key={v} value={v}>
+                                    {l}
+                                </option>
+                            ))}
+                        </Select>
+                    </Field>
+                    <Field>
+                        <Label>Notes for the parents</Label>
+                        <Textarea rows={4} value={notes} onChange={(e) => setNotes(e.target.value)} autoFocus />
+                    </Field>
+                    <Field>
+                        <Label>Behaviour (optional)</Label>
+                        <Textarea rows={2} value={behaviour} onChange={(e) => setBehaviour(e.target.value)} />
+                    </Field>
+                </FieldGroup>
+            </DialogBody>
+            <DialogActions>
+                <Button plain onClick={onClose}>
+                    Cancel
+                </Button>
+                <Button className="btn-primary" disabled={save.isPending} onClick={() => save.mutate()}>
+                    {save.isPending ? 'Saving…' : 'Save'}
+                </Button>
+            </DialogActions>
+        </Dialog>
+    )
+}
+
+function HomeworkDialog({ entry, studentId, onClose, onDone }: { entry: StudentDiaryEntry; studentId: string; onClose: () => void; onDone: () => void }) {
+    const qc = useQueryClient()
+    const [h, setH] = useState({ subjectName: '', title: '', description: '', assignmentType: 'homework' as AssignmentType, dueDate: addDays(1), isUrgent: false })
+    const save = useMutation({
+        mutationFn: async () => {
+            if (!h.subjectName.trim()) throw new Error('Enter the subject.')
+            if (!h.title.trim()) throw new Error('Say what the homework is.')
+            const r = await addDiaryAssignment({
+                diaryEntryId: entry.id,
+                subjectName: h.subjectName.trim(),
+                title: h.title.trim(),
+                description: h.description.trim() || undefined,
+                assignmentType: h.assignmentType,
+                dueDate: h.dueDate || undefined,
+                isUrgent: h.isUrgent,
+            })
+            if (!r.success) throw new Error(r.message)
+        },
+        onSuccess: () => {
+            qc.invalidateQueries({ queryKey: ['diary', studentId] })
+            onDone()
+        },
+    })
+    return (
+        <Dialog open onClose={onClose}>
+            <DialogTitle>Add homework</DialogTitle>
+            <DialogDescription>To the entry for {day(entry.entryDate.slice(0, 10))}.</DialogDescription>
+            <DialogBody>
+                {save.error && (
+                    <Notice tone="error" className="mb-4">
+                        {message(save.error, 'Couldn’t add it.')}
+                    </Notice>
+                )}
+                <FieldGroup>
+                    <div className="grid gap-6 sm:grid-cols-2">
+                        <Field>
+                            <Label>Subject</Label>
+                            <Input value={h.subjectName} onChange={(e) => setH((x) => ({ ...x, subjectName: e.target.value }))} placeholder="e.g. Mathematics" autoFocus />
+                        </Field>
+                        <Field>
+                            <Label>Kind</Label>
+                            <Select value={h.assignmentType} onChange={(e) => setH((x) => ({ ...x, assignmentType: e.target.value as AssignmentType }))}>
+                                {Object.entries(KINDS).map(([v, l]) => (
+                                    <option key={v} value={v}>
+                                        {l}
+                                    </option>
+                                ))}
+                            </Select>
+                        </Field>
+                    </div>
+                    <Field>
+                        <Label>What to do</Label>
+                        <Input value={h.title} onChange={(e) => setH((x) => ({ ...x, title: e.target.value }))} placeholder="e.g. Exercise 4B, questions 1–10" />
+                    </Field>
+                    <Field>
+                        <Label>More detail (optional)</Label>
+                        <Textarea rows={2} value={h.description} onChange={(e) => setH((x) => ({ ...x, description: e.target.value }))} />
+                    </Field>
+                    <DatePicker label="Due" name="due" value={h.dueDate} onChange={(e) => setH((x) => ({ ...x, dueDate: e.target.value }))} minDate={localDate()} />
+                    <CheckboxField>
+                        <Checkbox checked={h.isUrgent} onChange={(v) => setH((x) => ({ ...x, isUrgent: v }))} />
+                        <Label>Urgent</Label>
+                    </CheckboxField>
+                </FieldGroup>
+            </DialogBody>
+            <DialogActions>
+                <Button plain onClick={onClose}>
+                    Cancel
+                </Button>
+                <Button className="btn-primary" disabled={save.isPending} onClick={() => save.mutate()}>
+                    {save.isPending ? 'Adding…' : 'Add'}
+                </Button>
+            </DialogActions>
+        </Dialog>
+    )
 }

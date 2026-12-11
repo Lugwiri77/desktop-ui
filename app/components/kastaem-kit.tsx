@@ -211,6 +211,44 @@ export function LinkCard({ href, title, text, icon: Icon }: { href: string; titl
     )
 }
 
+/**
+ * A screen whose server side isn't built yet: says what it will do instead of showing
+ * invented figures or buttons that do nothing.
+ */
+export function ComingSoon({
+                               icon: Icon,
+                               title,
+                               text,
+                               planned,
+                               action,
+                           }: {
+    icon: IconType
+    title: string
+    text: React.ReactNode
+    planned: string[]
+    action?: React.ReactNode
+}) {
+    return (
+        <section className="card mx-auto max-w-2xl p-8 text-center">
+            <span className="mx-auto flex size-12 items-center justify-center rounded-2xl bg-accent-soft text-accent-text ring-1 ring-accent/20">
+                <Icon className="size-6" />
+            </span>
+            <p className="eyebrow mt-5">Coming to Kastaem</p>
+            <h2 className="mt-1 font-display text-xl font-semibold text-ink">{title}</h2>
+            <p className="mx-auto mt-2 max-w-md text-sm text-ink-muted">{text}</p>
+            <ul className="mx-auto mt-6 max-w-md space-y-2 text-left text-sm text-ink">
+                {planned.map((p) => (
+                    <li key={p} className="flex items-start gap-2.5">
+                        <CheckCircleIcon className="mt-0.5 size-4 shrink-0 text-accent" />
+                        {p}
+                    </li>
+                ))}
+            </ul>
+            {action && <div className="mt-7 flex flex-wrap justify-center gap-3">{action}</div>}
+        </section>
+    )
+}
+
 export function FullPageSpinner() {
     return (
         <div className="flex min-h-dvh items-center justify-center bg-canvas">

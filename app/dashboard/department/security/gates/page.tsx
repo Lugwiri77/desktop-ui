@@ -1,895 +1,368 @@
-'use client';
+'use client'
 
-import { useEffect, useState } from 'react';
-import { useRouter } from 'next/navigation';
-import { ChevronLeft, MapPin, Users, Clock, AlertCircle, Shield } from 'lucide-react';
-import { ApplicationLayout } from '@/app/components/application-layout';
-import { Heading } from '@/app/components/heading';
-import { Text } from '@/app/components/text';
-import { Button } from '@/app/components/button';
-import { Divider } from '@/app/components/divider';
-import { Badge } from '@/app/components/badge';
-import { logout, isAuthenticated } from '@/lib/api';
+/**
+ * Gates and shifts, for the Security department's manager: which gates have a guard now,
+ * who is next, and putting guards on gates.
+ *
+ * Gates themselves are added and changed under Locations and gates, which this page links
+ * to; it used to repeat those forms. A shift names a kind of gate (main gate, side gate…)
+ * rather than one gate, so two side gates share their cover.
+ *
+ * Fixed here: shifts all showed as today's (server), a guard of another organisation could
+ * be rostered (server), and sign-out left the session open.
+ */
+
+import { useMemo, useState } from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { PencilSquareIcon, PlusIcon } from '@heroicons/react/16/solid'
+import { CalendarDaysIcon, MapPinIcon } from '@heroicons/react/24/outline'
 import {
-  loadUserInfo,
-  isAdministrator,
-  getUserRoleDisplayName,
-  UserInfo,
-} from '@/lib/roles';
-import {
-  getShiftAssignments,
-  getDepartmentExternalStaff,
-  getOrganizationGates,
-  updateGate,
-  deleteGate,
-} from '@/lib/security-department-api';
-// The uppercase form, which is what the GraphQL enum uses. `GateLocationType` is an
-// alias of the same type: it labels values already uppercased on the way out, and was
-// previously imported from security-department-api, which exports no such type.
-import { formatGateLocation, type GateLocation } from '@/lib/security-queries-api';
-import type { GateLocation as SecurityApiGateLocation } from '@/lib/security-api';
-import CreateGateModal from './components/CreateGateModal';
+    cancelShift,
+    createShift,
+    GATE_KINDS,
+    gateLabel,
+    getOrganizationGates,
+    getShifts,
+    type GateLocation,
+    type Shift,
+    type ShiftStatus,
+} from '@/lib/security-department-api'
+import { Badge } from '../../../../components/badge'
+import { Button } from '../../../../components/button'
+import { Checkbox, CheckboxField } from '../../../../components/checkbox'
+import { DatePicker } from '../../../../components/DatePicker'
+import { Dialog, DialogActions, DialogBody, DialogTitle } from '../../../../components/dialog'
+import { Description, Field, Label } from '../../../../components/fieldset'
+import { Input } from '../../../../components/input'
+import { Select } from '../../../../components/select'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../../../../components/table'
+import { DesktopPage } from '../../../../components/desktop-page'
+import { EmptyState, LoadingRows, Notice, PageHeader, Panel, StatGrid } from '../../../../components/kastaem-kit'
+import { addDays, localDate, message } from '../../../../payments/payments-ui'
+import { clock, dayAndTime, isOnNow, isSecurityManager, useStaffNames } from '../security-ui'
 
-/** Alias of the uppercase GateLocation, for values already uppercased for GraphQL. */
-type GateLocationType = GateLocation;
-
-interface GateInfo {
-  id: string;
-  name: string;
-  gateLocation: GateLocation;
-  description: string;
-  isCovered: boolean;
-  currentStaff?: string;
-  staffId?: string;
-  badgeNumber?: string;
-  shiftTime?: string;
-  assignedStaffCount: number;
-  status: string;
+export default function GatesPage() {
+    return <DesktopPage allow={isSecurityManager}>{() => <Gates />}</DesktopPage>
 }
 
-export default function GateManagementPage() {
-  const router = useRouter();
-  const [userInfo, setUserInfo] = useState<UserInfo | null>(null);
-  const [loggingOut, setLoggingOut] = useState(false);
-  const [gates, setGates] = useState<GateInfo[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [showAssignModal, setShowAssignModal] = useState(false);
-  const [showCreateModal, setShowCreateModal] = useState(false);
-  const [selectedGate, setSelectedGate] = useState<GateInfo | null>(null);
-  const [availableStaff, setAvailableStaff] = useState<any[]>([]);
-  const [selectedStaffId, setSelectedStaffId] = useState('');
-  const [shiftStartDate, setShiftStartDate] = useState('');
-  const [shiftStartTime, setShiftStartTime] = useState('');
-  const [shiftEndTime, setShiftEndTime] = useState('');
-  const [requiresHandover, setRequiresHandover] = useState(false);
-  const [shiftNotes, setShiftNotes] = useState('');
-  const [assigning, setAssigning] = useState(false);
-  const [showEditModal, setShowEditModal] = useState(false);
-  const [showDeleteModal, setShowDeleteModal] = useState(false);
-  const [gateToEdit, setGateToEdit] = useState<GateInfo | null>(null);
-  const [gateToDelete, setGateToDelete] = useState<GateInfo | null>(null);
-  const [editForm, setEditForm] = useState<{
-    gateName: string;
-    // The lowercase form, matching the <select> options and what updateGate expects.
-    gateType: SecurityApiGateLocation | '';
-    description: string;
-    isMonitored: boolean;
-  }>({
-    gateName: '',
-    gateType: '',
-    description: '',
-    isMonitored: false,
-  });
+const STATUS: Record<ShiftStatus, { label: string; color: 'blue' | 'lime' | 'zinc' | 'red' }> = {
+    SCHEDULED: { label: 'Scheduled', color: 'blue' },
+    ACTIVE: { label: 'On duty', color: 'lime' },
+    COMPLETED: { label: 'Done', color: 'zinc' },
+    MISSED: { label: 'Missed', color: 'red' },
+    CANCELLED: { label: 'Cancelled', color: 'zinc' },
+}
 
-  useEffect(() => {
-    if (!isAuthenticated()) {
-      router.push('/login');
-      return;
-    }
+function Gates() {
+    const today = localDate()
+    const [placing, setPlacing] = useState<GateLocation | null>(null)
+    const [cancelling, setCancelling] = useState<Shift | null>(null)
+    const gates = useQuery({ queryKey: ['organization-gates'], queryFn: getOrganizationGates })
+    const shifts = useQuery({
+        queryKey: ['security-shifts', 'week', today],
+        queryFn: () => getShifts({ startDate: addDays(-1), endDate: addDays(7) }),
+        refetchInterval: 60_000,
+    })
+    const { names, external } = useStaffNames()
 
-    const info = loadUserInfo();
-    if (!info) {
-      router.push('/login');
-      return;
-    }
+    const now = Date.now()
+    const all = useMemo(() => [...(shifts.data ?? [])].sort((a, b) => a.shiftStart.localeCompare(b.shiftStart)), [shifts.data])
+    const live = all.filter((s) => s.status !== 'CANCELLED')
+    const activeGates = (gates.data ?? []).filter((g) => g.isActive)
+    const onNow = (kind: string) => live.filter((s) => s.gateLocation === kind && isOnNow(s, now))
+    const next = (kind: string) => live.find((s) => s.gateLocation === kind && s.status === 'SCHEDULED' && new Date(s.shiftStart).getTime() > now)
+    const uncovered = activeGates.filter((g) => !onNow(g.gateType.toUpperCase()).length)
+    const upcoming = live.filter((s) => new Date(s.shiftEnd).getTime() > now)
+    const guardsAvailable = (external.data ?? []).filter((g) => g.isActive)
 
-    // Check if user has access to Security Department
-    if (info.staffRole !== 'DepartmentManager' || info.department !== 'Security') {
-      router.push('/dashboard');
-      return;
-    }
-
-    setUserInfo(info);
-
-    // Fetch gate data
-    fetchGateData();
-  }, [router]);
-
-  const fetchGateData = async () => {
-    try {
-      setLoading(true);
-      setError(null);
-
-      // Fetch both active and scheduled shifts
-      const activeShifts = await getShiftAssignments({ status: 'ACTIVE' });
-      const scheduledShifts = await getShiftAssignments({ status: 'SCHEDULED' });
-      const shifts = [...activeShifts, ...scheduledShifts];
-
-      // Fetch all external staff to get their details
-      const staff = await getDepartmentExternalStaff();
-
-      // Fetch actual gates from the database instead of hardcoding
-      const orgGates = await getOrganizationGates();
-
-      // Build gate info from real gates
-      const gateData: GateInfo[] = orgGates.map((gate) => {
-        // Uppercased because the halves of this page use different forms:
-        // SecurityGate.gateType is the lowercase UI value, while GateInfo,
-        // getGateDescription and the shift records all use the GraphQL enum.
-        // See the note at the top of lib/security-department-api.ts.
-        const gateLocation = gate.gateType.toUpperCase() as GateLocation;
-        // Find shifts for this gate
-        // Both sides uppercased: shift records carry the lowercase type while
-        // gateLocation above is the GraphQL enum, so a direct comparison never matched
-        // and no gate ever showed its shifts. See lib/security-department-api.ts.
-        const gateShifts = shifts.filter(
-          (shift) => shift.gateLocation?.toUpperCase() === gateLocation
-        );
-        const activeShift = gateShifts.find((shift) => shift.status === 'ACTIVE');
-        const scheduledShift = gateShifts.find((shift) => shift.status === 'SCHEDULED');
-
-        // Prefer active shift, fall back to scheduled
-        const displayShift = activeShift || scheduledShift;
-
-        // Get staff details if there's a shift to display
-        let currentStaff: string | undefined;
-        let badgeNumber: string | undefined;
-        let staffId: string | undefined;
-
-        if (displayShift) {
-          const staffMember = staff.find((s) => s.id === displayShift.staffId);
-          if (staffMember) {
-            currentStaff = `${staffMember.firstName} ${staffMember.lastName}`;
-            badgeNumber = staffMember.badgeNumber || undefined;
-            staffId = staffMember.id;
-          }
-        }
-
-        // Format shift time
-        const shiftTime = displayShift
-          ? `${new Date(displayShift.shiftStart).toLocaleTimeString('en-US', {
-              hour: '2-digit',
-              minute: '2-digit',
-              hour12: true,
-            })} - ${new Date(displayShift.shiftEnd).toLocaleTimeString('en-US', {
-              hour: '2-digit',
-              minute: '2-digit',
-              hour12: true,
-            })}`
-          : undefined;
-
-        return {
-          id: gate.id,
-          name: gate.gateName,
-          gateLocation,
-          description: gate.description || getGateDescription(gateLocation),
-          isCovered: !!activeShift,
-          currentStaff,
-          staffId,
-          badgeNumber,
-          shiftTime,
-          assignedStaffCount: gateShifts.length,
-          status: activeShift ? 'Active' : scheduledShift ? 'Scheduled' : 'Vacant',
-        };
-      });
-
-      setGates(gateData);
-    } catch (err: any) {
-      console.error('Failed to fetch gate data:', err);
-      setError(err.message || 'Failed to load gate data');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const getGateDescription = (gate: GateLocation): string => {
-    const descriptions: Record<GateLocation, string> = {
-      MAIN_GATE: 'Primary entrance for visitors and staff',
-      SIDE_GATE: 'Secondary entrance for staff access',
-      STAFF_ENTRANCE: 'Dedicated staff entrance',
-      VIP_ENTRANCE: 'VIP and executive entrance',
-      PARKING_ENTRANCE: 'Vehicle entrance for parking area',
-      BACK_ENTRANCE: 'Service and delivery entrance',
-    };
-    return descriptions[gate] || 'Security checkpoint';
-  };
-
-  const handleLogout = async () => {
-    setLoggingOut(true);
-    try {
-      await logout();
-      router.push('/login');
-    } catch (error) {
-      console.error('Logout failed:', error);
-      localStorage.clear();
-      router.push('/login');
-    } finally {
-      setLoggingOut(false);
-    }
-  };
-
-  const openAssignModal = async (gate: GateInfo) => {
-    setSelectedGate(gate);
-    setShowAssignModal(true);
-
-    // Fetch available staff
-    try {
-      const staff = await getDepartmentExternalStaff();
-      setAvailableStaff(staff); // Show all staff (including inactive)
-    } catch (err: any) {
-      console.error('Failed to fetch staff:', err);
-      setError('Failed to load available staff');
-    }
-
-    // Set default date and time
-    const now = new Date();
-    const tomorrow = new Date(now);
-    tomorrow.setDate(now.getDate() + 1);
-    setShiftStartDate(tomorrow.toISOString().split('T')[0]);
-    setShiftStartTime('08:00');
-    setShiftEndTime('16:00');
-    setRequiresHandover(false);
-    setShiftNotes('');
-    setSelectedStaffId('');
-  };
-
-  const closeAssignModal = () => {
-    setShowAssignModal(false);
-    setSelectedGate(null);
-    setSelectedStaffId('');
-    setShiftStartDate('');
-    setShiftStartTime('');
-    setShiftEndTime('');
-    setRequiresHandover(false);
-    setShiftNotes('');
-  };
-
-  const handleAssignStaff = async () => {
-    if (!selectedGate || !selectedStaffId || !shiftStartDate || !shiftStartTime || !shiftEndTime) {
-      setError('Please fill in all required fields');
-      return;
-    }
-
-    try {
-      setAssigning(true);
-      setError(null);
-
-      // Create ISO datetime strings
-      const shiftStart = new Date(`${shiftStartDate}T${shiftStartTime}:00`).toISOString();
-      const shiftEnd = new Date(`${shiftStartDate}T${shiftEndTime}:00`).toISOString();
-
-      // Call the API to create shift assignment
-      // Note: organizationId and organizationType are derived from auth token on backend for security
-      const mutation = `
-        mutation CreateShiftAssignment($input: CreateShiftAssignmentInput!) {
-          createShiftAssignment(input: $input) {
-            id
-            staffId
-            gateLocation
-            shiftStart
-            shiftEnd
-            status
-          }
-        }
-      `;
-
-      const { graphql } = await import('@/lib/graphql');
-
-      await graphql(mutation, {
-        input: {
-          staffId: selectedStaffId,
-          gateLocation: selectedGate.gateLocation,
-          shiftStart,
-          shiftEnd,
-          requiresHandover,
-          notes: shiftNotes || null,
-        },
-      });
-
-      // Success! Refresh gate data
-      await fetchGateData();
-      closeAssignModal();
-    } catch (err: any) {
-      console.error('Failed to assign staff:', err);
-      setError(err.message || 'Failed to assign staff to shift');
-    } finally {
-      setAssigning(false);
-    }
-  };
-
-  const openEditModal = (gate: GateInfo) => {
-    setGateToEdit(gate);
-    setEditForm({
-      gateName: gate.name,
-      // Lowercased: GateInfo carries the GraphQL enum while the edit form and its
-      // <select> use the lowercase form.
-      gateType: gate.gateLocation.toLowerCase() as SecurityApiGateLocation,
-      description: gate.description,
-      isMonitored: false, // We don't have this info in GateInfo currently
-    });
-    setShowEditModal(true);
-  };
-
-  const closeEditModal = () => {
-    setShowEditModal(false);
-    setGateToEdit(null);
-    setEditForm({
-      gateName: '',
-      gateType: '',
-      description: '',
-      isMonitored: false,
-    });
-  };
-
-  const handleUpdateGate = async () => {
-    if (!gateToEdit || !editForm.gateName.trim()) {
-      setError('Gate name is required');
-      return;
-    }
-
-    try {
-      setError(null);
-      await updateGate({
-        gateId: gateToEdit.id,
-        gateName: editForm.gateName,
-        // updateGate is typed with the lowercase form; the GraphQL layer inside it
-        // uppercases. Passing an already-uppercased value was a type error and a
-        // double conversion.
-        // Empty means "unchanged", which updateGate treats as optional.
-        gateType: editForm.gateType || undefined,
-        description: editForm.description || undefined,
-        isMonitored: editForm.isMonitored,
-      });
-
-      await fetchGateData();
-      closeEditModal();
-    } catch (err: any) {
-      console.error('Failed to update gate:', err);
-      setError(err.message || 'Failed to update gate');
-    }
-  };
-
-  const openDeleteModal = (gate: GateInfo) => {
-    setGateToDelete(gate);
-    setShowDeleteModal(true);
-  };
-
-  const closeDeleteModal = () => {
-    setShowDeleteModal(false);
-    setGateToDelete(null);
-  };
-
-  const handleDeleteGate = async () => {
-    if (!gateToDelete) return;
-
-    try {
-      setError(null);
-      await deleteGate(gateToDelete.id);
-      await fetchGateData();
-      closeDeleteModal();
-    } catch (err: any) {
-      console.error('Failed to delete gate:', err);
-      setError(err.message || 'Failed to delete gate');
-    }
-  };
-
-  if (!userInfo) {
     return (
-      <div className="flex items-center justify-center min-h-screen">
-        <div className="text-gray-600">Loading...</div>
-      </div>
-    );
-  }
-
-  const isAdmin = isAdministrator(userInfo.userRole);
-  const roleDisplayName = getUserRoleDisplayName(userInfo.userRole);
-
-  const layoutUserInfo = {
-    username: userInfo.username,
-    email: userInfo.email,
-    profilePicUrl: userInfo.profilePicUrl,
-    logoUrl: userInfo.logoUrl,
-    organizationName: userInfo.organizationName,
-    accountType: userInfo.accountType,
-    organizationType: userInfo.organizationType,
-    isAdministrator: isAdmin,
-    staffRole: userInfo.staffRole,
-    department: userInfo.department,
-  };
-
-  const coveredGates = gates.filter(g => g.isCovered).length;
-  const totalGates = gates.length;
-  const coverageRate = totalGates > 0 ? Math.round((coveredGates / totalGates) * 100) : 0;
-
-  return (
-    <ApplicationLayout
-      userInfo={layoutUserInfo}
-      onLogout={handleLogout}
-      roleDisplayName={roleDisplayName}
-      isAdmin={isAdmin}
-    >
-      <div className="space-y-6">
-        {/* Back Button */}
-        <Button
-          outline
-          onClick={() => router.push('/dashboard/department/security')}
-          className="group"
-        >
-          <ChevronLeft className="h-4 w-4 group-hover:-translate-x-1 transition-transform" />
-          Back to Dashboard
-        </Button>
-
-        {/* Header */}
-        <div className="flex items-center justify-between">
-          <div>
-            <div className="flex items-center gap-3 mb-2">
-              <MapPin className="h-8 w-8 text-purple-600" />
-              <Heading>Gate Management</Heading>
-            </div>
-            <Text className="mt-2">
-              Monitor and manage security staff assignments across all gates
-            </Text>
-          </div>
-          <Button onClick={() => setShowCreateModal(true)}>
-            Create New Gate
-          </Button>
-        </div>
-
-        <Divider />
-
-        {/* Error Display */}
-        {error && (
-          <div className="rounded-lg bg-red-50 p-4 border border-red-200">
-            <p className="text-sm text-red-700">
-              <strong>Error:</strong> {error}
-            </p>
-            <Button outline className="mt-2" onClick={fetchGateData}>
-              Retry
-            </Button>
-          </div>
-        )}
-
-        {/* Loading State */}
-        {loading && !error && (
-          <div className="rounded-lg bg-white p-12 text-center shadow-sm ring-1 ring-zinc-950/5">
-            <div className="inline-block h-8 w-8 animate-spin rounded-full border-4 border-solid border-blue-600 border-r-transparent"></div>
-            <p className="mt-4 text-zinc-600">Loading gate data...</p>
-          </div>
-        )}
-
-        {/* Coverage Summary */}
-        {!loading && !error && (
-          <>
-            <div className="rounded-lg bg-white p-6 shadow-sm ring-1 ring-zinc-950/5">
-              <h2 className="text-lg font-semibold text-zinc-900 mb-4">Coverage Summary</h2>
-              <div className="grid grid-cols-2 gap-6">
-                <div>
-                  <p className="text-sm text-zinc-600 mb-1">Gates Covered</p>
-                  <p className="text-3xl font-bold text-zinc-900">
-                    {coveredGates} / {totalGates}
-                  </p>
-                </div>
-                <div className="text-right">
-                  <p className="text-sm text-zinc-600 mb-1">Coverage Rate</p>
-                  <p className="text-3xl font-bold text-green-600">{coverageRate}%</p>
-                </div>
-              </div>
-            </div>
-
-            {/* Gate Cards */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {gates.length > 0 ? gates.map((gate) => (
-            <div
-              key={gate.id}
-              className={`rounded-lg border p-6 ${
-                gate.status === 'Active'
-                  ? 'bg-green-50 border-green-200'
-                  : gate.status === 'Scheduled'
-                  ? 'bg-blue-50 border-blue-200'
-                  : 'bg-red-50 border-red-200'
-              }`}
-            >
-              {/* Gate Header */}
-              <div className="flex items-start justify-between mb-4">
-                <div>
-                  <h3 className="text-lg font-semibold text-zinc-900 flex items-center gap-2">
-                    <MapPin
-                      className={`h-5 w-5 ${
-                        gate.status === 'Active'
-                          ? 'text-green-600'
-                          : gate.status === 'Scheduled'
-                          ? 'text-blue-600'
-                          : 'text-red-600'
-                      }`}
-                    />
-                    {gate.name}
-                  </h3>
-                  <p className="text-sm text-zinc-600 mt-1">{gate.description}</p>
-                </div>
-                <Badge
-                  color={
-                    gate.status === 'Active'
-                      ? 'green'
-                      : gate.status === 'Scheduled'
-                      ? 'blue'
-                      : 'red'
-                  }
-                >
-                  {gate.status === 'Active' ? 'MANNED' : gate.status === 'Scheduled' ? 'SCHEDULED' : 'VACANT'}
-                </Badge>
-              </div>
-
-              {/* Active Shift */}
-              {gate.status === 'Active' && gate.currentStaff && (
-                <div className="rounded-lg bg-white p-4 mb-4 shadow-sm ring-1 ring-zinc-950/5">
-                  <div className="flex items-center gap-3">
-                    <div className="h-10 w-10 rounded-full bg-green-100 flex items-center justify-center">
-                      <Shield className="h-5 w-5 text-green-600" />
-                    </div>
-                    <div className="flex-1">
-                      <p className="text-xs text-green-700 font-medium mb-1">Currently On Duty</p>
-                      <p className="font-medium text-zinc-900">{gate.currentStaff}</p>
-                      <p className="text-xs text-zinc-600">Badge: {gate.badgeNumber}</p>
-                    </div>
-                  </div>
-                  {gate.shiftTime && (
-                    <div className="mt-3 flex items-center gap-2 text-sm text-zinc-600">
-                      <Clock className="h-4 w-4" />
-                      <span>{gate.shiftTime}</span>
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {/* Scheduled Shift */}
-              {gate.status === 'Scheduled' && gate.currentStaff && (
-                <div className="rounded-lg bg-white p-4 mb-4 shadow-sm ring-1 ring-zinc-950/5">
-                  <div className="flex items-center gap-3">
-                    <div className="h-10 w-10 rounded-full bg-blue-100 flex items-center justify-center">
-                      <Shield className="h-5 w-5 text-blue-600" />
-                    </div>
-                    <div className="flex-1">
-                      <p className="text-xs text-blue-700 font-medium mb-1">Scheduled Assignment</p>
-                      <p className="font-medium text-zinc-900">{gate.currentStaff}</p>
-                      <p className="text-xs text-zinc-600">Badge: {gate.badgeNumber}</p>
-                    </div>
-                  </div>
-                  {gate.shiftTime && (
-                    <div className="mt-3 flex items-center gap-2 text-sm text-zinc-600">
-                      <Clock className="h-4 w-4" />
-                      <span>{gate.shiftTime}</span>
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {/* No Coverage */}
-              {gate.status === 'Vacant' && (
-                <div className="rounded-lg bg-white p-4 mb-4 text-center shadow-sm ring-1 ring-zinc-950/5">
-                  <AlertCircle className="h-8 w-8 text-red-500 mx-auto mb-2" />
-                  <p className="text-sm text-red-700">No staff currently assigned</p>
-                </div>
-              )}
-
-              {/* Staff Count */}
-              <div className="mb-4">
-                <div className="flex items-center justify-between text-sm">
-                  <span className="text-zinc-600">Assigned Staff:</span>
-                  <span className="font-medium text-zinc-900">{gate.assignedStaffCount}</span>
-                </div>
-              </div>
-
-              {/* Quick Actions */}
-              <div className="space-y-2">
-                <div className="flex gap-2">
-                  <Button
-                    color="blue"
-                    className="flex-1"
-                    onClick={() => openAssignModal(gate)}
-                  >
-                    Assign Staff
-                  </Button>
-                  <Button
-                    outline
-                    className="flex-1"
-                    onClick={() => router.push('/dashboard/department/security/shifts')}
-                  >
-                    Schedule
-                  </Button>
-                </div>
-                <div className="flex gap-2">
-                  <Button
-                    outline
-                    className="flex-1"
-                    onClick={() => openEditModal(gate)}
-                  >
-                    Edit Gate
-                  </Button>
-                  <Button
-                    color="red"
-                    className="flex-1"
-                    onClick={() => openDeleteModal(gate)}
-                  >
-                    Delete
-                  </Button>
-                </div>
-              </div>
-            </div>
-          )) : (
-            <div className="col-span-2 rounded-lg bg-white p-12 text-center shadow-sm ring-1 ring-zinc-950/5">
-              <MapPin className="h-12 w-12 text-zinc-300 mx-auto mb-3" />
-              <Text className="text-zinc-500">
-                No gate data available. Configure gates and assign security staff to get started.
-              </Text>
-            </div>
-          )}
-        </div>
-      </>
-    )}
-
-    {/* Assign Staff Modal */}
-    {showAssignModal && selectedGate && (
-      <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
-        <div className="bg-white rounded-lg shadow-xl max-w-2xl w-full p-6">
-          <h3 className="text-xl font-semibold text-zinc-900 mb-2">
-            Assign Staff to {selectedGate.name}
-          </h3>
-          <p className="text-sm text-zinc-600 mb-6">
-            Create a new shift assignment for this gate
-          </p>
-
-          <div className="space-y-4">
-            {/* Staff Selection */}
-            <div>
-              <label className="block text-sm font-medium text-zinc-900 mb-2">
-                Select Security Staff *
-              </label>
-              <select
-                value={selectedStaffId}
-                onChange={(e) => setSelectedStaffId(e.target.value)}
-                className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm text-zinc-900 focus:border-blue-500 focus:outline-none"
-                required
-              >
-                <option value="">-- Select Staff Member --</option>
-                {availableStaff.map((staff) => (
-                  <option key={staff.id} value={staff.id}>
-                    {staff.firstName} {staff.lastName} - {staff.badgeNumber} ({staff.securityRole}){!staff.isActive && ' - INACTIVE'}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            {/* Shift Date */}
-            <div>
-              <label className="block text-sm font-medium text-zinc-900 mb-2">
-                Shift Date *
-              </label>
-              <input
-                type="date"
-                value={shiftStartDate}
-                onChange={(e) => setShiftStartDate(e.target.value)}
-                className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm text-zinc-900 focus:border-blue-500 focus:outline-none"
-                required
-              />
-            </div>
-
-            {/* Shift Times */}
-            <div className="grid grid-cols-2 gap-4">
-              <div>
-                <label className="block text-sm font-medium text-zinc-900 mb-2">
-                  Start Time *
-                </label>
-                <input
-                  type="time"
-                  value={shiftStartTime}
-                  onChange={(e) => setShiftStartTime(e.target.value)}
-                  className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm text-zinc-900 focus:border-blue-500 focus:outline-none"
-                  required
-                />
-              </div>
-              <div>
-                <label className="block text-sm font-medium text-zinc-900 mb-2">
-                  End Time *
-                </label>
-                <input
-                  type="time"
-                  value={shiftEndTime}
-                  onChange={(e) => setShiftEndTime(e.target.value)}
-                  className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm text-zinc-900 focus:border-blue-500 focus:outline-none"
-                  required
-                />
-              </div>
-            </div>
-
-            {/* Handover Checkbox */}
-            <div className="flex items-center gap-2">
-              <input
-                type="checkbox"
-                id="requiresHandover"
-                checked={requiresHandover}
-                onChange={(e) => setRequiresHandover(e.target.checked)}
-                className="h-4 w-4 rounded border-zinc-300 text-blue-600 focus:ring-blue-500"
-              />
-              <label htmlFor="requiresHandover" className="text-sm text-zinc-900">
-                Requires shift handover (staff must complete handover before checkout)
-              </label>
-            </div>
-
-            {/* Notes */}
-            <div>
-              <label className="block text-sm font-medium text-zinc-900 mb-2">
-                Notes (Optional)
-              </label>
-              <textarea
-                value={shiftNotes}
-                onChange={(e) => setShiftNotes(e.target.value)}
-                placeholder="Additional notes for this shift..."
-                rows={3}
-                className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm text-zinc-900 focus:border-blue-500 focus:outline-none"
-              />
-            </div>
-          </div>
-
-          <div className="flex gap-3 justify-end mt-6 pt-6 border-t border-zinc-200">
-            <Button outline onClick={closeAssignModal} disabled={assigning}>
-              Cancel
-            </Button>
-            <Button
-              color="blue"
-              onClick={handleAssignStaff}
-              disabled={assigning || !selectedStaffId || !shiftStartDate || !shiftStartTime || !shiftEndTime}
-            >
-              {assigning ? 'Assigning...' : 'Assign Staff'}
-            </Button>
-          </div>
-        </div>
-      </div>
-    )}
-
-    {/* Create Gate Modal */}
-    <CreateGateModal
-      isOpen={showCreateModal}
-      onClose={() => setShowCreateModal(false)}
-      onSuccess={() => {
-        fetchGateData();
-        setShowCreateModal(false);
-      }}
-    />
-
-    {/* Edit Gate Modal */}
-    {showEditModal && gateToEdit && (
-      <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
-        <div className="bg-white rounded-lg shadow-xl max-w-2xl w-full p-6">
-          <h3 className="text-xl font-semibold text-zinc-900 mb-2">
-            Edit Gate: {gateToEdit.name}
-          </h3>
-          <p className="text-sm text-zinc-600 mb-6">
-            Update gate details. Gate code and location cannot be changed.
-          </p>
-
-          <div className="space-y-4">
-            <div>
-              <label className="block text-sm font-medium text-zinc-900 mb-2">
-                Gate Name *
-              </label>
-              <input
-                type="text"
-                value={editForm.gateName}
-                onChange={(e) => setEditForm({ ...editForm, gateName: e.target.value })}
-                className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm text-zinc-900 focus:border-blue-500 focus:outline-none"
-                placeholder="e.g., Main Entrance Gate"
-              />
-            </div>
-
-            <div>
-              <label className="block text-sm font-medium text-zinc-900 mb-2">
-                Gate Type
-              </label>
-              <select
-                value={editForm.gateType}
-                onChange={(e) =>
-                  setEditForm({
-                    ...editForm,
-                    gateType: e.target.value as SecurityApiGateLocation,
-                  })
+        <div className="space-y-6">
+            <PageHeader
+                eyebrow="Security department"
+                title="Gates and shifts"
+                description="Which gates have a guard now, who is next, and putting guards on gates."
+                actions={
+                    <>
+                        <Button outline href="/locations">
+                            <PencilSquareIcon data-slot="icon" className="size-4" />
+                            Add or change gates
+                        </Button>
+                        <Button className="btn-primary" onClick={() => setPlacing('MAIN_GATE')} disabled={!guardsAvailable.length}>
+                            <PlusIcon data-slot="icon" className="size-4" />
+                            Put a guard on
+                        </Button>
+                    </>
                 }
-                className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm text-zinc-900 focus:border-blue-500 focus:outline-none"
-              >
-                <option value="MAIN_GATE">Main Gate</option>
-                <option value="VIP_ENTRANCE">VIP Entrance</option>
-                <option value="STAFF_ENTRANCE">Staff Entrance</option>
-                <option value="PARKING_ENTRANCE">Parking Entrance</option>
-                <option value="SIDE_GATE">Side Gate</option>
-                <option value="BACK_ENTRANCE">Back Entrance</option>
-              </select>
-            </div>
+            />
 
-            <div>
-              <label className="block text-sm font-medium text-zinc-900 mb-2">
-                Description
-              </label>
-              <textarea
-                value={editForm.description}
-                onChange={(e) => setEditForm({ ...editForm, description: e.target.value })}
-                rows={3}
-                className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm text-zinc-900 focus:border-blue-500 focus:outline-none"
-                placeholder="Additional details about this gate"
-              />
-            </div>
+            {(gates.error || shifts.error) && <Notice tone="error">{message(gates.error ?? shifts.error, 'Couldn’t load gates and shifts.')}</Notice>}
+            {external.isSuccess && !guardsAvailable.length && (
+                <Notice tone="attention">
+                    You have no active guards yet. <a className="underline" href="/dashboard/department/security/external/register">Add a guard</a> first.
+                </Notice>
+            )}
 
-            <div className="flex items-center gap-2">
-              <input
-                type="checkbox"
-                id="editIsMonitored"
-                checked={editForm.isMonitored}
-                onChange={(e) => setEditForm({ ...editForm, isMonitored: e.target.checked })}
-                className="h-4 w-4 rounded border-zinc-300 text-blue-600 focus:ring-blue-500"
-              />
-              <label htmlFor="editIsMonitored" className="text-sm text-zinc-900">
-                24/7 Monitored Gate
-              </label>
-            </div>
-          </div>
+            <StatGrid
+                loading={gates.isLoading || shifts.isLoading}
+                items={[
+                    { label: 'Gates', value: activeGates.length },
+                    { label: 'Covered now', value: activeGates.length - uncovered.length, tone: 'success' },
+                    { label: 'No guard now', value: uncovered.length, tone: uncovered.length ? 'warning' : undefined },
+                    { label: 'Shifts coming up', value: upcoming.filter((s) => s.status === 'SCHEDULED').length },
+                ]}
+            />
 
-          <div className="flex gap-3 justify-end mt-6 pt-6 border-t border-zinc-200">
-            <Button outline onClick={closeEditModal}>
-              Cancel
-            </Button>
-            <Button
-              color="blue"
-              onClick={handleUpdateGate}
-              disabled={!editForm.gateName.trim()}
-            >
-              Update Gate
-            </Button>
-          </div>
+            <Panel title="Gates">
+                {gates.isLoading ? (
+                    <LoadingRows rows={2} />
+                ) : !activeGates.length ? (
+                    !gates.error && (
+                        <EmptyState
+                            icon={MapPinIcon}
+                            title="No gates yet"
+                            text="Add your locations’ gates first."
+                            action={
+                                <Button className="btn-primary" href="/locations">
+                                    Locations and gates
+                                </Button>
+                            }
+                        />
+                    )
+                ) : (
+                    <ul className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+                        {activeGates.map((g) => {
+                            const kind = g.gateType.toUpperCase() as GateLocation
+                            const here = onNow(kind)
+                            const coming = next(kind)
+                            return (
+                                <li key={g.id} className="rounded-lg border border-line-soft p-4">
+                                    <div className="flex items-start justify-between gap-2">
+                                        <div>
+                                            <p className="font-medium text-ink">{g.gateName}</p>
+                                            <p className="text-xs text-ink-faint">
+                                                {gateLabel(kind)} · {g.gateCode}
+                                            </p>
+                                        </div>
+                                        {here.length ? <Badge color="lime">Covered</Badge> : <Badge color="amber">No guard</Badge>}
+                                    </div>
+                                    <div className="mt-3 space-y-1 text-sm">
+                                        {here.map((s) => (
+                                            <p key={s.id} className="text-ink">
+                                                {names.get(s.staffId) ?? 'Guard'} <span className="text-ink-faint">until {clock(s.shiftEnd)}</span>
+                                            </p>
+                                        ))}
+                                        {coming && (
+                                            <p className="text-ink-muted">
+                                                Next: {names.get(coming.staffId) ?? 'Guard'}, {dayAndTime(coming.shiftStart)}
+                                            </p>
+                                        )}
+                                        {!here.length && !coming && <p className="text-ink-faint">Nobody rostered.</p>}
+                                    </div>
+                                    <Button plain className="mt-2" onClick={() => setPlacing(kind)} disabled={!guardsAvailable.length}>
+                                        Put a guard on
+                                    </Button>
+                                </li>
+                            )
+                        })}
+                    </ul>
+                )}
+            </Panel>
+
+            <Panel title="Shifts this week">
+                {shifts.isLoading ? (
+                    <LoadingRows />
+                ) : !upcoming.length ? (
+                    !shifts.error && <EmptyState icon={CalendarDaysIcon} title="No shifts coming up" text="Put guards on gates to fill the roster." />
+                ) : (
+                    <Table bleed className="[--gutter:--spacing(6)]">
+                        <TableHead>
+                            <TableRow>
+                                <TableHeader>Guard</TableHeader>
+                                <TableHeader>Gate</TableHeader>
+                                <TableHeader>From</TableHeader>
+                                <TableHeader>To</TableHeader>
+                                <TableHeader>Status</TableHeader>
+                                <TableHeader>
+                                    <span className="sr-only">Cancel</span>
+                                </TableHeader>
+                            </TableRow>
+                        </TableHead>
+                        <TableBody>
+                            {upcoming.map((s) => (
+                                <ShiftRow key={s.id} shift={s} name={names.get(s.staffId)} onCancel={() => setCancelling(s)} />
+                            ))}
+                        </TableBody>
+                    </Table>
+                )}
+            </Panel>
+
+            {cancelling && <CancelShiftDialog shift={cancelling} name={names.get(cancelling.staffId)} onClose={() => setCancelling(null)} />}
+            {placing && <PlaceGuardDialog kind={placing} guards={guardsAvailable} onClose={() => setPlacing(null)} />}
         </div>
-      </div>
-    )}
+    )
+}
 
-    {/* Delete Gate Confirmation Modal */}
-    {showDeleteModal && gateToDelete && (
-      <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
-        <div className="bg-white rounded-lg shadow-xl max-w-md w-full p-6">
-          <h3 className="text-xl font-semibold text-zinc-900 mb-2">
-            Delete Gate
-          </h3>
-          <p className="text-sm text-zinc-600 mb-4">
-            Are you sure you want to delete <strong>{gateToDelete.name}</strong>?
-          </p>
+function ShiftRow({ shift: s, name, onCancel }: { shift: Shift; name?: string; onCancel: () => void }) {
+    const status = isOnNow(s) && s.status === 'SCHEDULED' ? { label: 'Should be on', color: 'amber' as const } : STATUS[s.status]
+    return (
+        <TableRow>
+            <TableCell>
+                <p className="font-medium text-ink">{name ?? 'Guard'}</p>
+                {s.notes && <p className="max-w-xs truncate text-xs text-ink-faint">{s.notes}</p>}
+            </TableCell>
+            <TableCell className="text-ink-muted">{gateLabel(s.gateLocation)}</TableCell>
+            <TableCell className="tabular-nums text-ink-muted">{dayAndTime(s.shiftStart)}</TableCell>
+            <TableCell className="tabular-nums text-ink-muted">{clock(s.shiftEnd)}</TableCell>
+            <TableCell>
+                <Badge color={status?.color ?? 'zinc'}>{status?.label ?? s.status}</Badge>
+                {s.isLateCheckIn && <p className="text-xs text-danger">Checked in late</p>}
+            </TableCell>
+            <TableCell className="text-right">
+                {s.status === 'SCHEDULED' && (
+                    <Button plain onClick={onCancel}>
+                        Cancel
+                    </Button>
+                )}
+            </TableCell>
+        </TableRow>
+    )
+}
 
-          <div className="rounded-lg bg-amber-50 p-4 mb-6 border border-amber-200">
-            <p className="text-sm text-amber-800">
-              <strong>Warning:</strong> This will deactivate the gate. The gate will no longer be available for visitor check-ins or staff assignments.
-            </p>
-          </div>
+// ---------- Cancel a shift ----------
 
-          <div className="flex gap-3 justify-end">
-            <Button outline onClick={closeDeleteModal}>
-              Cancel
-            </Button>
-            <Button
-              color="red"
-              onClick={handleDeleteGate}
-            >
-              Delete Gate
-            </Button>
-          </div>
-        </div>
-      </div>
-    )}
-    </div>
-    </ApplicationLayout>
-  );
+function CancelShiftDialog({ shift, name, onClose }: { shift: Shift; name?: string; onClose: () => void }) {
+    const qc = useQueryClient()
+    const [reason, setReason] = useState('')
+    const cancel = useMutation({
+        mutationFn: () => {
+            if (reason.trim().length < 3) throw new Error('Give a reason. It is kept with the shift.')
+            return cancelShift(shift.id, reason.trim())
+        },
+        onSuccess: () => {
+            qc.invalidateQueries({ queryKey: ['security-shifts'] })
+            qc.invalidateQueries({ queryKey: ['security-overview'] })
+            onClose()
+        },
+    })
+    return (
+        <Dialog open onClose={onClose}>
+            <DialogTitle>Cancel {name ?? 'this guard'}’s shift?</DialogTitle>
+            <DialogBody className="space-y-4">
+                {cancel.error && <Notice tone="error">{message(cancel.error, 'Couldn’t cancel the shift.')}</Notice>}
+                <p className="text-sm text-ink-muted">
+                    {gateLabel(shift.gateLocation)}, {dayAndTime(shift.shiftStart)} to {clock(shift.shiftEnd)}. Tell the guard yourself; they aren’t notified.
+                </p>
+                <Field>
+                    <Label>Reason</Label>
+                    <Input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. Guard on leave" autoFocus maxLength={200} />
+                </Field>
+            </DialogBody>
+            <DialogActions>
+                <Button plain onClick={onClose}>
+                    Keep it
+                </Button>
+                <Button color="red" onClick={() => cancel.mutate()} disabled={cancel.isPending}>
+                    {cancel.isPending ? 'Cancelling…' : 'Cancel shift'}
+                </Button>
+            </DialogActions>
+        </Dialog>
+    )
+}
+
+// ---------- Put a guard on a gate ----------
+
+function PlaceGuardDialog({ kind, guards, onClose }: { kind: GateLocation; guards: { id: string; firstName: string; lastName: string; securityRole: string }[]; onClose: () => void }) {
+    const qc = useQueryClient()
+    const [staffId, setStaffId] = useState(guards[0]?.id ?? '')
+    const [gate, setGate] = useState<GateLocation>(kind)
+    const [date, setDate] = useState(localDate())
+    const [start, setStart] = useState('06:00')
+    const [end, setEnd] = useState('18:00')
+    const [handover, setHandover] = useState(true)
+    const [notes, setNotes] = useState('')
+
+    // Times are this computer's local time; a shift ending before it starts runs past midnight
+    const from = new Date(`${date}T${start}:00`)
+    const to = new Date(`${date}T${end}:00`)
+    if (to <= from) to.setDate(to.getDate() + 1)
+    const hours = (to.getTime() - from.getTime()) / 3_600_000
+
+    const place = useMutation({
+        mutationFn: () => {
+            if (!staffId) throw new Error('Choose a guard.')
+            if (!start || !end || Number.isNaN(hours)) throw new Error('Give the start and end times.')
+            if (to.getTime() <= Date.now()) throw new Error('That shift has already ended.')
+            if (hours > 16) throw new Error('A shift can be at most 16 hours.')
+            return createShift({ staffId, gateLocation: gate, shiftStart: from.toISOString(), shiftEnd: to.toISOString(), requiresHandover: handover, notes: notes.trim() || undefined })
+        },
+        onSuccess: () => {
+            qc.invalidateQueries({ queryKey: ['security-shifts'] })
+            qc.invalidateQueries({ queryKey: ['security-overview'] })
+            onClose()
+        },
+    })
+
+    return (
+        <Dialog open onClose={onClose}>
+            <DialogTitle>Put a guard on a gate</DialogTitle>
+            <DialogBody className="space-y-4">
+                {place.error && <Notice tone="error">{message(place.error, 'Couldn’t add the shift.')}</Notice>}
+                <div className="grid gap-4 sm:grid-cols-2">
+                    <Field>
+                        <Label>Guard</Label>
+                        <Select value={staffId} onChange={(e) => setStaffId(e.target.value)}>
+                            {guards.map((g) => (
+                                <option key={g.id} value={g.id}>
+                                    {g.firstName} {g.lastName} · {g.securityRole}
+                                </option>
+                            ))}
+                        </Select>
+                    </Field>
+                    <Field>
+                        <Label>Gate</Label>
+                        <Select value={gate} onChange={(e) => setGate(e.target.value as GateLocation)}>
+                            {GATE_KINDS.map((g) => (
+                                <option key={g.value} value={g.value}>
+                                    {g.label}
+                                </option>
+                            ))}
+                        </Select>
+                    </Field>
+                    <div className="sm:col-span-2">
+                        <DatePicker label="Day" name="shift-day" value={date} onChange={(e) => setDate(e.target.value || localDate())} minDate={localDate()} maxDate={addDays(60)} />
+                    </div>
+                    <Field>
+                        <Label>Starts</Label>
+                        <Input type="time" value={start} onChange={(e) => setStart(e.target.value)} />
+                    </Field>
+                    <Field>
+                        <Label>Ends</Label>
+                        <Input type="time" value={end} onChange={(e) => setEnd(e.target.value)} />
+                        {!Number.isNaN(hours) && (
+                            <Description>
+                                {hours} h{to.getDate() !== from.getDate() && ', ends the next day'}
+                            </Description>
+                        )}
+                    </Field>
+                </div>
+                <CheckboxField>
+                    <Checkbox checked={handover} onChange={setHandover} />
+                    <Label>Hands over to the next guard</Label>
+                    <Description>The guard records a handover note before checking out.</Description>
+                </CheckboxField>
+                <Field>
+                    <Label>Note for the guard</Label>
+                    <Input value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Optional" maxLength={300} />
+                </Field>
+            </DialogBody>
+            <DialogActions>
+                <Button plain onClick={onClose}>
+                    Cancel
+                </Button>
+                <Button className="btn-primary" onClick={() => place.mutate()} disabled={place.isPending}>
+                    {place.isPending ? 'Adding…' : 'Add shift'}
+                </Button>
+            </DialogActions>
+        </Dialog>
+    )
 }

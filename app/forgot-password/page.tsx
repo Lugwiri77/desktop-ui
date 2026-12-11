@@ -27,7 +27,7 @@ export default function ForgotPasswordPage() {
     setLoading(true)
     setError('')
     try {
-      const response = await post<{ status: string; message?: string }>('/auth/staff/request-password-reset', { email: email.trim() })
+      const response = await post<{ status: string; message?: string }>('/auth/password/forgot', { email: email.trim() }, { skipAuth: true, skipRefresh: true })
       if (response.status === 'success') setSent(true)
       else setError(response.message || 'The link wasn’t sent. Please try again.')
     } catch (err) {

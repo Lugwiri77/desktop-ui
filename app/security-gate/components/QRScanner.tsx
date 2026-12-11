@@ -1,8 +1,6 @@
-'use client';
-
 import { useState, useRef, useEffect } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { Camera, X, Check, AlertCircle, ArrowDownToLine, ArrowUpFromLine, KeyRound, IdCard } from 'lucide-react';
+import { QrCode, X, Check, AlertCircle, ArrowDownToLine, ArrowUpFromLine, KeyRound, IdCard } from 'lucide-react';
 import { scanVisitorEntry, scanVisitorExit, verifyVisitorOtp, VisitorScanResult } from '@/lib/security-gate';
 import { verifyVisitorIdAtGate } from '@/lib/visitor-manual-entry-api';
 import { bookedVisitOf, type BookedVisit } from '@/lib/booked-visit';
@@ -55,13 +53,29 @@ export default function QRScanner({ onScanSuccess }: QRScannerProps) {
   const [captureIdType, setCaptureIdType] = useState('');
   const idInputRef = useRef<HTMLInputElement>(null);
 
+  /**
+   * The pass code is never shown: it is the visitor's credential, and anyone who saw or
+   * photographed it could use it. The scanner "types" it into a hidden field and presses
+   * Enter. The guard sees what is happening instead: ready, reading, checking, result.
+   */
+  const [scannerFocused, setScannerFocused] = useState(true);
+  const formRef = useRef<HTMLFormElement>(null);
+
   // Auto-focus input for barcode scanners
   useEffect(() => {
     inputRef.current?.focus();
   }, []);
 
+  // Some scanners don't send Enter: once characters stop arriving, send what came in.
+  useEffect(() => {
+    if (!qrData) return;
+    const t = setTimeout(() => formRef.current?.requestSubmit(), 400);
+    return () => clearTimeout(t);
+  }, [qrData]);
+
   // Handle blur - only re-focus if not clicking on another input/button
   const handleBlur = (e: React.FocusEvent<HTMLInputElement>) => {
+    setScannerFocused(false);
     // Check if the new focus target is another input or interactive element
     const relatedTarget = e.relatedTarget as HTMLElement;
     if (relatedTarget && (
@@ -105,7 +119,7 @@ export default function QRScanner({ onScanSuccess }: QRScannerProps) {
         setQrData('');
         setLastScanResult({
           success: true,
-          message: `OTP Required: SMS sent to ${data.visitorPhoneNumber}`,
+          message: `Code sent by SMS to the visitor’s phone ending ${data.visitorPhoneNumber.slice(-3)}`,
           visitorName: data.visitorFullName,
           time: new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true }),
         });
@@ -330,8 +344,8 @@ export default function QRScanner({ onScanSuccess }: QRScannerProps) {
                   onClick={() => setScanMode('entry')}
                   className={`flex-1 rounded-lg border px-6 py-4 text-sm font-medium transition-all ${
                       scanMode === 'entry'
-                          ? 'border-green-500/50 bg-green-500/10 text-green-400'
-                          : 'border-white/10 bg-white/5 text-zinc-400 hover:bg-white/10 hover:text-white'
+                          ? 'border-success/40 bg-success-soft text-success'
+                          : 'border-line bg-canvas text-ink-muted hover:bg-line-soft hover:text-ink'
                   }`}
               >
                 <div className="flex items-center justify-center gap-2">
@@ -343,8 +357,8 @@ export default function QRScanner({ onScanSuccess }: QRScannerProps) {
                   onClick={() => setScanMode('exit')}
                   className={`flex-1 rounded-lg border px-6 py-4 text-sm font-medium transition-all ${
                       scanMode === 'exit'
-                          ? 'border-blue-500/50 bg-blue-500/10 text-blue-400'
-                          : 'border-white/10 bg-white/5 text-zinc-400 hover:bg-white/10 hover:text-white'
+                          ? 'border-primary/40 bg-primary-soft text-primary'
+                          : 'border-line bg-canvas text-ink-muted hover:bg-line-soft hover:text-ink'
                   }`}
               >
                 <div className="flex items-center justify-center gap-2">
@@ -360,38 +374,38 @@ export default function QRScanner({ onScanSuccess }: QRScannerProps) {
             <div
                 className={`rounded-lg border p-4 ${
                     lastScanResult.success
-                        ? 'border-green-500/50 bg-green-500/10'
-                        : 'border-red-500/50 bg-red-500/10'
+                        ? 'border-success/40 bg-success-soft'
+                        : 'border-danger/40 bg-danger-soft'
                 }`}
             >
               <div className="flex items-start gap-3">
                 {lastScanResult.success ? (
-                    <Check className="h-5 w-5 text-green-400 flex-shrink-0 mt-0.5" />
+                    <Check className="h-5 w-5 text-success flex-shrink-0 mt-0.5" />
                 ) : (
-                    <AlertCircle className="h-5 w-5 text-red-400 flex-shrink-0 mt-0.5" />
+                    <AlertCircle className="h-5 w-5 text-danger flex-shrink-0 mt-0.5" />
                 )}
                 <div className="flex-1">
                   <p
                       className={`font-medium ${
-                          lastScanResult.success ? 'text-green-400' : 'text-red-400'
+                          lastScanResult.success ? 'text-success' : 'text-danger'
                       }`}
                   >
                     {lastScanResult.message}
                   </p>
                   {lastScanResult.visitorName && (
-                      <p className="mt-1 text-sm text-zinc-300">
+                      <p className="mt-1 text-sm text-ink">
                         Visitor: {lastScanResult.visitorName}
                       </p>
                   )}
                   {lastScanResult.time && (
-                      <p className="mt-1 text-xs text-zinc-400">
+                      <p className="mt-1 text-xs text-ink-muted">
                         Time: {lastScanResult.time}
                       </p>
                   )}
                 </div>
                 <button
                     onClick={() => setLastScanResult(null)}
-                    className="text-zinc-400 hover:text-white"
+                    className="text-ink-muted hover:text-ink"
                 >
                   <X className="h-4 w-4" />
                 </button>
@@ -404,20 +418,20 @@ export default function QRScanner({ onScanSuccess }: QRScannerProps) {
         {/* OTP Verification Interface */}
         {otpVerificationMode && currentVisitor ? (
             <form onSubmit={handleOtpSubmit} className="space-y-4">
-              <div className="rounded-xl border-2 border-dashed border-yellow-500/30 bg-yellow-500/5 p-12">
+              <div className="rounded-xl border-2 border-dashed border-accent/40 bg-canvas p-12">
                 <div className="text-center space-y-6">
-                  <div className="mx-auto w-32 h-32 rounded-xl bg-gradient-to-br from-yellow-500/20 to-orange-500/20 flex items-center justify-center">
-                    <KeyRound className="h-16 w-16 text-yellow-400" />
+                  <div className="mx-auto w-32 h-32 rounded-xl bg-accent-soft flex items-center justify-center">
+                    <KeyRound className="h-16 w-16 text-accent-text" />
                   </div>
 
                   <div>
-                    <h3 className="text-lg font-semibold text-white">
+                    <h3 className="text-lg font-semibold text-ink">
                       OTP Verification Required
                     </h3>
-                    <p className="mt-1 text-sm text-zinc-400">
+                    <p className="mt-1 text-sm text-ink-muted">
                       Visitor: {currentVisitor.visitorFullName}
                     </p>
-                    <p className="mt-1 text-xs text-zinc-500">
+                    <p className="mt-1 text-xs text-ink-faint">
                       SMS sent to {currentVisitor.visitorPhoneNumber}
                     </p>
                   </div>
@@ -428,7 +442,7 @@ export default function QRScanner({ onScanSuccess }: QRScannerProps) {
                       type="text"
                       value={otpCode}
                       onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, ''))}
-                      className="w-full rounded-lg border border-yellow-500/30 bg-white/5 px-4 py-4 text-center text-2xl font-mono tracking-widest text-white placeholder-zinc-500 focus:border-yellow-500 focus:outline-none focus:ring-2 focus:ring-yellow-500/20"
+                      className="w-full rounded-lg border border-accent/40 bg-canvas px-4 py-4 text-center text-2xl font-mono tracking-widest text-ink placeholder:text-ink-faint focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/20"
                       placeholder="Enter OTP Code"
                       maxLength={8}
                       autoFocus
@@ -436,8 +450,8 @@ export default function QRScanner({ onScanSuccess }: QRScannerProps) {
                   />
 
                   {isPending && (
-                      <div className="flex items-center justify-center gap-2 text-yellow-400">
-                        <div className="h-5 w-5 animate-spin rounded-full border-2 border-yellow-400 border-t-transparent" />
+                      <div className="flex items-center justify-center gap-2 text-accent-text">
+                        <div className="h-5 w-5 animate-spin rounded-full border-2 border-accent border-t-transparent" />
                         <span className="text-sm">Verifying...</span>
                       </div>
                   )}
@@ -449,7 +463,7 @@ export default function QRScanner({ onScanSuccess }: QRScannerProps) {
                 <button
                     type="submit"
                     disabled={!otpCode || isPending}
-                    className="flex-1 rounded-lg bg-yellow-600 hover:bg-yellow-700 text-white px-6 py-4 font-medium transition-all disabled:opacity-50 disabled:cursor-not-allowed"
+                    className="flex-1 rounded-lg bg-accent hover:bg-accent-hover text-ink px-6 py-4 font-medium transition-all disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   {isPending ? 'Verifying...' : 'Verify OTP'}
                 </button>
@@ -457,7 +471,7 @@ export default function QRScanner({ onScanSuccess }: QRScannerProps) {
                     type="button"
                     onClick={handleCancelOtp}
                     disabled={isPending}
-                    className="rounded-lg border border-white/10 bg-white/5 hover:bg-white/10 text-white px-6 py-4 font-medium transition-all disabled:opacity-50"
+                    className="rounded-lg border border-line bg-canvas hover:bg-line-soft text-ink px-6 py-4 font-medium transition-all disabled:opacity-50"
                 >
                   Cancel
                 </button>
@@ -466,23 +480,23 @@ export default function QRScanner({ onScanSuccess }: QRScannerProps) {
         ) : idVerificationMode && currentVisitor ? (
             /* ID Verification Interface */
             <form onSubmit={handleIdSubmit} className="space-y-4">
-              <div className="rounded-xl border-2 border-dashed border-orange-500/30 bg-orange-500/5 p-12">
+              <div className="rounded-xl border-2 border-dashed border-accent/40 bg-canvas p-12">
                 <div className="text-center space-y-6">
-                  <div className="mx-auto w-32 h-32 rounded-xl bg-gradient-to-br from-orange-500/20 to-red-500/20 flex items-center justify-center">
-                    <IdCard className="h-16 w-16 text-orange-400" />
+                  <div className="mx-auto w-32 h-32 rounded-xl bg-accent-soft flex items-center justify-center">
+                    <IdCard className="h-16 w-16 text-accent-text" />
                   </div>
 
                   <div>
-                    <h3 className="text-lg font-semibold text-white">
+                    <h3 className="text-lg font-semibold text-ink">
                       ID Verification Required
                     </h3>
-                    <p className="mt-1 text-sm text-zinc-400">
+                    <p className="mt-1 text-sm text-ink-muted">
                       Visitor: {currentVisitor.visitorFullName}
                     </p>
-                    <p className="mt-1 text-xs text-zinc-500">
+                    <p className="mt-1 text-xs text-ink-faint">
                       Phone: {currentVisitor.visitorPhoneNumber}
                     </p>
-                    <p className="mt-2 text-xs text-orange-400">
+                    <p className="mt-2 text-xs text-accent-text">
                       Please capture visitor's ID/Passport information
                     </p>
                   </div>
@@ -490,15 +504,15 @@ export default function QRScanner({ onScanSuccess }: QRScannerProps) {
                   {/* ID Number Input */}
                   <div className="space-y-3 text-left">
                     <div>
-                      <label className="block text-xs text-zinc-400 mb-1">
-                        ID/Passport Number <span className="text-red-400">*</span>
+                      <label className="block text-xs text-ink-muted mb-1">
+                        ID/Passport Number <span className="text-danger">*</span>
                       </label>
                       <input
                           ref={idInputRef}
                           type="text"
                           value={captureIdNumber}
                           onChange={(e) => setCaptureIdNumber(e.target.value)}
-                          className="w-full rounded-lg border border-orange-500/30 bg-white/5 px-4 py-3 text-white placeholder-zinc-500 focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-500/20"
+                          className="w-full rounded-lg border border-accent/40 bg-canvas px-4 py-3 text-ink placeholder:text-ink-faint focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/20"
                           placeholder="Enter ID number from physical document"
                           autoFocus
                           disabled={isPending}
@@ -507,13 +521,13 @@ export default function QRScanner({ onScanSuccess }: QRScannerProps) {
 
                     {/* ID Type Dropdown */}
                     <div>
-                      <label className="block text-xs text-zinc-400 mb-1">
-                        ID Type <span className="text-red-400">*</span>
+                      <label className="block text-xs text-ink-muted mb-1">
+                        ID Type <span className="text-danger">*</span>
                       </label>
                       <select
                           value={captureIdType}
                           onChange={(e) => setCaptureIdType(e.target.value)}
-                          className="w-full rounded-lg border border-orange-500/30 bg-white/5 px-4 py-3 text-white focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-500/20"
+                          className="w-full rounded-lg border border-accent/40 bg-canvas px-4 py-3 text-ink focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/20"
                           disabled={isPending}
                       >
                         <option value="">Select ID Type</option>
@@ -527,8 +541,8 @@ export default function QRScanner({ onScanSuccess }: QRScannerProps) {
                   </div>
 
                   {isPending && (
-                      <div className="flex items-center justify-center gap-2 text-orange-400">
-                        <div className="h-5 w-5 animate-spin rounded-full border-2 border-orange-400 border-t-transparent" />
+                      <div className="flex items-center justify-center gap-2 text-accent-text">
+                        <div className="h-5 w-5 animate-spin rounded-full border-2 border-accent border-t-transparent" />
                         <span className="text-sm">Verifying ID...</span>
                       </div>
                   )}
@@ -540,7 +554,7 @@ export default function QRScanner({ onScanSuccess }: QRScannerProps) {
                 <button
                     type="submit"
                     disabled={!captureIdNumber || !captureIdType || isPending}
-                    className="flex-1 rounded-lg bg-orange-600 hover:bg-orange-700 text-white px-6 py-4 font-medium transition-all disabled:opacity-50 disabled:cursor-not-allowed"
+                    className="flex-1 rounded-lg bg-accent hover:bg-accent-hover text-ink px-6 py-4 font-medium transition-all disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   {isPending ? 'Verifying...' : 'Verify ID & Complete Check-In'}
                 </button>
@@ -548,74 +562,78 @@ export default function QRScanner({ onScanSuccess }: QRScannerProps) {
                     type="button"
                     onClick={handleCancelId}
                     disabled={isPending}
-                    className="rounded-lg border border-white/10 bg-white/5 hover:bg-white/10 text-white px-6 py-4 font-medium transition-all disabled:opacity-50"
+                    className="rounded-lg border border-line bg-canvas hover:bg-line-soft text-ink px-6 py-4 font-medium transition-all disabled:opacity-50"
                 >
                   Cancel
                 </button>
               </div>
             </form>
         ) : (
-            /* Scanner Interface */
-            <form onSubmit={handleScan} className="space-y-4">
-              <div className="rounded-xl border-2 border-dashed border-white/20 bg-white/5 p-12">
-                <div className="text-center space-y-6">
-                  <div className="mx-auto w-32 h-32 rounded-xl bg-gradient-to-br from-blue-500/20 to-purple-500/20 flex items-center justify-center">
-                    <Camera className="h-16 w-16 text-blue-400" />
-                  </div>
-
-                  <div>
-                    <h3 className="text-lg font-semibold text-white">
-                      {scanMode === 'entry' ? 'Scan Visitor Entry' : 'Scan Visitor Exit'}
-                    </h3>
-                    <p className="mt-1 text-sm text-zinc-400">
-                      Place QR code in front of scanner or type manually
-                    </p>
-                  </div>
-
-                  {/* Manual Input (hidden but functional for barcode scanners) */}
-                  <input
-                      ref={inputRef}
-                      type="text"
-                      value={qrData}
-                      onChange={(e) => setQrData(e.target.value)}
-                      onBlur={handleBlur}
-                      className="w-full rounded-lg border border-white/10 bg-white/5 px-4 py-3 text-white placeholder-zinc-500 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
-                      placeholder="QR Code data or barcode..."
-                      autoFocus
-                      disabled={isPending}
-                  />
-
-                  {isPending && (
-                      <div className="flex items-center justify-center gap-2 text-blue-400">
-                        <div className="h-5 w-5 animate-spin rounded-full border-2 border-blue-400 border-t-transparent" />
-                        <span className="text-sm">Processing...</span>
-                      </div>
+            /* Scanner: the code is captured, never shown */
+            <form ref={formRef} onSubmit={handleScan}>
+              <button
+                  type="button"
+                  onClick={() => inputRef.current?.focus()}
+                  className={`relative block w-full overflow-hidden rounded-xl border-2 border-dashed p-10 text-center transition-colors ${
+                      !scannerFocused && !isPending ? 'border-accent/60 bg-accent-soft' : 'border-line bg-canvas'
+                  }`}
+              >
+                <div className="relative mx-auto size-36">
+                  {/* Corner brackets of the scan window */}
+                  {['left-0 top-0 border-l-4 border-t-4', 'right-0 top-0 border-r-4 border-t-4', 'bottom-0 left-0 border-b-4 border-l-4', 'bottom-0 right-0 border-b-4 border-r-4'].map((c) => (
+                      <span key={c} className={`absolute size-8 rounded-sm ${scanMode === 'entry' ? 'border-success' : 'border-primary'} ${c}`} />
+                  ))}
+                  <QrCode className={`absolute inset-0 m-auto size-20 ${qrData || isPending ? 'text-ink' : 'text-ink-faint'}`} />
+                  {/* The sweeping line, while ready or reading */}
+                  {scannerFocused && !isPending && (
+                      <span className={`absolute inset-x-2 h-0.5 animate-[scan_1.6s_ease-in-out_infinite] rounded-full ${scanMode === 'entry' ? 'bg-success' : 'bg-primary'}`} />
                   )}
                 </div>
-              </div>
 
-              {/* Manual Scan Button */}
-              <button
-                  type="submit"
-                  disabled={!qrData || isPending}
-                  className={`w-full rounded-lg px-6 py-4 font-medium transition-all ${
-                      scanMode === 'entry'
-                          ? 'bg-green-600 hover:bg-green-700 text-white'
-                          : 'bg-blue-600 hover:bg-blue-700 text-white'
-                  } disabled:opacity-50 disabled:cursor-not-allowed`}
-              >
-                {isPending
-                    ? 'Processing...'
-                    : `Record ${scanMode === 'entry' ? 'Entry' : 'Exit'}`}
+                <h3 className="mt-6 text-lg font-semibold text-ink">
+                  {isPending
+                      ? 'Checking pass…'
+                      : qrData
+                          ? 'Reading code…'
+                          : !scannerFocused
+                              ? 'Scanner paused: click here to resume'
+                              : scanMode === 'entry'
+                                  ? 'Ready to scan an arrival'
+                                  : 'Ready to scan a departure'}
+                </h3>
+                <p className="mt-1 text-sm text-ink-muted">
+                  {isPending || qrData
+                      ? 'Hold on a moment.'
+                      : 'Hold the visitor’s QR code up to the scanner. To type a code, use Manual entry.'}
+                </p>
+                {isPending && <span className="mx-auto mt-4 block size-5 animate-spin rounded-full border-2 border-primary border-t-transparent" />}
               </button>
+
+              {/* Receives the scanner's keystrokes; never displayed */}
+              <input
+                  ref={inputRef}
+                  type="text"
+                  value={qrData}
+                  onChange={(e) => setQrData(e.target.value)}
+                  onFocus={() => setScannerFocused(true)}
+                  onBlur={handleBlur}
+                  className="sr-only"
+                  aria-label="QR code scanner input"
+                  autoComplete="off"
+                  autoCorrect="off"
+                  autoCapitalize="off"
+                  spellCheck={false}
+                  autoFocus
+                  readOnly={isPending}
+              />
             </form>
         )}
 
         {/* Instructions */}
-        <div className="rounded-lg border border-white/10 bg-white/5 p-4">
-          <h4 className="text-sm font-medium text-white mb-2">Instructions:</h4>
+        <div className="rounded-lg border border-line bg-canvas p-4">
+          <h4 className="text-sm font-medium text-ink mb-2">Instructions:</h4>
           {idVerificationMode ? (
-              <ul className="text-sm text-zinc-400 space-y-1">
+              <ul className="text-sm text-ink-muted space-y-1">
                 <li>• Check visitor's physical ID/Passport document</li>
                 <li>• Enter the exact ID number from the document</li>
                 <li>• Select the correct ID type from dropdown</li>
@@ -623,15 +641,15 @@ export default function QRScanner({ onScanSuccess }: QRScannerProps) {
                 <li>• Report any suspicious or invalid documents immediately</li>
               </ul>
           ) : otpVerificationMode ? (
-              <ul className="text-sm text-zinc-400 space-y-1">
+              <ul className="text-sm text-ink-muted space-y-1">
                 <li>• Ask visitor for the OTP code sent to their phone</li>
                 <li>• Enter the exact code displayed in the SMS</li>
                 <li>• OTP codes expire after the configured time (usually 10 minutes)</li>
                 <li>• If code is invalid or expired, cancel and rescan visitor QR</li>
               </ul>
           ) : (
-              <ul className="text-sm text-zinc-400 space-y-1">
-                <li>• Use a barcode scanner for fastest entry</li>
+              <ul className="text-sm text-ink-muted space-y-1">
+                <li>• Keep this screen in front: if it says “Scanner paused”, click it before scanning</li>
                 <li>• Ensure QR code is clear and well-lit</li>
                 <li>• If ID verification is required, you'll be prompted to capture it</li>
                 <li>• If OTP is required, SMS will be sent automatically</li>

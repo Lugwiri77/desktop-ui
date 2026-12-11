@@ -1,168 +1,99 @@
-# Kastaem Desktop UI
+# Kastaem desktop
 
-A Tauri desktop application built with Next.js 15, React 19, and TypeScript, integrated with your Kastaem Rust backend.
+The desktop app for organisations: businesses, schools, churches, property managers and
+other institutions. Administrators and staff run visitors, staff, money, schools and
+property from it. Personal accounts and Kastaem staff can't sign in here.
 
-## Features
+It is a Next.js app (React 19, Tailwind 4, Catalyst components, TanStack Query) inside a
+Tauri 2 window. It talks to the Kastaem backend (`../backend`), which owns every rule;
+the app only shows what the backend allows.
 
-✅ **Native Desktop App** - Built with Tauri for native performance
-✅ **Splash Screen** - Animated splash screen on launch
-✅ **Authentication** - Login with your Kastaem backend
-✅ **Protected Routes** - Dashboard with authentication
-✅ **Bearer Token Auth** - Proper client type system integration
-✅ **API Utilities** - Easy-to-use API wrapper functions
-✅ **Separate from Web** - No interference with kastaem-ui browser app
-✅ **Business/Institution Only** - Restricted to business and institution accounts
-✅ **Role-Based Dashboard** - Different views for administrators and staff
-✅ **Permission System** - UI adapts based on user roles and permissions
+## Where to read
 
-## Quick Start
+| Topic | Doc |
+|---|---|
+| What each organisation type and role sees | [docs/organisations-and-access.md](docs/organisations-and-access.md) |
+| Cached data, offline behaviour, live connections | [docs/offline-and-caching.md](docs/offline-and-caching.md) |
+| Wallet, invoices, reconciliation screens | [docs/payments-screens.md](docs/payments-screens.md) |
+| Anything the server does (rules, routes, settings) | [../backend/README.md](../backend/README.md) |
 
-### Prerequisites
+Staff-facing guides live in the app itself, under **Help** (`app/help/`).
 
-1. **Backend running** on `http://127.0.0.1:8000`
-   ```bash
-   cd /Users/allanlugwiri/RustroverProjects/backend
-   cargo run
-   ```
+## Run it
 
-2. Node.js and npm installed
-
-### Run Desktop App
+Needs Node.js, Rust and the backend running on port 8000
+([../backend/docs/local-development.md](../backend/docs/local-development.md)).
 
 ```bash
+npm install
 npx tauri dev
 ```
 
-This will:
-1. Start Next.js dev server
-2. Open desktop window
-3. Show splash screen → login → dashboard
+`npx tauri dev` starts `npm run dev` (Next.js on port 3000) and opens the window. Signing
+in goes through the Tauri side, so a plain browser on port 3000 can't sign in.
 
-## Project Structure
-
-```
-desktop-ui/
-├── app/                        # Next.js app directory
-│   ├── components/            # React components
-│   │   ├── SplashScreen.tsx
-│   │   └── LoginScreen.tsx
-│   ├── dashboard/             # Dashboard page
-│   ├── login/                # Login page
-│   └── page.tsx              # Home (splash screen)
-├── lib/                       # Utilities
-│   ├── api.ts                # API helper functions
-│   └── config.ts             # Backend configuration
-├── src-tauri/                 # Tauri Rust code
-│   ├── src/
-│   │   ├── lib.rs           # Tauri commands
-│   │   └── main.rs          # Entry point
-│   └── tauri.conf.json      # Tauri configuration
-└── .env.local               # Environment variables
-```
-
-## Documentation
-
-- **[QUICK_START.md](./QUICK_START.md)** - Quick reference guide
-- **[ROLE_QUICK_REFERENCE.md](./ROLE_QUICK_REFERENCE.md)** - Role-based access quick reference
-- **[ROLE_BASED_ACCESS.md](./ROLE_BASED_ACCESS.md)** - Comprehensive RBAC documentation
-- **[BACKEND_INTEGRATION.md](./BACKEND_INTEGRATION.md)** - Full backend integration
-- **[CLIENT_TYPES.md](./CLIENT_TYPES.md)** - Client type system (desktop/mobile/web)
-- **[SETUP.md](./SETUP.md)** - Detailed setup instructions
-- **[IMPLEMENTATION_SUMMARY.md](./IMPLEMENTATION_SUMMARY.md)** - What was implemented
-
-## Key Features
-
-### Authentication
-- Login with email/username and password
-- Stores access token, refresh token, and user data
-- Protected dashboard route
-
-### API Integration
-```typescript
-import { apiRequest } from '@/lib/api';
-
-// Automatically includes Bearer token and X-Client-Type: desktop
-const data = await apiRequest('/graphql', {
-  method: 'POST',
-  body: { query: '{ currentUser { id } }' }
-});
-```
-
-### Client Type System
-
-This app uses **desktop** client type:
-- Sends `X-Client-Type: desktop` header
-- Uses `Authorization: Bearer <token>` for authentication
-- Separate from web app (uses cookies) and mobile app
-
-See [CLIENT_TYPES.md](./CLIENT_TYPES.md) for details.
-
-### Role-Based Access Control
-
-**Account Type Restrictions:**
-- ✅ Business Administrator - Full access
-- ✅ Business Staff - Limited access
-- ✅ Institution Administrator - Full access
-- ✅ Institution Staff - Limited access
-- ❌ Personal Accounts - Blocked
-- ❌ Super User Accounts - Not supported
-
-**Dashboard Views:**
-- **Administrators**: Full organization management with staff registration, role management, and analytics
-- **Staff**: Personal task management with limited organizational access based on assigned permissions
-
-See [ROLE_BASED_ACCESS.md](./ROLE_BASED_ACCESS.md) for full documentation.
-
-## Build for Production
+Build an installer:
 
 ```bash
 npx tauri build
 ```
 
-Output: `src-tauri/target/release/bundle/`
+This runs `npm run build`, a static export into `out/`, which Tauri bundles.
 
-## Tech Stack
+### Where the backend is
 
-- **Tauri 2.x** - Native desktop framework
-- **Next.js 15** - React framework with App Router
-- **React 19** - UI library
-- **TypeScript** - Type safety
-- **Tailwind CSS 4** - Styling
-- **Rust** - Backend integration via Tauri
+| Setting | Read by | Default |
+|---|---|---|
+| `NEXT_PUBLIC_API_URL` in `.env.local` | every request URL, token refresh, chat WebSocket (`lib/config.ts`) | `http://127.0.0.1:8000` |
+| `KASTAEM_API_URL` (environment) | the Tauri side's own sign-in and sign-out URLs | `http://127.0.0.1:8000` |
 
-## Backend Integration
+Change both together if the backend runs on another machine.
 
-**Backend URL**: `http://127.0.0.1:8000`
-**Framework**: Actix Web (Rust)
-**Auth Method**: Bearer token with `X-Client-Type: desktop`
+## How it fits together
 
-All API calls automatically include:
-- `Authorization: Bearer <token>`
-- `X-Client-Type: desktop`
-- `Content-Type: application/json`
+- **Sign-in:** `LoginScreen` calls the Tauri command `authenticate_user`
+  (`src-tauri/src/lib.rs`), which posts to `/auth/login` with `X-Client-Type: desktop`.
+  Tokens and the user's role, organisation type and subcategory go into `localStorage`.
+  `lib/roles.ts` reads them back (`loadUserInfo`). Only business and institution
+  administrators and staff get in (`isAllowedUser`); personal, external-security and
+  super-user accounts are sent back to sign-in.
+- **Requests:** `apiRequest` in `lib/api.ts` (which `lib/graphql.ts` uses too) builds
+  the URL and hands it to the Tauri command `authenticated_request`, which sends it with
+  the bearer token and `X-Client-Type: desktop`. On a 401 it refreshes the token once
+  (`/auth/refresh_token`), sharing one refresh between parallel requests; if that fails,
+  the user is signed out.
+- **One file per feature for server calls:** `lib/*-api.ts` (payments, education,
+  real estate, visitors, groups, ticketing, sessions…). Pages don't build requests
+  themselves.
+- **Static export:** production is plain files, so a detail page takes its id from the
+  query string (`/groups/view?id=…`, `useIdParam` in `app/components/use-id-param.ts`),
+  not the path.
+- **Layout and navigation:** `app/components/application-layout.tsx` builds the sidebar
+  from the signed-in user ([docs/organisations-and-access.md](docs/organisations-and-access.md)).
 
-## Related Projects
+## Code layout
 
-- **Backend**: `/Users/allanlugwiri/RustroverProjects/backend`
-- **Web UI**: `/Users/allanlugwiri/RustroverProjects/kastaem-ui` (browser app)
-- **Desktop UI**: This project (native app)
-
-## Troubleshooting
-
-### "Connection failed"
-Ensure backend is running on port 8000:
-```bash
-cd backend && cargo run
+```
+app/                  one folder per screen (visitors, reception, staff, payments, wallet,
+                      education, property-management, church-giving, team-chat, …)
+app/components/       Catalyst components, the layout, kastaem-kit.tsx (shared pieces)
+app/help/             in-app guides
+lib/                  API clients (*-api.ts), roles, query cache, offline queue, websockets
+lib/hooks/            shared hooks
+src-tauri/            the Tauri shell: sign-in, sign-out, window config
+public/               static assets
 ```
 
-### "Authorization header required"
-Token expired. Clear localStorage and login again.
+`app/components/catalyst-ui-kit-4/` is the vendor kit, kept as delivered.
 
-### Module errors
-Run `npm install` to install dependencies.
+## Working rules
 
-## Learn More
-
-- [Tauri Documentation](https://tauri.app/)
-- [Next.js Documentation](https://nextjs.org/docs)
-- [Backend Integration Guide](./BACKEND_INTEGRATION.md)
+- **The backend decides.** Hiding a link is convenience, not security; every rule must
+  hold on the server.
+- **No `alert()` or `window.confirm()`:** use the `Dialog` and toast components.
+- **Theme tokens, not raw colours,** so light and dark both work.
+- **A `page.tsx` exports only its page component.** Helpers go in their own files,
+  without `'use client'` unless they need it.
+- **Never log tokens, codes or personal details.**
+- **Docs change with the code.** If a screen's behaviour changes, update the doc that
+  describes it.

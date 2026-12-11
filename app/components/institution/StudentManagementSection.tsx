@@ -119,9 +119,6 @@ export default function StudentManagementSection({ institutionId, organizationTy
       const isUni = subcategory === 'University' || subcategory === 'College';
       setIsUniversity(isUni);
 
-      console.log('📚 Institution type:', info.educationalInstitutionSubcategory);
-      console.log('📋 Field labels:', labels);
-      console.log('🎓 Is University/College:', isUni);
     }
   }, []);
 
@@ -222,12 +219,9 @@ export default function StudentManagementSection({ institutionId, organizationTy
         personalAccountId: personalAccountId, // Link to personal account if found via email
       };
 
-      console.log('Current personalAccountId state:', personalAccountId);
-      console.log('Registering student:', input);
 
       const data = await graphql<{ registerStudent: any }>(mutation, { input });
 
-      console.log('Student registered successfully:', data.registerStudent);
 
       // Reload students list
       await loadStudents();
@@ -331,7 +325,6 @@ export default function StudentManagementSection({ institutionId, organizationTy
     setError('');
 
     try {
-      console.log('Importing students from file:', importFile.name);
 
       // Read the CSV file
       const text = await importFile.text();
@@ -398,11 +391,7 @@ export default function StudentManagementSection({ institutionId, organizationTy
         throw new Error(`Failed to parse any students:\n${parseErrors.join('\n')}`);
       }
 
-      if (parseErrors.length > 0) {
-        console.warn('Some rows had errors:', parseErrors);
-      }
 
-      console.log(`Parsed ${students.length} students from CSV`);
 
       // Call bulk registration mutation
       const mutation = `
@@ -422,14 +411,10 @@ export default function StudentManagementSection({ institutionId, organizationTy
       });
 
       const result = data.registerStudentsBulk;
-      console.log('Bulk registration result:', result);
 
       if (result.failedCount > 0) {
         const errorMsg = `Imported ${result.successCount} of ${result.totalCount} students. ${result.failedCount} failed.`;
         setError(errorMsg);
-        if (result.errors) {
-          console.error('Failed rows:', result.errors);
-        }
       } else {
         const guardianNote = isUniversity
           ? 'Next of Kin can be added individually from the student list below.'
@@ -634,7 +619,6 @@ ${exampleRow2}`;
         }
       `;
 
-      console.log('Looking up student by email:', email);
 
       const data = await graphql<{ lookupPersonalAccountByEmail: any }>(query, {
         email,
@@ -643,8 +627,6 @@ ${exampleRow2}`;
 
       if (data.lookupPersonalAccountByEmail) {
         const account = data.lookupPersonalAccountByEmail;
-        console.log('Found personal account:', account);
-        console.log('Setting personalAccountId to:', account.id);
 
         // Save the account ID for linking
         setPersonalAccountId(account.id);
@@ -662,8 +644,6 @@ ${exampleRow2}`;
         setSuccess('Account found! Form auto-filled with user details. Student will be linked to their app account.');
         setTimeout(() => setSuccess(''), 4000);
       } else {
-        console.log('No account found for email:', email);
-        console.log('Clearing personalAccountId');
         // Clear any previous account ID
         setPersonalAccountId(null);
         // Keep the email but don't auto-fill

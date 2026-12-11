@@ -20,9 +20,9 @@ import {
 } from '@/lib/work-trips-api';
 
 const card = 'card p-6';
-const input = 'w-full rounded-lg border border-zinc-950/10 bg-white px-3 py-2 text-sm shadow-sm focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20';
+const input = 'w-full rounded-lg border border-line bg-surface px-3 py-2 text-sm shadow-sm focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20';
 const primary = 'inline-flex items-center justify-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-primary-hover disabled:opacity-50';
-const secondary = 'inline-flex items-center justify-center gap-2 rounded-lg bg-white px-4 py-2 text-sm font-semibold text-ink ring-1 ring-zinc-950/10 hover:bg-primary-soft disabled:opacity-50';
+const secondary = 'inline-flex items-center justify-center gap-2 rounded-lg bg-surface px-4 py-2 text-sm font-semibold text-ink ring-1 ring-line hover:bg-primary-soft disabled:opacity-50';
 
 type Handlers = { onDone: (text: string) => void; onError: (e: unknown) => void };
 
@@ -60,29 +60,29 @@ export function BillingTab({ onDone, onError }: Handlers) {
             )}
             <div className="grid gap-4 sm:grid-cols-3">
                 <div className={card}>
-                    <Text className="text-sm text-zinc-500">Credit used</Text>
+                    <Text className="text-sm text-ink-muted">Credit used</Text>
                     <div className="mt-1 text-2xl font-semibold">{kes(a.used)}</div>
-                    <div className="mt-3 h-2 rounded-full bg-zinc-100 dark:bg-zinc-800">
+                    <div className="mt-3 h-2 rounded-full bg-canvas">
                         <div
                             className={`h-2 rounded-full ${usedPct >= 90 ? 'bg-danger' : 'bg-primary'}`}
                             style={{ width: `${usedPct}%` }}
                         />
                     </div>
-                    <Text className="mt-2 text-xs text-zinc-500">
+                    <Text className="mt-2 text-xs text-ink-muted">
                         {kes(a.available)} left of {kes(a.credit_limit)}
                     </Text>
                 </div>
                 <div className={card}>
-                    <Text className="text-sm text-zinc-500">To pay</Text>
+                    <Text className="text-sm text-ink-muted">To pay</Text>
                     <div className={`mt-1 text-2xl font-semibold ${a.overdue_since ? 'text-danger' : ''}`}>{kes(a.outstanding)}</div>
-                    <Text className="mt-2 text-xs text-zinc-500">
+                    <Text className="mt-2 text-xs text-ink-muted">
                         {a.overdue_since ? `Overdue since ${day(a.overdue_since)}` : `Bills are due ${a.payment_days} days after they're made`}
                     </Text>
                 </div>
                 <div className={card}>
-                    <Text className="text-sm text-zinc-500">This month so far</Text>
+                    <Text className="text-sm text-ink-muted">This month so far</Text>
                     <div className="mt-1 text-2xl font-semibold">{kes(thisMonth)}</div>
-                    <Text className="mt-2 text-xs text-zinc-500">
+                    <Text className="mt-2 text-xs text-ink-muted">
                         {data.unbilled_trips.length} trip(s), billed on the 1st
                     </Text>
                 </div>
@@ -112,7 +112,7 @@ function BillsList({ bills, onOpen }: { bills: OrgBill[]; onOpen: (id: string) =
         <div className="overflow-x-auto">
             <table className="min-w-full text-sm">
                 <thead>
-                <tr className="text-left text-zinc-500">
+                <tr className="text-left text-ink-muted">
                     <th className="py-2 pr-3 font-medium">Bill</th>
                     <th className="py-2 pr-3 font-medium">Month</th>
                     <th className="py-2 pr-3 font-medium">Trips</th>
@@ -121,9 +121,9 @@ function BillsList({ bills, onOpen }: { bills: OrgBill[]; onOpen: (id: string) =
                     <th className="py-2 pr-3 font-medium">Due</th>
                 </tr>
                 </thead>
-                <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800">
+                <tbody className="divide-y divide-line-soft">
                 {bills.map((b) => (
-                    <tr key={b.id} className="cursor-pointer hover:bg-zinc-50 dark:hover:bg-zinc-800" onClick={() => onOpen(b.id)}>
+                    <tr key={b.id} className="cursor-pointer hover:bg-canvas" onClick={() => onOpen(b.id)}>
                         <td className="py-2 pr-3 font-medium">{b.number}</td>
                         <td className="py-2 pr-3">{monthName(b.period_start)}</td>
                         <td className="py-2 pr-3">{b.trips}</td>
@@ -152,7 +152,7 @@ function HowToPayCard({ pay, number }: { pay: HowToPay; number?: string }) {
                         <div className="font-medium">M-Pesa</div>
                         <div>Paybill {pay.paybill}</div>
                         <div>Account: {number ?? 'the bill number (e.g. KB-202611-0001)'}</div>
-                        <Text className="mt-1 text-xs text-zinc-500">Or pay from the bill here: the request goes to your phone.</Text>
+                        <Text className="mt-1 text-xs text-ink-muted">Or pay from the bill here: the request goes to your phone.</Text>
                     </div>
                 )}
                 {pay.bank_account_number && (
@@ -161,7 +161,7 @@ function HowToPayCard({ pay, number }: { pay: HowToPay; number?: string }) {
                         <div>{pay.bank_name}{pay.bank_branch ? `, ${pay.bank_branch}` : ''}</div>
                         <div>{pay.bank_account_name}</div>
                         <div>Account {pay.bank_account_number}</div>
-                        <Text className="mt-1 text-xs text-zinc-500">Put the bill number in the reference. Kastaem records it when it arrives.</Text>
+                        <Text className="mt-1 text-xs text-ink-muted">Put the bill number in the reference. Kastaem records it when it arrives.</Text>
                     </div>
                 )}
             </div>
@@ -174,7 +174,7 @@ function TripsTable({ trips }: { trips: BillTrip[] }) {
         <div className="overflow-x-auto">
             <table className="min-w-full text-sm">
                 <thead>
-                <tr className="text-left text-zinc-500">
+                <tr className="text-left text-ink-muted">
                     <th className="py-2 pr-3 font-medium">Date</th>
                     <th className="py-2 pr-3 font-medium">Staff</th>
                     <th className="py-2 pr-3 font-medium">Department</th>
@@ -182,20 +182,20 @@ function TripsTable({ trips }: { trips: BillTrip[] }) {
                     <th className="py-2 pr-3 text-right font-medium">Amount</th>
                 </tr>
                 </thead>
-                <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800">
+                <tbody className="divide-y divide-line-soft">
                 {trips.map((t) => (
                     <tr key={t.ride_id}>
                         <td className="py-2 pr-3 whitespace-nowrap">{when(t.completed_at)}</td>
                         <td className="py-2 pr-3">{t.rider_name ?? '—'}</td>
                         <td className="py-2 pr-3">{t.department ?? '—'}</td>
-                        <td className="py-2 pr-3 text-zinc-600 dark:text-zinc-400">
+                        <td className="py-2 pr-3 text-ink-muted">
                             {t.pickup_address ?? '—'} → {t.destination_address ?? '—'}
                             {t.purpose && <div className="text-xs">{t.purpose}</div>}
                         </td>
                         <td className="py-2 pr-3 text-right whitespace-nowrap">
                             {kes(t.amount)}
                             {t.adjusted_from != null && (
-                                <div className="text-xs text-zinc-500">
+                                <div className="text-xs text-ink-muted">
                                     was {kes(t.adjusted_from)}: {t.adjust_reason}
                                 </div>
                             )}
@@ -231,29 +231,29 @@ function BillDialog({ id, canPay, onClose, onDone, onError }: { id: string; canP
 
     return (
         <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/50 p-4" onClick={(e) => e.target === e.currentTarget && onClose()}>
-            <div className="w-full max-w-4xl rounded-lg bg-white p-6 shadow-xl dark:bg-zinc-900 print:shadow-none" id="kastaem-bill">
+            <div className="w-full max-w-4xl rounded-lg bg-surface p-6 shadow-xl print:shadow-none" id="kastaem-bill">
                 {isLoading && <Text>Loading…</Text>}
                 {error && <Text className="text-danger">{workError(error)}</Text>}
                 {b && data && (
                     <div className="space-y-5">
                         <div className="flex flex-wrap items-start justify-between gap-4">
                             <div>
-                                <div className="text-sm text-zinc-500">Kastaem transport bill</div>
+                                <div className="text-sm text-ink-muted">Kastaem transport bill</div>
                                 <h2 className="text-xl font-semibold">{b.number}</h2>
                                 <div className="text-sm">
                                     {b.organization_name} · {monthName(b.period_start)} ({day(b.period_start)} to {day(b.period_end)})
                                 </div>
-                                <div className="text-sm text-zinc-500">
+                                <div className="text-sm text-ink-muted">
                                     Made {day(b.issued_at)} · due {day(b.due_on)}
                                     {b.etims_invoice_no ? ` · KRA eTIMS invoice ${b.etims_invoice_no}` : ''}
                                 </div>
                             </div>
                             <div className="text-right">
-                                <div className="text-sm text-zinc-500">{b.status === 'paid' ? 'Paid' : 'Left to pay'}</div>
+                                <div className="text-sm text-ink-muted">{b.status === 'paid' ? 'Paid' : 'Left to pay'}</div>
                                 <div className={`text-2xl font-semibold ${b.overdue ? 'text-danger' : ''}`}>
                                     {b.status === 'paid' ? kes(b.amount) : kes(b.balance)}
                                 </div>
-                                <div className="text-xs text-zinc-500">
+                                <div className="text-xs text-ink-muted">
                                     {b.trips} trip(s), {kes(b.amount)}
                                     {b.credited > 0 && ` less ${kes(b.credited)} credited`}
                                 </div>
@@ -261,7 +261,7 @@ function BillDialog({ id, canPay, onClose, onDone, onError }: { id: string; canP
                         </div>
 
                         {b.status === 'issued' && canPay && (
-                            <div className="rounded-md bg-zinc-50 p-4 dark:bg-zinc-800 print:hidden">
+                            <div className="rounded-md bg-canvas p-4 print:hidden">
                                 {b.mpesa_pending ? (
                                     <Text className="text-sm">An M-Pesa request is waiting on a phone. Enter the PIN there, or wait a minute for it to expire.</Text>
                                 ) : (

@@ -17,7 +17,6 @@ import {
   AcademicCapIcon,
   BanknotesIcon,
   BookOpenIcon,
-  BriefcaseIcon,
   BuildingOffice2Icon,
   BuildingOfficeIcon,
   CalendarIcon,
@@ -33,10 +32,10 @@ import {
   DocumentTextIcon,
   ExclamationTriangleIcon,
   HeartIcon,
+  QrCodeIcon,
   HomeIcon,
   InboxArrowDownIcon,
   KeyIcon,
-  LifebuoyIcon,
   MagnifyingGlassIcon,
   MapIcon,
   MapPinIcon,
@@ -44,6 +43,7 @@ import {
   QuestionMarkCircleIcon,
   ReceiptPercentIcon,
   ScaleIcon,
+  IdentificationIcon,
   ShieldCheckIcon,
   SquaresPlusIcon,
   TicketIcon,
@@ -57,7 +57,6 @@ import {
   ArrowRightStartOnRectangleIcon,
   ChevronUpIcon,
   Cog8ToothIcon,
-  LightBulbIcon,
   ShieldCheckIcon as ShieldSmallIcon,
   UserIcon,
 } from '@heroicons/react/16/solid'
@@ -208,7 +207,8 @@ const NAV: NavGroup[] = [
       { href: '/payments/arrears', label: 'Arrears', icon: ReceiptPercentIcon },
       { href: '/payments/reconciliation', label: 'Reconciliation', icon: ScaleIcon },
       { href: '/school-fees', label: 'School fees', icon: AcademicCapIcon, show: (w) => w.education },
-      { href: '/church-giving', label: 'Church giving', icon: HeartIcon, show: (w) => /church|religious/i.test(w.u.organizationType ?? '') },
+      { href: '/church-giving', label: 'Giving', icon: HeartIcon, match: exact('/church-giving'), show: (w) => /church|religious/i.test(w.u.organizationType ?? '') },
+      { href: '/church-giving/funds', label: 'Giving funds and QR', icon: QrCodeIcon, show: (w) => /church|religious/i.test(w.u.organizationType ?? '') },
     ],
   },
   {
@@ -224,10 +224,11 @@ const NAV: NavGroup[] = [
     heading: 'Security department',
     show: (w) => !w.admin && w.manager && isSecurityDepartment(w.u.department),
     links: [
-      { href: '/dashboard/department/security/internal', label: 'Internal staff', icon: UsersIcon },
-      { href: '/dashboard/department/security/external', label: 'External staff', icon: UserGroupIcon },
-      { href: '/dashboard/department/security/gates', label: 'Gates', icon: ShieldCheckIcon },
+      { href: '/dashboard/department/security', label: 'Overview', icon: ChartBarIcon, match: (p) => p === '/dashboard/department/security' },
+      { href: '/dashboard/department/security/gates', label: 'Gates and shifts', icon: ShieldCheckIcon },
       { href: '/dashboard/department/security/incidents', label: 'Incidents', icon: ExclamationTriangleIcon },
+      { href: '/dashboard/department/security/external', label: 'Guards', icon: UserGroupIcon },
+      { href: '/dashboard/department/security/internal', label: 'Department staff', icon: UsersIcon },
     ],
   },
   {
@@ -238,7 +239,7 @@ const NAV: NavGroup[] = [
       { href: '/locations', label: 'Locations and gates', icon: MapPinIcon, show: (w) => w.admin },
       { href: '/reports', label: 'Reports', icon: ChartBarIcon },
       { href: '/documents', label: 'Documents', icon: DocumentTextIcon },
-      { href: '/projects', label: 'Projects', icon: BriefcaseIcon, show: (w) => w.u.accountType === 'Business' },
+      { href: '/verification', label: 'Verification', icon: IdentificationIcon, show: (w) => w.admin },
       { href: '/settings', label: 'Settings', icon: Cog6ToothIcon, show: (w) => w.admin },
     ],
   },
@@ -274,10 +275,6 @@ function AccountMenu({ onLogout, admin, anchor }: { onLogout: () => void; admin:
         <DropdownItem href="/privacy-policy">
           <ShieldSmallIcon data-slot="icon" className={menuIcon} />
           <DropdownLabel>Privacy policy</DropdownLabel>
-        </DropdownItem>
-        <DropdownItem href="/feedback">
-          <LightBulbIcon data-slot="icon" className={menuIcon} />
-          <DropdownLabel>Share feedback</DropdownLabel>
         </DropdownItem>
         <DropdownDivider />
         <DropdownItem onClick={onLogout}>
@@ -399,12 +396,6 @@ export function ApplicationLayout({ children, userInfo, onLogout, roleDisplayNam
 
                 <SidebarSpacer />
 
-                <SidebarSection>
-                  <SidebarItem href="/support" current={pathname.startsWith('/support')}>
-                    <LifebuoyIcon data-slot="icon" className={navIcon} />
-                    <SidebarLabel>Support</SidebarLabel>
-                  </SidebarItem>
-                </SidebarSection>
               </SidebarBody>
 
               <SidebarFooter className="max-lg:hidden">

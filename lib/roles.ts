@@ -263,17 +263,6 @@ export function loadUserInfo(): UserInfo | null {
     const educationalInstitutionSubcategory = localStorage.getItem('educational_institution_subcategory');
     const realEstateBusinessSubcategory = localStorage.getItem('real_estate_business_subcategory');
 
-    console.log('📋 loadUserInfo - Full Debug:', {
-      organizationName,
-      organizationType,
-      organizationId,
-      logoUrl,
-      staffRole,
-      department,
-      userId,
-      educationalInstitutionSubcategory,
-      realEstateBusinessSubcategory,
-    });
 
     if (!userRoleStr || !email || !userId) {
       return null;

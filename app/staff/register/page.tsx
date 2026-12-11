@@ -18,6 +18,7 @@ import { isAdministrator } from '@/lib/roles'
 import { getDepartments, type Department } from '@/lib/graphql'
 import { DesktopPage } from '../../components/desktop-page'
 import { Notice, PageHeader, Panel } from '../../components/kastaem-kit'
+import { BackButton } from '@/app/components/back-button'
 import { Button } from '../../components/button'
 import { Field, FieldGroup, Label } from '../../components/fieldset'
 import { Input } from '../../components/input'
@@ -122,6 +123,7 @@ function RegisterStaff() {
 
   return (
       <div className="max-w-4xl space-y-6">
+        <BackButton href="/staff">Staff</BackButton>
         <PageHeader eyebrow="Staff" title="Register staff" description="They sign in with the username and password you set here." />
 
         {error && (

@@ -17,7 +17,7 @@ import { Badge } from '../../components/badge'
 import { Button } from '../../components/button'
 import { Dialog, DialogActions, DialogBody, DialogDescription, DialogTitle } from '../../components/dialog'
 import { Textarea } from '../../components/textarea'
-import { APPROVED_VISITS_KEY } from './ApprovedVisits'
+import { APPROVED_VISITS_KEY } from './desktop-ApprovedVisits'
 
 /** `14:40:00` → `14:40`. */
 const hhmm = (t: string) => t.slice(0, 5)

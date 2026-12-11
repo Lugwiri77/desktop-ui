@@ -1,5 +1,3 @@
-'use client';
-
 /**
  * Approved visits waiting for the visitor to arrive.
  *

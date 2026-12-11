@@ -10,50 +10,28 @@
  * rooms this organisation has. Each row in the queue is one customer's thread.
  */
 
-import { useEffect, useState } from 'react';
-import { useRouter } from 'next/navigation';
-import { MessagesSquare, Settings } from 'lucide-react';
-import { ApplicationLayout } from '../components/application-layout';
-import { Heading } from '../components/heading';
-import { isAuthenticated } from '@/lib/api';
-import { loadUserInfo, getUserRoleDisplayName, isAdministrator, UserInfo } from '@/lib/roles';
-import { createLayoutUserInfo } from '@/lib/layout-utils';
+import { useState } from 'react';
+import { MessagesSquare } from 'lucide-react';
+import { isAdministrator, UserInfo } from '@/lib/roles';
 import { SupportThread } from '@/lib/support-api';
 import { useSupportAccess } from '@/lib/hooks/use-support-access';
+import { DesktopPage } from '../components/desktop-page';
+import { EmptyState, LoadingRows, PageHeader, Tabs } from '../components/kastaem-kit';
 import ThreadQueue, { QueueView } from './components/ThreadQueue';
 import ThreadView from './components/ThreadView';
 import DeskSettings from './components/DeskSettings';
 
 type Tab = 'inbox' | 'settings';
 
+// Sign-out used to clear only this computer's storage, leaving the session open on the server.
 export default function CustomerSupportPage() {
-  const router = useRouter();
-  const [userInfo, setUserInfo] = useState<UserInfo | null>(null);
+  return <DesktopPage>{(user) => <Support user={user} />}</DesktopPage>;
+}
+
+function Support({ user: userInfo }: { user: UserInfo }) {
   const [tab, setTab] = useState<Tab>('inbox');
   const [view, setView] = useState<QueueView>('unassigned');
   const [selected, setSelected] = useState<SupportThread | null>(null);
-
-  useEffect(() => {
-    if (!isAuthenticated()) {
-      router.push('/login');
-      return;
-    }
-    const info = loadUserInfo();
-    if (!info) {
-      router.push('/login');
-      return;
-    }
-    setUserInfo(info);
-  }, [router]);
-
-  if (!userInfo) {
-    return (
-        <div className="flex h-screen items-center justify-center">
-          <p className="text-sm text-zinc-500">Loading…</p>
-        </div>
-    );
-  }
-
   const isAdmin = isAdministrator(userInfo.userRole);
 
   // Every support endpoint resolves the organisation from the caller's own staff record,
@@ -61,31 +39,17 @@ export default function CustomerSupportPage() {
   // desk to show and no sensible fallback.
   if (!userInfo.organizationId) {
     return (
-        <ApplicationLayout
-            userInfo={createLayoutUserInfo(userInfo)}
-            onLogout={() => { localStorage.clear(); router.push('/login'); }}
-            roleDisplayName={getUserRoleDisplayName(userInfo.userRole)}
-            isAdmin={isAdmin}
-        >
-          <Heading>Customer Support</Heading>
-          <p className="mt-3 text-sm text-zinc-500">
-            This account is not linked to an organisation, so it has no support desk.
-          </p>
-        </ApplicationLayout>
+        <div className="space-y-6">
+          <PageHeader title="Customer support" />
+          <div className="card">
+            <EmptyState icon={MessagesSquare} title="No support desk" text="This account isn’t linked to an organisation, so it has no support desk." />
+          </div>
+        </div>
     );
   }
 
-  return (
-      <ApplicationLayout
-          userInfo={createLayoutUserInfo(userInfo)}
-          onLogout={() => { localStorage.clear(); router.push('/login'); }}
-          roleDisplayName={getUserRoleDisplayName(userInfo.userRole)}
-          isAdmin={isAdmin}
-      >
-        <SupportConsole userInfo={userInfo} isAdmin={isAdmin} tab={tab} setTab={setTab}
-                        view={view} setView={setView} selected={selected} setSelected={setSelected} />
-      </ApplicationLayout>
-  );
+  return <SupportConsole userInfo={userInfo} isAdmin={isAdmin} tab={tab} setTab={setTab}
+                         view={view} setView={setView} selected={selected} setSelected={setSelected} />;
 }
 
 /**
@@ -105,57 +69,42 @@ function SupportConsole({ userInfo, isAdmin, tab, setTab, view, setView, selecte
   const { isAgent, isLoading } = useSupportAccess(userInfo.userId, isAdmin);
 
   if (isLoading) {
-    return <p className="text-sm text-zinc-500">Loading…</p>;
+    return <LoadingRows />;
   }
 
   // Reached by URL rather than the menu, which is hidden for them. Says who to ask
   // rather than just refusing.
   if (!isAgent) {
     return (
-        <>
-          <Heading>Customer Support</Heading>
-          <p className="mt-3 max-w-prose text-sm text-zinc-500">
-            You have not been assigned to handle customer support. An administrator at{' '}
-            {userInfo.organizationName ?? 'your organisation'} can add you to the support desk.
-          </p>
-        </>
+        <div className="space-y-6">
+          <PageHeader title="Customer support" />
+          <div className="card">
+            <EmptyState
+                icon={MessagesSquare}
+                title="You’re not on the support desk"
+                text={`An administrator at ${userInfo.organizationName ?? 'your organisation'} can add you to the support desk.`}
+            />
+          </div>
+        </div>
     );
   }
 
   return (
-      <>
-        <div className="flex items-center justify-between">
-          <Heading>Customer Support</Heading>
-          <div className="flex gap-1">
-            <button
-                onClick={() => setTab('inbox')}
-                className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium ${
-                    tab === 'inbox'
-                        ? 'bg-primary text-white '
-                        : 'text-zinc-600 hover:bg-zinc-100 dark:text-zinc-400 dark:hover:bg-zinc-800'
-                }`}
-            >
-              <MessagesSquare className="h-4 w-4" />
-              Inbox
-            </button>
-            <button
-                onClick={() => setTab('settings')}
-                className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium ${
-                    tab === 'settings'
-                        ? 'bg-primary text-white '
-                        : 'text-zinc-600 hover:bg-zinc-100 dark:text-zinc-400 dark:hover:bg-zinc-800'
-                }`}
-            >
-              <Settings className="h-4 w-4" />
-              Desk
-            </button>
-          </div>
-        </div>
+      <div className="space-y-6">
+        <PageHeader title="Customer support" description="Customers’ questions to your organisation. Each thread is one customer." />
+        <Tabs<Tab>
+            value={tab}
+            onChange={setTab}
+            tabs={[
+              { id: 'inbox', label: 'Inbox' },
+              { id: 'settings', label: 'Desk' },
+            ]}
+        />
 
         {tab === 'settings' ? (
             <DeskSettings organizationId={userInfo.organizationId!} isAdmin={isAdmin} currentUserId={userInfo.userId} />
         ) : (
-            <div className="mt-4 flex h-[calc(100vh-12rem)] overflow-hidden rounded-lg border border-zinc-200 dark:border-zinc-800">
+            <div className="card flex h-[calc(100vh-16rem)] overflow-hidden p-0">
               <ThreadQueue
                   view={view}
                   onViewChange={setView}
@@ -175,13 +124,13 @@ function SupportConsole({ userInfo, isAdmin, tab, setTab, view, setView, selecte
                   />
               ) : (
                   <div className="flex flex-1 flex-col items-center justify-center gap-2 text-center">
-                    <MessagesSquare className="h-10 w-10 text-zinc-300 dark:text-zinc-700" />
-                    <p className="text-sm text-zinc-500">Select a thread to read it.</p>
+                    <MessagesSquare className="size-10 text-ink-faint" />
+                    <p className="text-sm text-ink-muted">Choose a thread to read it.</p>
                   </div>
               )}
             </div>
         )}
-      </>
+      </div>
   );
 }
 

@@ -13,23 +13,20 @@
  * Security managers have their own screens under /dashboard/department/security.
  */
 
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import Link from 'next/link'
-import { useRouter } from 'next/navigation'
 import { useQuery } from '@tanstack/react-query'
 import { ArrowRightIcon } from '@heroicons/react/16/solid'
 import { CalendarDaysIcon, UserGroupIcon, UsersIcon } from '@heroicons/react/24/outline'
-import { logout, isAuthenticated } from '@/lib/api'
-import { loadUserInfo, isAdministrator, getUserRoleDisplayName, isAllowedUser, UserInfo } from '@/lib/roles'
-import { createLayoutUserInfo } from '@/lib/layout-utils'
+import type { UserInfo } from '@/lib/roles'
 import { getMyVisitorAccess, getMyAssignedVisitors } from '@/lib/visitor-management'
 import { getMyDepartment, DepartmentVisit } from '@/lib/department-api'
 import { listVisitRequestsToReview } from '@/lib/visit-requests-api'
 import { listApprovedVisitsAwaitingArrival, clock } from '@/lib/desktop-visit-records-api'
 import { gateErrorMessage } from '@/lib/gate-errors'
-import { ApplicationLayout } from '@/app/components/application-layout'
+import { DesktopPage } from '@/app/components/desktop-page'
 import { Badge } from '@/app/components/badge'
-import { EmptyState, FullPageSpinner, LoadingRows, Notice, PageHeader, Panel, StatGrid, Tabs } from '@/app/components/kastaem-kit'
+import { EmptyState, LoadingRows, Notice, PageHeader, Panel, StatGrid, Tabs } from '@/app/components/kastaem-kit'
 import VisitRequestsReview from '@/app/visitors/components/VisitRequestsReview'
 import ApprovedVisits, { APPROVED_VISITS_KEY } from '@/app/visitors/components/desktop-ApprovedVisits'
 import VisitRequestHistory from '@/app/visitors/components/desktop-VisitRequestHistory'
@@ -50,38 +47,25 @@ const BADGE_COLOUR: Record<string, 'amber' | 'blue' | 'green' | 'zinc' | 'rose'>
 const time = (iso: string) => new Date(iso).toLocaleTimeString('en-KE', { hour: 'numeric', minute: '2-digit', hour12: true })
 
 export default function MyDepartmentPage() {
-    const router = useRouter()
-    const [userInfo, setUserInfo] = useState<UserInfo | null>(null)
+    return (
+        <DesktopPage allow={(u) => u.staffRole === 'DepartmentManager'}>
+            {(user) => <MyDepartment userInfo={user} />}
+        </DesktopPage>
+    )
+}
+
+function MyDepartment({ userInfo }: { userInfo: UserInfo }) {
     const [tab, setTab] = useState<Tab>('overview')
 
-    useEffect(() => {
-        if (!isAuthenticated()) return router.replace('/login')
-        const info = loadUserInfo()
-        if (!info || !isAllowedUser(info.userRole)) return router.replace('/login')
-        if (info.staffRole !== 'DepartmentManager') return router.replace('/dashboard')
-        setUserInfo(info)
-    }, [router])
-
-    const enabled = !!userInfo
+    const enabled = true
     const { data: department, isLoading, error } = useQuery({ queryKey: ['myDepartment'], queryFn: getMyDepartment, enabled, refetchInterval: 30_000 })
     // Counts for the tab badges; the tabs share these query keys
     const { data: toReview = [] } = useQuery({ queryKey: ['visitRequestsToReview'], queryFn: listVisitRequestsToReview, enabled, refetchInterval: 30_000 })
     const { data: approved = [] } = useQuery({ queryKey: APPROVED_VISITS_KEY, queryFn: listApprovedVisitsAwaitingArrival, enabled, refetchInterval: 30_000 })
     // This person's own permissions, for the shortcuts
-    const { data: access } = useQuery({ queryKey: ['myVisitorAccess', userInfo?.userId], queryFn: getMyVisitorAccess, enabled, staleTime: 60_000 })
+    const { data: access } = useQuery({ queryKey: ['myVisitorAccess', userInfo.userId], queryFn: getMyVisitorAccess, enabled, staleTime: 60_000 })
     // Visitors in the building for this department (sent to it, or to someone in it)
     const { data: hereNow = [] } = useQuery({ queryKey: ['myAssignedVisitors'], queryFn: getMyAssignedVisitors, enabled, refetchInterval: 30_000 })
-
-    const handleLogout = async () => {
-        try {
-            await logout()
-        } catch {
-            localStorage.clear()
-        }
-        router.push('/login')
-    }
-
-    if (!userInfo) return <FullPageSpinner />
 
     const shortcuts = [
         access?.canRouteVisitors && { href: '/reception', label: 'Reception', hint: 'The arrivals queue: route visitors waiting at reception' },
@@ -93,12 +77,7 @@ export default function MyDepartmentPage() {
     ].filter(Boolean) as { href: string; label: string; hint: string }[]
 
     return (
-        <ApplicationLayout
-            userInfo={createLayoutUserInfo(userInfo)}
-            onLogout={handleLogout}
-            roleDisplayName={getUserRoleDisplayName(userInfo.userRole)}
-            isAdmin={isAdministrator(userInfo.userRole)}
-        >
+        <>
             <div className="space-y-6">
                 <PageHeader
                     eyebrow="My department"
@@ -240,7 +219,7 @@ export default function MyDepartmentPage() {
                                                 <p className="truncate text-sm text-ink-muted">{[m.designation, m.workEmail].filter(Boolean).join(' · ')}</p>
                                             </div>
                                             <span className="flex items-center gap-1.5 text-xs text-ink-faint">
-                        <span className={m.isOnline ? 'size-2 rounded-full bg-success' : 'size-2 rounded-full bg-zinc-300'} />
+                        <span className={m.isOnline ? 'size-2 rounded-full bg-success' : 'size-2 rounded-full bg-line'} />
                                                 {m.isOnline ? 'Online' : 'Offline'}
                       </span>
                                         </li>
@@ -253,7 +232,7 @@ export default function MyDepartmentPage() {
                     </div>
                 )}
             </div>
-        </ApplicationLayout>
+        </>
     )
 }
 

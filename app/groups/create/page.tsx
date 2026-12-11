@@ -1,415 +1,223 @@
-'use client';
+'use client'
 
-import { useEffect, useState } from 'react';
-import { useRouter } from 'next/navigation';
-import { isAuthenticated, logout } from '@/lib/api';
-import { loadUserInfo, isAdministrator, UserInfo } from '@/lib/roles';
-import { createLayoutUserInfo } from '@/lib/layout-utils';
-import { ApplicationLayout } from '../../components/application-layout';
-import { Heading } from '../../components/heading';
-import { Text } from '../../components/text';
-import { Button } from '../../components/button';
-import { createGroup, type CreateGroupInput, GroupType } from '@/lib/groups-api';
-import { ArrowLeftIcon } from '@heroicons/react/20/solid';
+/** Start a chama, savings group or investment club. Administrators and IT administrators. */
+
+import { useState } from 'react'
+import { useRouter } from 'next/navigation'
+import { useQueryClient } from '@tanstack/react-query'
+import { createGroup, GroupType, type CreateGroupInput } from '@/lib/groups-api'
+import { formatCurrency } from '@/lib/formatting-utils'
+import { isAdministrator } from '@/lib/roles'
+import { BackButton } from '../../components/back-button'
+import { Button } from '../../components/button'
+import { Checkbox, CheckboxField } from '../../components/checkbox'
+import { Description, Field, FieldGroup, Label } from '../../components/fieldset'
+import { Input } from '../../components/input'
+import { Select } from '../../components/select'
+import { Textarea } from '../../components/textarea'
+import { DesktopPage } from '../../components/desktop-page'
+import { Notice, PageHeader, Panel } from '../../components/kastaem-kit'
+import { GROUP_TYPE_LABEL } from '../group-ui'
+
+const FREQUENCIES = [
+    ['weekly', 'Weekly'],
+    ['bi-weekly', 'Every two weeks'],
+    ['monthly', 'Monthly'],
+    ['quarterly', 'Every three months'],
+    ['annual', 'Yearly'],
+]
+
+const message = (e: unknown, fallback: string) => (e instanceof Error && e.message) || fallback
 
 export default function CreateGroupPage() {
-  const router = useRouter();
-  const [userInfo, setUserInfo] = useState<UserInfo | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [success, setSuccess] = useState(false);
+    return (
+        <DesktopPage allow={(u) => isAdministrator(u.userRole) || u.staffRole === 'ITAdministrator'} elsewhere="/groups">
+            {() => <CreateGroup />}
+        </DesktopPage>
+    )
+}
 
-  const [formData, setFormData] = useState<CreateGroupInput>({
-    name: '',
-    description: '',
-    groupType: GroupType.Chama,
-    contributionFrequency: 'monthly',
-    contributionAmount: '',
-    contributionDay: 1,
-    maxMembers: undefined,
-    isPublic: true,
-    requiresApproval: true,
-    allowLoans: true,
-    location: '',
-    meetingSchedule: '',
-    rules: '',
-  });
+function CreateGroup() {
+    const router = useRouter()
+    const qc = useQueryClient()
+    const [form, setForm] = useState({
+        name: '',
+        description: '',
+        groupType: GroupType.Chama as GroupType,
+        contributionFrequency: 'monthly',
+        contributionAmount: '',
+        contributionDay: '1',
+        maxMembers: '',
+        isPublic: true,
+        requiresApproval: true,
+        allowLoans: true,
+        location: '',
+        meetingSchedule: '',
+        rules: '',
+    })
+    const [saving, setSaving] = useState(false)
+    const [error, setError] = useState('')
 
-  useEffect(() => {
-    // Check if user is authenticated
-    if (!isAuthenticated()) {
-      router.push('/login');
-      return;
+    const set = <K extends keyof typeof form>(key: K, value: (typeof form)[K]) => setForm((f) => ({ ...f, [key]: value }))
+    const text = (key: keyof typeof form) => (e: { target: { value: string } }) => set(key, e.target.value as never)
+    const weekly = form.contributionFrequency === 'weekly' || form.contributionFrequency === 'bi-weekly'
+
+    const submit = async (e: React.FormEvent) => {
+        e.preventDefault()
+        setError('')
+        if (!form.name.trim()) return setError('Give the group a name.')
+        if (form.contributionAmount && !(Number(form.contributionAmount) > 0)) return setError('The contribution must be above zero.')
+        const day = Number(form.contributionDay)
+        if (form.contributionAmount && !(Number.isInteger(day) && day >= 1 && day <= (weekly ? 7 : 28)))
+            return setError(weekly ? 'Pick a day of the week.' : 'The contribution day must be between 1 and 28.')
+        if (form.maxMembers && !(Number(form.maxMembers) >= 2)) return setError('A group needs room for at least two members.')
+
+        // Only what was filled in, so the server's defaults stand for the rest
+        const input: CreateGroupInput = {
+            name: form.name.trim(),
+            groupType: form.groupType,
+            isPublic: form.isPublic,
+            requiresApproval: form.requiresApproval,
+            allowLoans: form.allowLoans,
+        }
+        for (const k of ['description', 'location', 'meetingSchedule', 'rules'] as const) if (form[k].trim()) input[k] = form[k].trim()
+        if (form.contributionAmount) {
+            input.contributionAmount = String(Number(form.contributionAmount))
+            input.contributionFrequency = form.contributionFrequency
+            input.contributionDay = day
+        }
+        if (form.maxMembers) input.maxMembers = Number(form.maxMembers)
+
+        setSaving(true)
+        try {
+            const result = await createGroup(input)
+            if (!result.success || !result.group) return setError(result.message || 'Couldn’t create the group.')
+            qc.invalidateQueries({ queryKey: ['groups'] })
+            router.push(`/groups/view?id=${result.group.id}`)
+        } catch (err) {
+            setError(message(err, 'Couldn’t create the group. Try again.'))
+        } finally {
+            setSaving(false)
+        }
     }
 
-    // Load user info
-    const info = loadUserInfo();
-    if (!info) {
-      router.push('/login');
-      return;
-    }
+    return (
+        <div className="max-w-3xl space-y-6">
+            <BackButton href="/groups">Groups</BackButton>
+            <PageHeader title="New group" description="You become the group’s administrator and can invite members once it’s set up." />
 
-    // Administrators, or an IT administrator.
-    //
-    // `staffRole`, not `userRole`: ITAdministrator is a staff_role_type, so comparing it
-    // against userRole was always true and the clause admitted nobody.
-    if (!isAdministrator(info.userRole) && info.staffRole !== 'ITAdministrator') {
-      router.push('/dashboard');
-      return;
-    }
+            {error && (
+                <Notice tone="error" onDismiss={() => setError('')}>
+                    {error}
+                </Notice>
+            )}
 
-    setUserInfo(info);
-  }, [router]);
+            <form onSubmit={submit} className="space-y-6">
+                <Panel title="About the group">
+                    <FieldGroup>
+                        <Field>
+                            <Label>Name</Label>
+                            <Input value={form.name} onChange={text('name')} maxLength={120} placeholder="e.g. Umoja Women’s Chama" />
+                        </Field>
+                        <Field>
+                            <Label>Kind of group</Label>
+                            <Select value={form.groupType} onChange={text('groupType')}>
+                                {Object.values(GroupType).map((t) => (
+                                    <option key={t} value={t}>
+                                        {GROUP_TYPE_LABEL[t]}
+                                    </option>
+                                ))}
+                            </Select>
+                        </Field>
+                        <Field>
+                            <Label>Description (optional)</Label>
+                            <Textarea rows={3} value={form.description} onChange={text('description')} placeholder="What the group is for" />
+                        </Field>
+                        <div className="grid gap-6 sm:grid-cols-2">
+                            <Field>
+                                <Label>Where you meet (optional)</Label>
+                                <Input value={form.location} onChange={text('location')} placeholder="e.g. Kisumu" />
+                            </Field>
+                            <Field>
+                                <Label>When you meet (optional)</Label>
+                                <Input value={form.meetingSchedule} onChange={text('meetingSchedule')} placeholder="e.g. First Saturday, 2 pm" />
+                            </Field>
+                        </div>
+                    </FieldGroup>
+                </Panel>
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError(null);
-    setLoading(true);
+                <Panel title="Contributions">
+                    <FieldGroup>
+                        <div className="grid gap-6 sm:grid-cols-3">
+                            <Field>
+                                <Label>Amount (optional)</Label>
+                                <Input type="number" inputMode="decimal" min="1" step="0.01" value={form.contributionAmount} onChange={text('contributionAmount')} placeholder="1000" />
+                                {Number(form.contributionAmount) > 0 && <Description>{formatCurrency(form.contributionAmount, 'KES')} each</Description>}
+                            </Field>
+                            <Field disabled={!form.contributionAmount}>
+                                <Label>How often</Label>
+                                <Select value={form.contributionFrequency} onChange={text('contributionFrequency')}>
+                                    {FREQUENCIES.map(([v, l]) => (
+                                        <option key={v} value={v}>
+                                            {l}
+                                        </option>
+                                    ))}
+                                </Select>
+                            </Field>
+                            <Field disabled={!form.contributionAmount}>
+                                <Label>{weekly ? 'Day of the week' : 'Day of the month'}</Label>
+                                {weekly ? (
+                                    <Select value={form.contributionDay} onChange={text('contributionDay')}>
+                                        {['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'].map((d, i) => (
+                                            <option key={d} value={String(i + 1)}>
+                                                {d}
+                                            </option>
+                                        ))}
+                                    </Select>
+                                ) : (
+                                    <Input type="number" min="1" max="28" value={form.contributionDay} onChange={text('contributionDay')} />
+                                )}
+                            </Field>
+                        </div>
+                        <Field className="sm:max-w-xs">
+                            <Label>Most members (optional)</Label>
+                            <Input type="number" min="2" value={form.maxMembers} onChange={text('maxMembers')} placeholder="No limit" />
+                        </Field>
+                    </FieldGroup>
+                </Panel>
 
-    try {
-      // Build input with only defined values
-      const input: CreateGroupInput = {
-        name: formData.name,
-        groupType: formData.groupType,
-      };
+                <Panel title="Rules">
+                    <FieldGroup>
+                        <CheckboxField>
+                            <Checkbox checked={form.isPublic} onChange={(v) => set('isPublic', v)} />
+                            <Label>Anyone can find it</Label>
+                            <Description>Untick to keep it to people you invite.</Description>
+                        </CheckboxField>
+                        <CheckboxField>
+                            <Checkbox checked={form.requiresApproval} onChange={(v) => set('requiresApproval', v)} />
+                            <Label>Approve new members</Label>
+                            <Description>An official accepts each request to join.</Description>
+                        </CheckboxField>
+                        <CheckboxField>
+                            <Checkbox checked={form.allowLoans} onChange={(v) => set('allowLoans', v)} />
+                            <Label>Members can borrow from the group</Label>
+                        </CheckboxField>
+                        <Field>
+                            <Label>Group rules (optional)</Label>
+                            <Textarea rows={5} value={form.rules} onChange={text('rules')} placeholder="Late contributions, loans, leaving the group…" />
+                        </Field>
+                    </FieldGroup>
+                </Panel>
 
-      if (formData.description) input.description = formData.description;
-      if (formData.contributionFrequency) input.contributionFrequency = formData.contributionFrequency;
-      if (formData.contributionAmount) input.contributionAmount = formData.contributionAmount;
-      if (formData.contributionDay) input.contributionDay = formData.contributionDay;
-      if (formData.maxMembers) input.maxMembers = formData.maxMembers;
-      if (formData.isPublic !== undefined) input.isPublic = formData.isPublic;
-      if (formData.requiresApproval !== undefined) input.requiresApproval = formData.requiresApproval;
-      if (formData.allowLoans !== undefined) input.allowLoans = formData.allowLoans;
-      if (formData.location) input.location = formData.location;
-      if (formData.meetingSchedule) input.meetingSchedule = formData.meetingSchedule;
-      if (formData.rules) input.rules = formData.rules;
-
-      const result = await createGroup(input);
-
-      if (result.success && result.group) {
-        setSuccess(true);
-        setTimeout(() => {
-          router.push(`/groups/${result.group!.id}`);
-        }, 1500);
-      } else {
-        setError(result.message || 'Failed to create group');
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'An error occurred');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleLogout = async () => {
-    try {
-      await logout();
-      router.push('/login');
-    } catch (error) {
-      console.error('Logout failed:', error);
-      localStorage.clear();
-      router.push('/login');
-    }
-  };
-
-  if (!userInfo) {
-    return null;
-  }
-
-  return (
-    <ApplicationLayout userInfo={createLayoutUserInfo(userInfo)} onLogout={handleLogout}>
-      <div className="mb-6">
-        <Button href="/groups" outline>
-          <ArrowLeftIcon className="h-5 w-5" />
-          <span className="ml-2">Back to Groups</span>
-        </Button>
-      </div>
-
-      <div className="max-w-3xl">
-        <Heading>Create New Group</Heading>
-        <Text>Set up a new savings group, chama, or investment club</Text>
-
-        {success && (
-          <div className="mt-6 rounded-lg border border-green-200 bg-green-50 p-4 dark:border-green-900 dark:bg-green-950/50">
-            <Text className="font-medium text-green-800 dark:text-green-200">
-              Group created successfully! Redirecting...
-            </Text>
-          </div>
-        )}
-
-        {error && (
-          <div className="mt-6 rounded-lg border border-red-200 bg-red-50 p-4 dark:border-red-900 dark:bg-red-950/50">
-            <Text className="font-medium text-red-800 dark:text-red-200">{error}</Text>
-          </div>
-        )}
-
-        <form onSubmit={handleSubmit} className="mt-8 space-y-6">
-          {/* Group Name */}
-          <div>
-            <label
-              htmlFor="name"
-              className="block text-sm font-medium text-zinc-700 dark:text-zinc-300"
-            >
-              Group Name <span className="text-red-500">*</span>
-            </label>
-            <input
-              type="text"
-              id="name"
-              required
-              value={formData.name}
-              onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-              placeholder="e.g., Staff Savings Group, Investment Chama"
-              className="mt-2 block w-full rounded-lg border border-zinc-300 bg-white px-4 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500 dark:border-zinc-700 dark:bg-zinc-900 dark:text-white"
-            />
-          </div>
-
-          {/* Description */}
-          <div>
-            <label
-              htmlFor="description"
-              className="block text-sm font-medium text-zinc-700 dark:text-zinc-300"
-            >
-              Description
-            </label>
-            <textarea
-              id="description"
-              value={formData.description}
-              onChange={(e) => setFormData({ ...formData, description: e.target.value })}
-              placeholder="Describe the purpose and goals of the group"
-              rows={3}
-              className="mt-2 block w-full rounded-lg border border-zinc-300 bg-white px-4 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500 dark:border-zinc-700 dark:bg-zinc-900 dark:text-white"
-            />
-          </div>
-
-          {/* Group Type */}
-          <div>
-            <label
-              htmlFor="groupType"
-              className="block text-sm font-medium text-zinc-700 dark:text-zinc-300"
-            >
-              Group Type <span className="text-red-500">*</span>
-            </label>
-            <select
-              id="groupType"
-              required
-              value={formData.groupType}
-              onChange={(e) => setFormData({ ...formData, groupType: e.target.value as GroupType })}
-              className="mt-2 block w-full rounded-lg border border-zinc-300 bg-white px-4 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500 dark:border-zinc-700 dark:bg-zinc-900 dark:text-white"
-            >
-              <option value={GroupType.Chama}>Chama (Community Savings)</option>
-              <option value={GroupType.SavingsGroup}>Savings Group</option>
-              <option value={GroupType.InvestmentClub}>Investment Club</option>
-              <option value={GroupType.Fundraising}>Fundraising Group</option>
-            </select>
-            <Text className="mt-1 text-xs text-zinc-500">
-              Select the type of group you want to create
-            </Text>
-          </div>
-
-          {/* Contribution Settings Section */}
-          <div className="rounded-lg border border-zinc-200 p-6 dark:border-zinc-800">
-            <Heading level={4} className="mb-4">Contribution Settings</Heading>
-
-            {/* Contribution Frequency */}
-            <div className="mb-4">
-              <label
-                htmlFor="contributionFrequency"
-                className="block text-sm font-medium text-zinc-700 dark:text-zinc-300"
-              >
-                Contribution Frequency
-              </label>
-              <select
-                id="contributionFrequency"
-                value={formData.contributionFrequency}
-                onChange={(e) => setFormData({ ...formData, contributionFrequency: e.target.value })}
-                className="mt-2 block w-full rounded-lg border border-zinc-300 bg-white px-4 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500 dark:border-zinc-700 dark:bg-zinc-900 dark:text-white"
-              >
-                <option value="weekly">Weekly</option>
-                <option value="bi-weekly">Bi-Weekly</option>
-                <option value="monthly">Monthly</option>
-                <option value="quarterly">Quarterly</option>
-                <option value="annual">Annual</option>
-              </select>
-            </div>
-
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-              {/* Contribution Amount */}
-              <div>
-                <label
-                  htmlFor="contributionAmount"
-                  className="block text-sm font-medium text-zinc-700 dark:text-zinc-300"
-                >
-                  Contribution Amount (KES)
-                </label>
-                <input
-                  type="number"
-                  id="contributionAmount"
-                  value={formData.contributionAmount}
-                  onChange={(e) => setFormData({ ...formData, contributionAmount: e.target.value })}
-                  placeholder="e.g., 1000"
-                  step="0.01"
-                  min="0"
-                  className="mt-2 block w-full rounded-lg border border-zinc-300 bg-white px-4 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500 dark:border-zinc-700 dark:bg-zinc-900 dark:text-white"
-                />
-              </div>
-
-              {/* Contribution Day */}
-              <div>
-                <label
-                  htmlFor="contributionDay"
-                  className="block text-sm font-medium text-zinc-700 dark:text-zinc-300"
-                >
-                  Contribution Day (1-31)
-                </label>
-                <input
-                  type="number"
-                  id="contributionDay"
-                  value={formData.contributionDay}
-                  onChange={(e) => setFormData({ ...formData, contributionDay: parseInt(e.target.value) })}
-                  min="1"
-                  max="31"
-                  className="mt-2 block w-full rounded-lg border border-zinc-300 bg-white px-4 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500 dark:border-zinc-700 dark:bg-zinc-900 dark:text-white"
-                />
-                <Text className="mt-1 text-xs text-zinc-500">
-                  Day of month for monthly contributions
-                </Text>
-              </div>
-            </div>
-          </div>
-
-          {/* Group Settings Section */}
-          <div className="rounded-lg border border-zinc-200 p-6 dark:border-zinc-800">
-            <Heading level={4} className="mb-4">Group Settings</Heading>
-
-            {/* Max Members */}
-            <div className="mb-4">
-              <label
-                htmlFor="maxMembers"
-                className="block text-sm font-medium text-zinc-700 dark:text-zinc-300"
-              >
-                Maximum Members (Optional)
-              </label>
-              <input
-                type="number"
-                id="maxMembers"
-                value={formData.maxMembers || ''}
-                onChange={(e) => setFormData({ ...formData, maxMembers: e.target.value ? parseInt(e.target.value) : undefined })}
-                placeholder="Leave empty for unlimited"
-                min="2"
-                className="mt-2 block w-full rounded-lg border border-zinc-300 bg-white px-4 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500 dark:border-zinc-700 dark:bg-zinc-900 dark:text-white"
-              />
-            </div>
-
-            {/* Checkboxes */}
-            <div className="space-y-3">
-              <label className="flex items-center">
-                <input
-                  type="checkbox"
-                  checked={formData.isPublic}
-                  onChange={(e) => setFormData({ ...formData, isPublic: e.target.checked })}
-                  className="h-4 w-4 rounded border-zinc-300 text-blue-600 focus:ring-2 focus:ring-blue-500 dark:border-zinc-700"
-                />
-                <Text className="ml-2 text-sm">Make group publicly discoverable</Text>
-              </label>
-
-              <label className="flex items-center">
-                <input
-                  type="checkbox"
-                  checked={formData.requiresApproval}
-                  onChange={(e) => setFormData({ ...formData, requiresApproval: e.target.checked })}
-                  className="h-4 w-4 rounded border-zinc-300 text-blue-600 focus:ring-2 focus:ring-blue-500 dark:border-zinc-700"
-                />
-                <Text className="ml-2 text-sm">Require approval for new members</Text>
-              </label>
-
-              <label className="flex items-center">
-                <input
-                  type="checkbox"
-                  checked={formData.allowLoans}
-                  onChange={(e) => setFormData({ ...formData, allowLoans: e.target.checked })}
-                  className="h-4 w-4 rounded border-zinc-300 text-blue-600 focus:ring-2 focus:ring-blue-500 dark:border-zinc-700"
-                />
-                <Text className="ml-2 text-sm">Allow members to request loans</Text>
-              </label>
-            </div>
-          </div>
-
-          {/* Additional Details Section */}
-          <div className="rounded-lg border border-zinc-200 p-6 dark:border-zinc-800">
-            <Heading level={4} className="mb-4">Additional Details</Heading>
-
-            {/* Location */}
-            <div className="mb-4">
-              <label
-                htmlFor="location"
-                className="block text-sm font-medium text-zinc-700 dark:text-zinc-300"
-              >
-                Location (Optional)
-              </label>
-              <input
-                type="text"
-                id="location"
-                value={formData.location}
-                onChange={(e) => setFormData({ ...formData, location: e.target.value })}
-                placeholder="e.g., Nairobi, Kenya"
-                className="mt-2 block w-full rounded-lg border border-zinc-300 bg-white px-4 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500 dark:border-zinc-700 dark:bg-zinc-900 dark:text-white"
-              />
-            </div>
-
-            {/* Meeting Schedule */}
-            <div className="mb-4">
-              <label
-                htmlFor="meetingSchedule"
-                className="block text-sm font-medium text-zinc-700 dark:text-zinc-300"
-              >
-                Meeting Schedule (Optional)
-              </label>
-              <input
-                type="text"
-                id="meetingSchedule"
-                value={formData.meetingSchedule}
-                onChange={(e) => setFormData({ ...formData, meetingSchedule: e.target.value })}
-                placeholder="e.g., Every first Saturday at 10 AM"
-                className="mt-2 block w-full rounded-lg border border-zinc-300 bg-white px-4 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500 dark:border-zinc-700 dark:bg-zinc-900 dark:text-white"
-              />
-            </div>
-
-            {/* Rules */}
-            <div>
-              <label
-                htmlFor="rules"
-                className="block text-sm font-medium text-zinc-700 dark:text-zinc-300"
-              >
-                Group Rules (Optional)
-              </label>
-              <textarea
-                id="rules"
-                value={formData.rules}
-                onChange={(e) => setFormData({ ...formData, rules: e.target.value })}
-                placeholder="Define the rules and regulations for the group"
-                rows={4}
-                className="mt-2 block w-full rounded-lg border border-zinc-300 bg-white px-4 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500 dark:border-zinc-700 dark:bg-zinc-900 dark:text-white"
-              />
-            </div>
-          </div>
-
-          {/* Actions */}
-          <div className="flex items-center gap-4 pt-4">
-            <Button type="submit" color="blue" disabled={loading}>
-              {loading ? 'Creating...' : 'Create Group'}
-            </Button>
-            <Button
-              type="button"
-              outline
-              onClick={() => router.push('/groups')}
-              disabled={loading}
-            >
-              Cancel
-            </Button>
-          </div>
-        </form>
-      </div>
-    </ApplicationLayout>
-  );
+                <div className="flex justify-end gap-3">
+                    <Button plain href="/groups">
+                        Cancel
+                    </Button>
+                    <Button type="submit" className="btn-primary" disabled={saving}>
+                        {saving ? 'Creating…' : 'Create group'}
+                    </Button>
+                </div>
+            </form>
+        </div>
+    )
 }

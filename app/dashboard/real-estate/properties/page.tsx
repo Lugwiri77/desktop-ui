@@ -1,415 +1,388 @@
-'use client';
+'use client'
 
-import { useEffect, useState } from 'react';
-import { useRouter } from 'next/navigation';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useOfflineMutation } from '@/lib/hooks/useOfflineMutation';
-import { ApplicationLayout } from '../../../components/application-layout';
-import { isAuthenticated, loadUserInfo, isAdministrator, getUserRoleDisplayName, type UserInfo } from '@/lib/roles';
-import { createLayoutUserInfo } from '@/lib/layout-utils';
-import { getMyProperties, createProperty, getPropertyStatistics } from '@/lib/real-estate-api';
-import { CREATE_PROPERTY } from '@/lib/real-estate-api';
-import type { Property, CreatePropertyInput, PropertyType, PropertyStatistics } from '@/types/real-estate';
-import { Button } from '@/app/components/button';
-import { Input } from '@/app/components/input';
-import { Select } from '@/app/components/select';
-import { Dialog, DialogTitle, DialogBody, DialogActions } from '@/app/components/dialog';
-import { Field, Label } from '@/app/components/fieldset';
-import { Badge } from '@/app/components/badge';
-import { Table, TableHead, TableBody, TableRow, TableHeader, TableCell } from '@/app/components/table';
-import { toast } from 'sonner';
-import { PlusIcon, BuildingOffice2Icon, MapPinIcon } from '@heroicons/react/20/solid';
+/**
+ * Your properties: each building with how full it is, and the way to its units and
+ * tenants. Property administrators of real-estate businesses only; staff go to Approvals.
+ *
+ * The server can add a property but not change or remove one, so that's all this offers.
+ *
+ * Fixed here:
+ *   - Sign-out only cleared the browser's storage and left the session open on the server.
+ *   - Every field of a new property was sent, empty ones included (an empty county or
+ *     postal code was saved as "").
+ *   - Nothing showed how full a building was; each card now shows its occupancy.
+ */
+
+import { useState } from 'react'
+import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
+import { PlusIcon } from '@heroicons/react/16/solid'
+import { BuildingOffice2Icon, MapPinIcon } from '@heroicons/react/24/outline'
+import { createProperty, getMyProperties, getPropertyStatistics } from '@/lib/real-estate-api'
+import type { CreatePropertyInput, Property, PropertyType } from '@/types/real-estate'
+import { Badge } from '../../../components/badge'
+import { Button } from '../../../components/button'
+import { Checkbox, CheckboxField } from '../../../components/checkbox'
+import { Dialog, DialogActions, DialogBody, DialogTitle } from '../../../components/dialog'
+import { Description, Field, FieldGroup, Fieldset, Label, Legend } from '../../../components/fieldset'
+import { Input } from '../../../components/input'
+import { Select } from '../../../components/select'
+import { DesktopPage } from '../../../components/desktop-page'
+import { EmptyState, LoadingRows, Notice, PageHeader, StatGrid } from '../../../components/kastaem-kit'
+import { message } from '../../../payments/payments-ui'
+import { PROPERTY_TYPES, STAFF_HOME, isPropertyAdmin, propertyTypeLabel } from '../real-estate-ui'
 
 export default function PropertiesPage() {
-  const router = useRouter();
-  const queryClient = useQueryClient();
-  const [userInfo, setUserInfo] = useState<UserInfo | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [isCreateDialogOpen, setIsCreateDialogOpen] = useState(false);
-  const [selectedPropertyId, setSelectedPropertyId] = useState<string | null>(null);
+    return (
+        <DesktopPage allow={isPropertyAdmin} elsewhere={STAFF_HOME}>
+            {() => <Properties />}
+        </DesktopPage>
+    )
+}
 
-  // Form state
-  const [formData, setFormData] = useState<CreatePropertyInput>({
+function Properties() {
+    const properties = useQuery({ queryKey: ['properties'], queryFn: getMyProperties })
+    const list = properties.data ?? []
+    const stats = useQueries({
+        queries: list.map((p) => ({ queryKey: ['property-stats', p.id], queryFn: () => getPropertyStatistics(p.id) })),
+    })
+    const [adding, setAdding] = useState(false)
+    const [added, setAdded] = useState('')
+
+    const counted = stats.map((s) => s.data).filter((s): s is NonNullable<typeof s> => !!s)
+    const units = counted.reduce((n, s) => n + (s.actualUnits || s.totalUnits || 0), 0)
+    const occupied = counted.reduce((n, s) => n + (s.occupiedUnits ?? 0), 0)
+    const tenants = counted.reduce((n, s) => n + (s.activeTenants ?? 0), 0)
+
+    return (
+        <div className="space-y-6">
+            <PageHeader
+                eyebrow="Property management"
+                title="Properties"
+                description="Your buildings, how full each one is, and their units and tenants."
+                actions={
+                    <Button className="btn-primary" onClick={() => setAdding(true)}>
+                        <PlusIcon data-slot="icon" className="size-4" />
+                        Add a property
+                    </Button>
+                }
+            />
+
+            {added && (
+                <Notice tone="success" onDismiss={() => setAdded('')}>
+                    {added} is added. Next, add its units.
+                </Notice>
+            )}
+            {properties.error && <Notice tone="error">{message(properties.error, 'Couldn’t load your properties.')}</Notice>}
+
+            {list.length > 0 && (
+                <StatGrid
+                    loading={stats.some((s) => s.isLoading)}
+                    items={[
+                        { label: 'Properties', value: list.length },
+                        { label: 'Units', value: units, hint: `${units - occupied} vacant` },
+                        { label: 'Occupied', value: units ? `${Math.round((occupied / units) * 100)}%` : '—', hint: `${occupied} of ${units} units`, tone: 'primary' },
+                        { label: 'Tenants', value: tenants, hint: 'Active', tone: 'success' },
+                    ]}
+                />
+            )}
+
+            {properties.isLoading ? (
+                <div className="card p-6">
+                    <LoadingRows />
+                </div>
+            ) : !list.length ? (
+                !properties.error && (
+                    <div className="card">
+                        <EmptyState
+                            icon={BuildingOffice2Icon}
+                            title="No properties yet"
+                            text="Add your first building. Then add its units, and register a tenant in each."
+                            action={
+                                <Button className="btn-primary" onClick={() => setAdding(true)}>
+                                    Add a property
+                                </Button>
+                            }
+                        />
+                    </div>
+                )
+            ) : (
+                <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+                    {list.map((p, i) => (
+                        <PropertyCard key={p.id} property={p} stats={stats[i]?.data} failed={!!stats[i]?.error} />
+                    ))}
+                </div>
+            )}
+
+            {adding && (
+                <AddPropertyDialog
+                    onClose={() => setAdding(false)}
+                    onDone={(name) => {
+                        setAdding(false)
+                        setAdded(name)
+                    }}
+                />
+            )}
+        </div>
+    )
+}
+
+function PropertyCard({
+    property: p,
+    stats,
+    failed,
+}: {
+    property: Property
+    stats?: { actualUnits?: number; totalUnits: number; occupiedUnits?: number; activeTenants?: number }
+    failed: boolean
+}) {
+    const total = stats ? stats.actualUnits || stats.totalUnits : p.totalUnits
+    const occupied = stats?.occupiedUnits ?? 0
+    const pct = total ? Math.round((occupied / total) * 100) : 0
+    const q = `?property=${p.id}`
+
+    return (
+        <div className="card flex flex-col p-5">
+            <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                    <p className="eyebrow">{propertyTypeLabel(p.propertyType)}</p>
+                    <h3 className="mt-1 truncate text-lg font-semibold text-ink">{p.propertyName}</h3>
+                    <p className="mt-1 flex items-center gap-1 text-sm text-ink-muted">
+                        <MapPinIcon className="size-4 shrink-0" />
+                        <span className="truncate">{[p.address, p.city, p.county].filter(Boolean).join(', ')}</span>
+                    </p>
+                </div>
+                <Badge color="zinc" className="shrink-0 font-mono">
+                    {p.propertyCode}
+                </Badge>
+            </div>
+
+            <div className="mt-5">
+                {failed ? (
+                    <p className="text-sm text-ink-faint">Occupancy didn’t load.</p>
+                ) : !stats ? (
+                    <div className="h-2 animate-pulse rounded-full bg-line-soft" />
+                ) : total === 0 ? (
+                    <p className="text-sm text-ink-muted">No units yet.</p>
+                ) : (
+                    <>
+                        <div className="flex items-baseline justify-between text-sm">
+                            <span className="text-ink-muted">
+                                {occupied} of {total} units occupied
+                            </span>
+                            <span className="font-semibold tabular-nums text-ink">{pct}%</span>
+                        </div>
+                        <div className="mt-2 h-2 overflow-hidden rounded-full bg-line-soft">
+                            <div className="h-full rounded-full bg-primary" style={{ width: `${pct}%` }} />
+                        </div>
+                    </>
+                )}
+            </div>
+
+            <dl className="mt-4 grid grid-cols-3 gap-2 text-sm">
+                <div>
+                    <dt className="text-ink-faint">Floors</dt>
+                    <dd className="font-medium text-ink">{p.totalFloors}</dd>
+                </div>
+                <div>
+                    <dt className="text-ink-faint">Parking</dt>
+                    <dd className="font-medium text-ink">{p.hasParking ? p.totalParkingSpaces : 'None'}</dd>
+                </div>
+                <div>
+                    <dt className="text-ink-faint">Tenants</dt>
+                    <dd className="font-medium text-ink">{stats?.activeTenants ?? '—'}</dd>
+                </div>
+            </dl>
+
+            <div className="mt-auto flex flex-wrap gap-2 pt-5">
+                <Button outline href={`/dashboard/real-estate/units${q}`}>
+                    Units
+                </Button>
+                <Button outline href={`/dashboard/real-estate/tenants${q}`}>
+                    Tenants
+                </Button>
+                {p.hasParking && (
+                    <Button plain href={`/dashboard/real-estate/parking${q}`}>
+                        Parking
+                    </Button>
+                )}
+            </div>
+        </div>
+    )
+}
+
+// ---------- Add a property ----------
+
+const BLANK = {
     propertyName: '',
-    propertyType: 'residential_apartment',
+    propertyType: 'residential_apartment' as PropertyType,
     propertyCode: '',
     address: '',
     city: '',
     county: '',
     postalCode: '',
-    country: 'Kenya',
-    totalFloors: 1,
+    totalFloors: '1',
     hasElevator: false,
     hasParking: true,
-    totalParkingSpaces: 0,
+    totalParkingSpaces: '0',
+    managerName: '',
+    managerPhone: '',
     requireVisitorApproval: true,
     allowPreRegistration: true,
-    otpExpiryMinutes: 15,
-  });
+}
 
-  useEffect(() => {
-    if (!isAuthenticated()) {
-      router.push('/login');
-      return;
-    }
+function AddPropertyDialog({ onClose, onDone }: { onClose: () => void; onDone: (name: string) => void }) {
+    const qc = useQueryClient()
+    const [f, setF] = useState(BLANK)
+    const text = (k: keyof typeof BLANK) => (e: { target: { value: string } }) => setF((x) => ({ ...x, [k]: e.target.value }))
+    const flag = (k: keyof typeof BLANK) => (on: boolean) => setF((x) => ({ ...x, [k]: on }))
 
-    const info = loadUserInfo();
-    if (!info || !info.realEstateBusinessSubcategory) {
-      router.push('/dashboard');
-      return;
-    }
+    const save = useMutation({
+        mutationFn: async () => {
+            const name = f.propertyName.trim()
+            if (!name) throw new Error('Give the property a name.')
+            if (!f.propertyCode.trim()) throw new Error('Give it a short code, like SA-01. It appears on units and invoices.')
+            if (!f.address.trim() || !f.city.trim()) throw new Error('Enter the street address and the town or city.')
+            const floors = Number(f.totalFloors)
+            if (!(Number.isInteger(floors) && floors >= 1)) throw new Error('Floors must be a whole number, 1 or more.')
+            const spaces = f.hasParking ? Number(f.totalParkingSpaces) : 0
+            if (!(Number.isInteger(spaces) && spaces >= 0)) throw new Error('Parking spaces must be a whole number.')
 
-    if (!isAdministrator(info.userRole)) {
-      router.push('/dashboard/real-estate/approvals');
-      return;
-    }
+            const optional = (v: string) => v.trim() || undefined
+            const input: CreatePropertyInput = {
+                propertyName: name,
+                propertyType: f.propertyType,
+                propertyCode: f.propertyCode.trim().toUpperCase(),
+                address: f.address.trim(),
+                city: f.city.trim(),
+                county: optional(f.county),
+                postalCode: optional(f.postalCode),
+                country: 'Kenya',
+                totalFloors: floors,
+                hasElevator: f.hasElevator,
+                hasParking: f.hasParking,
+                totalParkingSpaces: spaces,
+                managerName: optional(f.managerName),
+                managerPhone: optional(f.managerPhone),
+                requireVisitorApproval: f.requireVisitorApproval,
+                allowPreRegistration: f.allowPreRegistration,
+            }
+            await createProperty(input)
+            return name
+        },
+        onSuccess: (name) => {
+            qc.invalidateQueries({ queryKey: ['properties'] })
+            onDone(name)
+        },
+    })
 
-    setUserInfo(info);
-    setLoading(false);
-  }, [router]);
-
-  // Fetch properties
-  const { data: properties, isLoading: propertiesLoading } = useQuery({
-    queryKey: ['properties'],
-    queryFn: getMyProperties,
-    enabled: !!userInfo,
-  });
-
-  // Fetch statistics for selected property
-  const { data: stats } = useQuery({
-    queryKey: ['property-stats', selectedPropertyId],
-    queryFn: () => getPropertyStatistics(selectedPropertyId!),
-    enabled: !!selectedPropertyId,
-  });
-
-  // Create property mutation (offline-aware)
-  const createMutation = useOfflineMutation(
-    createProperty,
-    {
-      module: 'real-estate',
-      operation: 'createProperty',
-      priority: 'high', // High priority - critical business operation
-      invalidateKeys: ['properties'],
-      successMessage: (data) => `Property "${data.propertyName}" created successfully`,
-      onSuccess: () => {
-        setIsCreateDialogOpen(false);
-        resetForm();
-      },
-    }
-  );
-
-  const resetForm = () => {
-    setFormData({
-      propertyName: '',
-      propertyType: 'residential_apartment',
-      propertyCode: '',
-      address: '',
-      city: '',
-      county: '',
-      postalCode: '',
-      country: 'Kenya',
-      totalFloors: 1,
-      hasElevator: false,
-      hasParking: true,
-      totalParkingSpaces: 0,
-      requireVisitorApproval: true,
-      allowPreRegistration: true,
-      otpExpiryMinutes: 15,
-    });
-  };
-
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    createMutation.mutate(formData);
-  };
-
-  const getPropertyTypeBadge = (type: PropertyType) => {
-    const badges = {
-      residential_apartment: { color: 'blue' as const, label: 'Apartment' },
-      residential_gated_community: { color: 'green' as const, label: 'Gated Community' },
-      residential_townhouse: { color: 'cyan' as const, label: 'Townhouse' },
-      commercial_office: { color: 'purple' as const, label: 'Office' },
-      commercial_retail: { color: 'pink' as const, label: 'Retail' },
-      commercial_mixed_use: { color: 'orange' as const, label: 'Mixed Use' },
-      industrial_warehouse: { color: 'zinc' as const, label: 'Warehouse' },
-      industrial_factory: { color: 'red' as const, label: 'Factory' },
-    };
-    const badge = badges[type];
-    return <Badge color={badge.color}>{badge.label}</Badge>;
-  };
-
-  if (loading || !userInfo) {
     return (
-      <div className="flex items-center justify-center min-h-screen">
-        <div className="text-center">
-          <div className="text-lg text-gray-600">Loading...</div>
-        </div>
-      </div>
-    );
-  }
+        <Dialog open onClose={onClose} size="2xl">
+            <DialogTitle>Add a property</DialogTitle>
+            <DialogBody>
+                {save.error && (
+                    <Notice tone="error" className="mb-4">
+                        {message(save.error, 'Couldn’t add the property.')}
+                    </Notice>
+                )}
+                <FieldGroup>
+                    <div className="grid gap-6 sm:grid-cols-[2fr_1fr]">
+                        <Field>
+                            <Label>Name</Label>
+                            <Input value={f.propertyName} onChange={text('propertyName')} placeholder="e.g. Sunset Apartments" autoFocus />
+                        </Field>
+                        <Field>
+                            <Label>Code</Label>
+                            <Input value={f.propertyCode} onChange={text('propertyCode')} placeholder="e.g. SA-01" maxLength={20} />
+                        </Field>
+                    </div>
+                    <Field>
+                        <Label>Kind of property</Label>
+                        <Select value={f.propertyType} onChange={text('propertyType')}>
+                            {['Residential', 'Commercial', 'Industrial'].map((group) => (
+                                <optgroup key={group} label={group}>
+                                    {PROPERTY_TYPES.filter((t) => t.group === group).map((t) => (
+                                        <option key={t.value} value={t.value}>
+                                            {t.label}
+                                        </option>
+                                    ))}
+                                </optgroup>
+                            ))}
+                        </Select>
+                    </Field>
+                    <Field>
+                        <Label>Street address</Label>
+                        <Input value={f.address} onChange={text('address')} />
+                    </Field>
+                    <div className="grid gap-6 sm:grid-cols-3">
+                        <Field>
+                            <Label>Town or city</Label>
+                            <Input value={f.city} onChange={text('city')} />
+                        </Field>
+                        <Field>
+                            <Label>County (optional)</Label>
+                            <Input value={f.county} onChange={text('county')} />
+                        </Field>
+                        <Field>
+                            <Label>Postal code (optional)</Label>
+                            <Input value={f.postalCode} onChange={text('postalCode')} />
+                        </Field>
+                    </div>
+                    <div className="grid gap-6 sm:grid-cols-2">
+                        <Field>
+                            <Label>Floors</Label>
+                            <Input type="number" min="1" value={f.totalFloors} onChange={text('totalFloors')} />
+                        </Field>
+                        <Field disabled={!f.hasParking}>
+                            <Label>Parking spaces</Label>
+                            <Input type="number" min="0" value={f.hasParking ? f.totalParkingSpaces : '0'} onChange={text('totalParkingSpaces')} />
+                        </Field>
+                    </div>
+                    <div className="flex flex-wrap gap-x-8 gap-y-3">
+                        <CheckboxField>
+                            <Checkbox checked={f.hasElevator} onChange={flag('hasElevator')} />
+                            <Label>Has a lift</Label>
+                        </CheckboxField>
+                        <CheckboxField>
+                            <Checkbox checked={f.hasParking} onChange={flag('hasParking')} />
+                            <Label>Has parking</Label>
+                        </CheckboxField>
+                    </div>
+                    <div className="grid gap-6 sm:grid-cols-2">
+                        <Field>
+                            <Label>Caretaker or manager (optional)</Label>
+                            <Input value={f.managerName} onChange={text('managerName')} />
+                        </Field>
+                        <Field>
+                            <Label>Their phone (optional)</Label>
+                            <Input type="tel" value={f.managerPhone} onChange={text('managerPhone')} placeholder="07…" />
+                        </Field>
+                    </div>
+                </FieldGroup>
 
-  return (
-    <ApplicationLayout
-      userInfo={createLayoutUserInfo(userInfo)}
-      onLogout={() => {
-        localStorage.clear();
-        router.push('/login');
-      }}
-      roleDisplayName={getUserRoleDisplayName(userInfo.userRole)}
-      isAdmin={isAdministrator(userInfo.userRole)}
-    >
-      <div className="p-6">
-        <div className="mb-6 flex justify-between items-start">
-          <div>
-            <h1 className="text-2xl font-bold text-gray-900">Property Management</h1>
-            <p className="mt-1 text-sm text-gray-500">Manage residential and commercial properties</p>
-          </div>
-          <Button onClick={() => setIsCreateDialogOpen(true)}>
-            <PlusIcon className="w-4 h-4 mr-2" />
-            Add Property
-          </Button>
-        </div>
-
-        {/* Properties List */}
-        {propertiesLoading ? (
-          <div className="text-center py-12">
-            <div className="text-gray-500">Loading properties...</div>
-          </div>
-        ) : !properties || properties.length === 0 ? (
-          <div className="text-center py-12 bg-white rounded-lg border border-gray-200">
-            <BuildingOffice2Icon className="w-12 h-12 text-gray-400 mx-auto mb-3" />
-            <h3 className="text-lg font-medium text-gray-900 mb-2">No properties yet</h3>
-            <p className="text-gray-500 mb-4">Get started by adding your first property</p>
-            <Button onClick={() => setIsCreateDialogOpen(true)}>
-              <PlusIcon className="w-4 h-4 mr-2" />
-              Add Property
-            </Button>
-          </div>
-        ) : (
-          <div className="bg-white rounded-lg border border-gray-200">
-            <Table>
-              <TableHead>
-                <TableRow>
-                  <TableHeader>Property Name</TableHeader>
-                  <TableHeader>Type</TableHeader>
-                  <TableHeader>Code</TableHeader>
-                  <TableHeader>Location</TableHeader>
-                  <TableHeader>Units</TableHeader>
-                  <TableHeader>Floors</TableHeader>
-                  <TableHeader>Parking</TableHeader>
-                  <TableHeader>Actions</TableHeader>
-                </TableRow>
-              </TableHead>
-              <TableBody>
-                {properties.map((property) => (
-                  <TableRow key={property.id}>
-                    <TableCell>
-                      <div className="font-medium text-gray-900">{property.propertyName}</div>
-                      {property.managerName && (
-                        <div className="text-xs text-gray-500">Manager: {property.managerName}</div>
-                      )}
-                    </TableCell>
-                    <TableCell>{getPropertyTypeBadge(property.propertyType)}</TableCell>
-                    <TableCell>
-                      <code className="text-sm bg-gray-100 px-2 py-1 rounded">{property.propertyCode}</code>
-                    </TableCell>
-                    <TableCell>
-                      <div className="flex items-start">
-                        <MapPinIcon className="w-4 h-4 text-gray-400 mr-1 mt-0.5" />
-                        <div>
-                          <div className="text-sm">{property.city}</div>
-                          {property.county && <div className="text-xs text-gray-500">{property.county}</div>}
-                        </div>
-                      </div>
-                    </TableCell>
-                    <TableCell>
-                      <span className="font-medium">{property.totalUnits}</span>
-                    </TableCell>
-                    <TableCell>
-                      <span>{property.totalFloors}</span>
-                      {property.hasElevator && (
-                        <Badge color="green" className="ml-2 text-xs">Elevator</Badge>
-                      )}
-                    </TableCell>
-                    <TableCell>
-                      {property.hasParking ? (
-                        <span>{property.totalParkingSpaces} spaces</span>
-                      ) : (
-                        <span className="text-gray-400">None</span>
-                      )}
-                    </TableCell>
-                    <TableCell>
-                      <Button
-                        outline
-                        onClick={() => router.push(`/dashboard/real-estate/units?property=${property.id}`)}
-                      >
-                        Manage Units
-                      </Button>
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </div>
-        )}
-
-        {/* Create Property Dialog */}
-        <Dialog open={isCreateDialogOpen} onClose={() => setIsCreateDialogOpen(false)}>
-          <DialogTitle>Add New Property</DialogTitle>
-          <DialogBody>
-            <form onSubmit={handleSubmit} className="space-y-4">
-              <Field>
-                <Label>Property Name *</Label>
-                <Input
-                  value={formData.propertyName}
-                  onChange={(e) => setFormData({ ...formData, propertyName: e.target.value })}
-                  required
-                  placeholder="e.g., Sunset Apartments"
-                />
-              </Field>
-
-              <div className="grid grid-cols-2 gap-4">
-                <Field>
-                  <Label>Property Type *</Label>
-                  <Select
-                    value={formData.propertyType}
-                    onChange={(e) => setFormData({ ...formData, propertyType: e.target.value as PropertyType })}
-                    required
-                  >
-                    <option value="residential_apartment">Residential - Apartment</option>
-                    <option value="residential_gated_community">Residential - Gated Community</option>
-                    <option value="residential_townhouse">Residential - Townhouse</option>
-                    <option value="commercial_office">Commercial - Office</option>
-                    <option value="commercial_retail">Commercial - Retail</option>
-                    <option value="commercial_mixed_use">Commercial - Mixed Use</option>
-                    <option value="industrial_warehouse">Industrial - Warehouse</option>
-                    <option value="industrial_factory">Industrial - Factory</option>
-                  </Select>
-                </Field>
-
-                <Field>
-                  <Label>Property Code *</Label>
-                  <Input
-                    value={formData.propertyCode}
-                    onChange={(e) => setFormData({ ...formData, propertyCode: e.target.value })}
-                    required
-                    placeholder="e.g., SA-001"
-                  />
-                </Field>
-              </div>
-
-              <Field>
-                <Label>Address *</Label>
-                <Input
-                  value={formData.address}
-                  onChange={(e) => setFormData({ ...formData, address: e.target.value })}
-                  required
-                  placeholder="Street address"
-                />
-              </Field>
-
-              <div className="grid grid-cols-3 gap-4">
-                <Field>
-                  <Label>City *</Label>
-                  <Input
-                    value={formData.city}
-                    onChange={(e) => setFormData({ ...formData, city: e.target.value })}
-                    required
-                  />
-                </Field>
-
-                <Field>
-                  <Label>County</Label>
-                  <Input
-                    value={formData.county || ''}
-                    onChange={(e) => setFormData({ ...formData, county: e.target.value })}
-                  />
-                </Field>
-
-                <Field>
-                  <Label>Postal Code</Label>
-                  <Input
-                    value={formData.postalCode || ''}
-                    onChange={(e) => setFormData({ ...formData, postalCode: e.target.value })}
-                  />
-                </Field>
-              </div>
-
-              <div className="grid grid-cols-2 gap-4">
-                <Field>
-                  <Label>Total Floors</Label>
-                  <Input
-                    type="number"
-                    value={formData.totalFloors || ''}
-                    onChange={(e) => setFormData({ ...formData, totalFloors: parseInt(e.target.value) || 0 })}
-                    min="1"
-                  />
-                </Field>
-
-                <Field>
-                  <Label>Parking Spaces</Label>
-                  <Input
-                    type="number"
-                    value={formData.totalParkingSpaces || ''}
-                    onChange={(e) => setFormData({ ...formData, totalParkingSpaces: parseInt(e.target.value) || 0 })}
-                    min="0"
-                  />
-                </Field>
-              </div>
-
-              <div className="space-y-2">
-                <label className="flex items-center">
-                  <input
-                    type="checkbox"
-                    checked={formData.hasElevator}
-                    onChange={(e) => setFormData({ ...formData, hasElevator: e.target.checked })}
-                    className="mr-2"
-                  />
-                  <span className="text-sm">Has Elevator</span>
-                </label>
-
-                <label className="flex items-center">
-                  <input
-                    type="checkbox"
-                    checked={formData.hasParking}
-                    onChange={(e) => setFormData({ ...formData, hasParking: e.target.checked })}
-                    className="mr-2"
-                  />
-                  <span className="text-sm">Has Parking</span>
-                </label>
-
-                <label className="flex items-center">
-                  <input
-                    type="checkbox"
-                    checked={formData.requireVisitorApproval}
-                    onChange={(e) => setFormData({ ...formData, requireVisitorApproval: e.target.checked })}
-                    className="mr-2"
-                  />
-                  <span className="text-sm">Require Tenant Approval for Visitors</span>
-                </label>
-
-                <label className="flex items-center">
-                  <input
-                    type="checkbox"
-                    checked={formData.allowPreRegistration}
-                    onChange={(e) => setFormData({ ...formData, allowPreRegistration: e.target.checked })}
-                    className="mr-2"
-                  />
-                  <span className="text-sm">Allow Visitor Pre-Registration</span>
-                </label>
-              </div>
-            </form>
-          </DialogBody>
-          <DialogActions>
-            <Button plain onClick={() => setIsCreateDialogOpen(false)}>
-              Cancel
-            </Button>
-            <Button onClick={handleSubmit} disabled={createMutation.isPending}>
-              {createMutation.isPending ? 'Creating...' : 'Create Property'}
-            </Button>
-          </DialogActions>
+                <Fieldset className="mt-8">
+                    <Legend>Visitors</Legend>
+                    <FieldGroup>
+                        <CheckboxField>
+                            <Checkbox checked={f.requireVisitorApproval} onChange={flag('requireVisitorApproval')} />
+                            <Label>Tenants approve their visitors at the gate</Label>
+                            <Description>The gate asks the tenant before letting a visitor in.</Description>
+                        </CheckboxField>
+                        <CheckboxField>
+                            <Checkbox checked={f.allowPreRegistration} onChange={flag('allowPreRegistration')} />
+                            <Label>Tenants can register visitors in advance</Label>
+                            <Description>An expected visitor gets a code to show at the gate.</Description>
+                        </CheckboxField>
+                    </FieldGroup>
+                </Fieldset>
+            </DialogBody>
+            <DialogActions>
+                <Button plain onClick={onClose}>
+                    Cancel
+                </Button>
+                <Button className="btn-primary" onClick={() => save.mutate()} disabled={save.isPending}>
+                    {save.isPending ? 'Adding…' : 'Add property'}
+                </Button>
+            </DialogActions>
         </Dialog>
-      </div>
-    </ApplicationLayout>
-  );
+    )
 }

@@ -1,5 +1,3 @@
-'use client';
-
 import { useQuery } from '@tanstack/react-query';
 import { Clock, ArrowDownToLine, ArrowUpFromLine, User } from 'lucide-react';
 import { graphql } from '@/lib/graphql';
@@ -8,7 +6,7 @@ import { graphql } from '@/lib/graphql';
 interface VisitorActivity {
   id: string;
   visitorName: string;
-  visitorPhone: string;
+  maskedPhone: string;
   purpose: string;
   gateLocation: string;
   entryTime: string;
@@ -28,7 +26,7 @@ async function fetchRecentActivity(gateLocation?: string, limit?: number) {
       recentVisitorActivity(gateLocation: $gateLocation, limit: $limit) {
         id
         visitorName
-        visitorPhone
+        maskedPhone
         purpose
         gateLocation
         entryTime
@@ -65,23 +63,18 @@ export default function RecentActivity({ gateLocation, limit = 20 }: RecentActiv
     return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
   };
 
-  const maskPhone = (phone: string) => {
-    if (phone.length <= 4) return phone;
-    return '****' + phone.slice(-4);
-  };
-
   if (isLoading) {
     return (
-      <div className="rounded-xl border border-white/10 bg-zinc-900 p-6">
+      <div className="rounded-xl border border-line bg-surface p-6">
         <div className="flex items-center gap-3 mb-4">
-          <Clock className="h-5 w-5 text-blue-400" />
-          <h3 className="text-lg font-semibold text-white">Recent Activity</h3>
+          <Clock className="h-5 w-5 text-primary" />
+          <h3 className="text-lg font-semibold text-ink">Recent Activity</h3>
         </div>
         <div className="space-y-3">
           {[1, 2, 3].map((i) => (
-            <div key={i} className="animate-pulse rounded-lg border border-white/5 bg-white/5 p-4">
-              <div className="h-4 w-3/4 rounded bg-white/10 mb-2" />
-              <div className="h-3 w-1/2 rounded bg-white/10" />
+            <div key={i} className="animate-pulse rounded-lg border border-line bg-canvas p-4">
+              <div className="h-4 w-3/4 rounded bg-canvas mb-2" />
+              <div className="h-3 w-1/2 rounded bg-canvas" />
             </div>
           ))}
         </div>
@@ -91,16 +84,16 @@ export default function RecentActivity({ gateLocation, limit = 20 }: RecentActiv
 
   if (error) {
     return (
-      <div className="rounded-xl border border-white/10 bg-zinc-900 p-6">
+      <div className="rounded-xl border border-line bg-surface p-6">
         <div className="flex items-center gap-3 mb-4">
-          <Clock className="h-5 w-5 text-blue-400" />
-          <h3 className="text-lg font-semibold text-white">Recent Activity</h3>
+          <Clock className="h-5 w-5 text-primary" />
+          <h3 className="text-lg font-semibold text-ink">Recent Activity</h3>
         </div>
-        <div className="rounded-lg border border-red-500/50 bg-red-500/10 p-4">
-          <p className="text-sm text-red-400">
+        <div className="rounded-lg border border-danger/40 bg-danger-soft p-4">
+          <p className="text-sm text-danger">
             {error instanceof Error ? error.message : 'Failed to load activity'}
           </p>
-          <button onClick={() => refetch()} className="mt-2 text-sm text-red-300 underline hover:text-red-200">
+          <button onClick={() => refetch()} className="mt-2 text-sm text-danger-text underline hover:text-danger-text">
             Try again
           </button>
         </div>
@@ -109,63 +102,63 @@ export default function RecentActivity({ gateLocation, limit = 20 }: RecentActiv
   }
 
   return (
-    <div className="rounded-xl border border-white/10 bg-zinc-900">
-      <div className="flex items-center justify-between border-b border-white/10 p-4">
+    <div className="rounded-xl border border-line bg-surface">
+      <div className="flex items-center justify-between border-b border-line p-4">
         <div className="flex items-center gap-3">
-          <Clock className="h-5 w-5 text-blue-400" />
-          <h3 className="text-lg font-semibold text-white">Recent Activity</h3>
+          <Clock className="h-5 w-5 text-primary" />
+          <h3 className="text-lg font-semibold text-ink">Recent Activity</h3>
         </div>
-        <button onClick={() => refetch()} className="text-sm text-zinc-400 hover:text-white transition-colors">
+        <button onClick={() => refetch()} className="text-sm text-ink-muted hover:text-ink transition-colors">
           Refresh
         </button>
       </div>
       <div className="max-h-[600px] overflow-y-auto">
         {!activities || activities.length === 0 ? (
           <div className="p-8 text-center">
-            <Clock className="mx-auto h-12 w-12 text-zinc-600 mb-3" />
-            <p className="text-zinc-400">No recent activity</p>
-            <p className="text-sm text-zinc-500 mt-1">Visitor entries and exits will appear here</p>
+            <Clock className="mx-auto h-12 w-12 text-ink-faint mb-3" />
+            <p className="text-ink-muted">No recent activity</p>
+            <p className="text-sm text-ink-faint mt-1">Visitor entries and exits will appear here</p>
           </div>
         ) : (
-          <div className="divide-y divide-white/5">
+          <div className="divide-y divide-line-soft">
             {activities.map((activity) => {
               const isCheckOut = !!activity.exitTime;
               return (
-                <div key={activity.id} className="p-4 transition-colors hover:bg-white/5">
+                <div key={activity.id} className="p-4 transition-colors hover:bg-line-soft">
                   <div className="flex items-start gap-3">
-                    <div className={`rounded-lg p-2 ${isCheckOut ? 'bg-blue-500/10' : 'bg-green-500/10'}`}>
+                    <div className={`rounded-lg p-2 ${isCheckOut ? 'bg-primary-soft' : 'bg-success-soft'}`}>
                       {isCheckOut ? (
-                        <ArrowUpFromLine className="h-4 w-4 text-blue-400" />
+                        <ArrowUpFromLine className="h-4 w-4 text-primary" />
                       ) : (
-                        <ArrowDownToLine className="h-4 w-4 text-green-400" />
+                        <ArrowDownToLine className="h-4 w-4 text-success" />
                       )}
                     </div>
                     <div className="flex-1 min-w-0">
                       <div className="flex items-start justify-between gap-2">
                         <div className="flex-1 min-w-0">
-                          <p className="font-medium text-white truncate">{activity.visitorName}</p>
-                          <p className="text-sm text-zinc-400">{maskPhone(activity.visitorPhone)}</p>
+                          <p className="font-medium text-ink truncate">{activity.visitorName}</p>
+                          <p className="text-sm text-ink-muted">{activity.maskedPhone}</p>
                         </div>
                         <div className="text-right flex-shrink-0">
-                          <p className="text-sm font-medium text-white">
+                          <p className="text-sm font-medium text-ink">
                             {formatTime(isCheckOut ? activity.exitTime! : activity.entryTime)}
                           </p>
-                          <p className="text-xs text-zinc-500">
+                          <p className="text-xs text-ink-faint">
                             {formatDate(isCheckOut ? activity.exitTime! : activity.entryTime)}
                           </p>
                         </div>
                       </div>
                       <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
-                        <span className={`rounded-full px-2 py-1 ${isCheckOut ? 'bg-blue-500/10 text-blue-400' : 'bg-green-500/10 text-green-400'}`}>
+                        <span className={`rounded-full px-2 py-1 ${isCheckOut ? 'bg-primary-soft text-primary' : 'bg-success-soft text-success'}`}>
                           {isCheckOut ? 'Check-out' : 'Check-in'}
                         </span>
-                        <span className="rounded-full bg-white/5 px-2 py-1 text-zinc-400">
+                        <span className="rounded-full bg-canvas px-2 py-1 text-ink-muted">
                           {activity.gateLocation.replace('_', ' ')}
                         </span>
-                        {activity.purpose && <span className="truncate text-zinc-500">{activity.purpose}</span>}
+                        {activity.purpose && <span className="truncate text-ink-faint">{activity.purpose}</span>}
                       </div>
                       {activity.hostName && (
-                        <div className="mt-2 flex items-center gap-1 text-xs text-zinc-500">
+                        <div className="mt-2 flex items-center gap-1 text-xs text-ink-faint">
                           <User className="h-3 w-3" />
                           <span>Host: {activity.hostName}</span>
                         </div>

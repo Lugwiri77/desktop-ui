@@ -109,11 +109,11 @@ function Staff() {
                         <TableCell>{m.is_active ? <Badge color="green">Active</Badge> : <Badge color="zinc">Inactive</Badge>}</TableCell>
                         <TableCell>
                           <div className="flex justify-end gap-2">
-                            <Button outline onClick={() => router.push(`/staff/${m.id}/edit`)}>
+                            <Button outline onClick={() => router.push(`/staff/edit?id=${m.id}`)}>
                               Edit
                             </Button>
                             {m.staff_type === 'staff' && (
-                                <Button outline onClick={() => router.push(`/staff/${m.id}/roles`)}>
+                                <Button outline onClick={() => router.push(`/staff/roles?id=${m.id}`)}>
                                   Roles
                                 </Button>
                             )}

@@ -1,145 +1,87 @@
 'use client';
 
-import { useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useNetworkStatus } from './hooks/useNetworkStatus';
-import { processQueue, getQueueStats } from './offline-queue';
-import { useExecuteQueuedMutation } from './hooks/useOfflineMutation';
+import { processQueue, getQueueStats, replayQueuedMutation } from './offline-queue';
 import { toast } from 'sonner';
 
 /**
- * Offline Sync Manager
- *
- * Automatically syncs queued mutations when connection is restored.
- * Works across ALL desktop-ui modules.
+ * Sends changes saved offline (lib/offline-queue.ts) once there's a network:
+ * - when the connection comes back;
+ * - when the app starts online with changes left from before (they used to wait until
+ *   the next time the connection dropped and came back);
+ * - when the user asks (`triggerManualSync`, the queue dialog's "Sync now").
+ * One run at a time; afterwards every query is refreshed, since the server's data moved.
  */
 export function useOfflineSyncManager() {
-  const { isOnline, wasOffline } = useNetworkStatus();
+  const { isOnline } = useNetworkStatus();
   const queryClient = useQueryClient();
-  const executeMutation = useExecuteQueuedMutation();
-  const syncingRef = useRef(false);
-  const lastSyncAttempt = useRef<number>(0);
+  const syncing = useRef(false);
 
-  useEffect(() => {
-    const handleSync = async () => {
-      // Only sync if:
-      // 1. We're online now
-      // 2. We were offline before
-      // 3. Not currently syncing
-      // 4. At least 2 seconds since last sync attempt (debounce)
-      const now = Date.now();
-      if (
-        !isOnline ||
-        !wasOffline ||
-        syncingRef.current ||
-        (now - lastSyncAttempt.current) < 2000
-      ) {
+  const sync = useCallback(
+    async (manual: boolean) => {
+      if (syncing.current) return;
+      if (!navigator.onLine) {
+        if (manual) toast.warning('You’re offline. Changes will be sent once you’re connected.');
+        return;
+      }
+      const pending = getQueueStats().total;
+      if (pending === 0) {
+        if (manual) toast.info('No offline changes to send');
         return;
       }
 
-      syncingRef.current = true;
-      lastSyncAttempt.current = now;
-
-      const stats = getQueueStats();
-
-      if (stats.total === 0) {
-        syncingRef.current = false;
-        return;
-      }
-
-      console.log('🔄 Starting offline sync...', stats);
-
-      // Show sync toast
-      const toastId = toast.loading(`Syncing ${stats.total} offline change${stats.total === 1 ? '' : 's'}...`, {
-        duration: Infinity,
-      });
-
+      syncing.current = true;
+      const toastId = toast.loading(`Sending ${pending} offline change${pending === 1 ? '' : 's'}…`, { duration: Infinity });
       try {
-        const result = await processQueue(executeMutation);
-
-        // Invalidate all queries to ensure fresh data
+        const { success, failed, errors } = await processQueue(replayQueuedMutation);
         await queryClient.invalidateQueries();
-
-        // Show result toast
-        if (result.success > 0 && result.failed === 0) {
-          toast.success(`✅ Synced ${result.success} change${result.success === 1 ? '' : 's'} successfully`, {
+        const left = errors.length - failed;
+        if (errors.length === 0) {
+          toast.success(`Sent ${success} change${success === 1 ? '' : 's'}`, { id: toastId, duration: 3000 });
+        } else {
+          toast.warning(`Sent ${success}, ${errors.length} not sent`, {
             id: toastId,
-            duration: 3000,
-          });
-        } else if (result.success > 0 && result.failed > 0) {
-          toast.warning(
-            `⚠️ Synced ${result.success} change${result.success === 1 ? '' : 's'}, ${result.failed} failed`,
-            {
-              id: toastId,
-              duration: 5000,
-              description: 'Failed changes will be retried automatically',
-            }
-          );
-        } else if (result.failed > 0) {
-          toast.error(`❌ Failed to sync ${result.failed} change${result.failed === 1 ? '' : 's'}`, {
-            id: toastId,
-            duration: 5000,
-            description: 'Changes will be retried later',
+            duration: 6000,
+            description:
+              failed > 0
+                ? 'Open the offline changes list to see why the server refused them.'
+                : `${left} will be tried again.`,
           });
         }
-
-        // Log detailed results
-        if (result.errors.length > 0) {
-          console.error('Sync errors:', result.errors);
-        }
-      } catch (error: any) {
-        console.error('Sync process error:', error);
-        toast.error('Sync error - Will retry automatically', {
+      } catch (error) {
+        toast.error('Couldn’t send offline changes', {
           id: toastId,
-          duration: 3000,
+          duration: 5000,
+          description: error instanceof Error ? error.message : undefined,
         });
       } finally {
-        syncingRef.current = false;
+        syncing.current = false;
       }
-    };
+    },
+    [queryClient],
+  );
 
-    // Trigger sync when connection is restored
-    handleSync();
-  }, [isOnline, wasOffline, queryClient, executeMutation]);
-
-  // Also listen for manual sync requests
+  // On launch, and every time the connection comes back
   useEffect(() => {
-    const handleManualSync = () => {
-      if (isOnline && !syncingRef.current) {
-        // Reset wasOffline check for manual sync
-        const stats = getQueueStats();
-        if (stats.total > 0) {
-          syncingRef.current = false; // Allow sync even if not coming from offline
-          window.dispatchEvent(new Event('online')); // Trigger the sync logic
-        } else {
-          toast.info('No offline changes to sync');
-        }
-      } else if (!isOnline) {
-        toast.warning('Cannot sync while offline');
-      }
-    };
+    if (isOnline) void sync(false);
+  }, [isOnline, sync]);
 
-    window.addEventListener('manualSync', handleManualSync);
-
-    return () => {
-      window.removeEventListener('manualSync', handleManualSync);
-    };
-  }, [isOnline]);
+  useEffect(() => {
+    const onManual = () => void sync(true);
+    window.addEventListener('manualSync', onManual);
+    return () => window.removeEventListener('manualSync', onManual);
+  }, [sync]);
 }
 
-/**
- * Offline Sync Provider Component
- *
- * Add this to your root layout to enable automatic syncing
- */
+/** Add to the root layout to send offline changes automatically. */
 export function OfflineSyncProvider({ children }: { children: React.ReactNode }) {
   useOfflineSyncManager();
   return <>{children}</>;
 }
 
-/**
- * Trigger manual sync (can be called from anywhere)
- */
+/** Send offline changes now (can be called from anywhere). */
 export function triggerManualSync() {
   window.dispatchEvent(new Event('manualSync'));
 }

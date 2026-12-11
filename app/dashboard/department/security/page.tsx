@@ -1,352 +1,153 @@
-'use client';
+'use client'
 
-import { useEffect, useState } from 'react';
-import { useRouter } from 'next/navigation';
-import { Shield, Users, UserCheck, MapPin, Eye, AlertTriangle, FileText, ChevronRight } from 'lucide-react';
-import { ApplicationLayout } from '@/app/components/application-layout';
-import { Heading } from '@/app/components/heading';
-import { Text } from '@/app/components/text';
-import { Badge } from '@/app/components/badge';
-import { Button } from '@/app/components/button';
-import { Divider } from '@/app/components/divider';
-import { logout, isAuthenticated } from '@/lib/api';
-import {
-  loadUserInfo,
-  isAdministrator,
-  getUserRoleDisplayName,
-  UserInfo,
-} from '@/lib/roles';
-import Link from 'next/link';
-import VisitorStatsDashboard from './components/VisitorStatsDashboard';
-import {createLayoutUserInfo} from "@/lib/layout-utils";
+/**
+ * The Security department at a glance, for its manager: who is inside, which gates have a
+ * guard, and what needs dealing with.
+ *
+ * Fixed here: the figures came from a server stub that always answered zero (now real), the
+ * visitor panel asked for fields that don't exist, and sign-out left the session open.
+ */
 
-export default function SecurityDepartmentDashboardPage() {
-  const router = useRouter();
-  const [userInfo, setUserInfo] = useState<UserInfo | null>(null);
-  const [loggingOut, setLoggingOut] = useState(false);
+import { useQuery } from '@tanstack/react-query'
+import { ExclamationTriangleIcon, MapPinIcon, UserGroupIcon, UserPlusIcon, UsersIcon } from '@heroicons/react/24/outline'
+import { getIncidents, getOrganizationGates, getSecurityOverview, getShifts, getVisitorStatistics, gateLabel } from '@/lib/security-department-api'
+import { localDate, message } from '../../../payments/payments-ui'
+import { Button } from '../../../components/button'
+import { DesktopPage } from '../../../components/desktop-page'
+import { EmptyState, LinkCard, LoadingRows, Notice, PageHeader, Panel, StatGrid } from '../../../components/kastaem-kit'
+import { ago, isOnNow, isSecurityManager, SeverityBadge, useStaffNames } from './security-ui'
 
-  useEffect(() => {
-    if (!isAuthenticated()) {
-      router.push('/login');
-      return;
-    }
+export default function SecurityDepartmentPage() {
+    return <DesktopPage allow={isSecurityManager}>{() => <Overview />}</DesktopPage>
+}
 
-    const info = loadUserInfo();
-    if (!info) {
-      router.push('/login');
-      return;
-    }
+function Overview() {
+    const today = localDate()
+    const overview = useQuery({ queryKey: ['security-overview'], queryFn: getSecurityOverview, refetchInterval: 60_000 })
+    const visitors = useQuery({ queryKey: ['security-visitor-stats'], queryFn: getVisitorStatistics, refetchInterval: 60_000 })
+    const open = useQuery({ queryKey: ['security-incidents', 'open'], queryFn: () => getIncidents({ resolved: false }) })
+    const gates = useQuery({ queryKey: ['organization-gates'], queryFn: getOrganizationGates })
+    const shifts = useQuery({ queryKey: ['security-shifts', today], queryFn: () => getShifts({ startDate: today, endDate: today }) })
+    const { names } = useStaffNames()
 
-    // Check if user has access to Security Department
-    if (info.staffRole !== 'DepartmentManager' || info.department !== 'Security') {
-      router.push('/dashboard');
-      return;
-    }
+    const o = overview.data
+    const v = visitors.data
+    const onNow = (shifts.data ?? []).filter((s) => isOnNow(s))
+    const activeGates = (gates.data ?? []).filter((g) => g.isActive)
+    const urgent = (open.data ?? []).sort((a, b) => ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW'].indexOf(a.severity) - ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW'].indexOf(b.severity))
 
-    setUserInfo(info);
-  }, [router]);
-
-  const handleLogout = async () => {
-    setLoggingOut(true);
-    try {
-      await logout();
-      router.push('/login');
-    } catch (error) {
-      console.error('Logout failed:', error);
-      localStorage.clear();
-      router.push('/login');
-    } finally {
-      setLoggingOut(false);
-    }
-  };
-
-  if (!userInfo) {
     return (
-      <div className="flex items-center justify-center min-h-screen">
-        <div className="text-gray-600">Loading...</div>
-      </div>
-    );
-  }
+        <div className="space-y-6">
+            <PageHeader eyebrow="Security department" title="Overview" description="Who is inside, which gates are covered, and what needs dealing with." />
 
-  const isAdmin = isAdministrator(userInfo.userRole);
-  const roleDisplayName = getUserRoleDisplayName(userInfo.userRole);
+            {overview.error && <Notice tone="error">{message(overview.error, 'Couldn’t load the department’s figures.')}</Notice>}
 
-  const layoutUserInfo = {
-    username: userInfo.username,
-    email: userInfo.email,
-    profilePicUrl: userInfo.profilePicUrl,
-    logoUrl: userInfo.logoUrl,
-    organizationName: userInfo.organizationName,
-    accountType: userInfo.accountType,
-    organizationType: userInfo.organizationType,
-    isAdministrator: isAdmin,
-    staffRole: userInfo.staffRole,
-    department: userInfo.department,
-  };
+            <StatGrid
+                loading={overview.isLoading}
+                items={[
+                    { label: 'Visitors inside', value: o?.activeVisitorsCount ?? '—' },
+                    {
+                        label: 'Gates covered now',
+                        value: o ? `${Math.round(o.coveragePercentage)}%` : '—',
+                        hint: o ? `${o.gatesCount} gate${o.gatesCount === 1 ? '' : 's'}` : undefined,
+                        tone: o && o.gatesCount > 0 && o.coveragePercentage < 100 ? 'warning' : undefined,
+                    },
+                    { label: 'Incidents today', value: o?.incidentsTodayCount ?? '—', tone: o?.incidentsTodayCount ? 'danger' : undefined },
+                    { label: 'Guards', value: o?.externalStaffCount ?? '—', hint: o ? `${o.internalStaffCount} in the department` : undefined },
+                ]}
+            />
 
-  return (
-    <ApplicationLayout
-      userInfo={createLayoutUserInfo(userInfo)}
-      onLogout={handleLogout}
-      roleDisplayName={roleDisplayName}
-      isAdmin={isAdmin}
-    >
-      <div className="space-y-6">
-        {/* Breadcrumb */}
-        <nav className="flex items-center space-x-2 text-sm text-zinc-500">
-          <Link href="/dashboard" className="hover:text-zinc-900">
-            Dashboard
-          </Link>
-          <ChevronRight className="h-4 w-4" />
-          <span className="text-zinc-900 font-medium">Security Department</span>
-        </nav>
+            <div className="grid gap-6 lg:grid-cols-2">
+                <Panel
+                    title="Open incidents"
+                    actions={
+                        <Button plain href="/dashboard/department/security/incidents">
+                            All incidents
+                        </Button>
+                    }
+                >
+                    {open.isLoading ? (
+                        <LoadingRows rows={2} />
+                    ) : open.error ? (
+                        <p className="text-sm text-ink-faint">{message(open.error, 'Couldn’t load incidents.')}</p>
+                    ) : !urgent.length ? (
+                        <EmptyState icon={ExclamationTriangleIcon} title="Nothing open" text="Incidents reported at the gates appear here until resolved." />
+                    ) : (
+                        <ul className="divide-y divide-line-soft">
+                            {urgent.slice(0, 5).map((i) => (
+                                <li key={i.id} className="flex items-start justify-between gap-4 py-3">
+                                    <div className="min-w-0">
+                                        <p className="truncate font-medium text-ink">{i.incidentType}</p>
+                                        <p className="truncate text-sm text-ink-muted">{i.description}</p>
+                                        <p className="text-xs text-ink-faint">
+                                            {gateLabel(i.location) || 'Unknown place'} · {ago(i.incidentTime)}
+                                        </p>
+                                    </div>
+                                    <SeverityBadge severity={i.severity} />
+                                </li>
+                            ))}
+                        </ul>
+                    )}
+                </Panel>
 
-        {/* Header */}
+                <Panel
+                    title="On duty now"
+                    actions={
+                        <Button plain href="/dashboard/department/security/gates">
+                            Gates and shifts
+                        </Button>
+                    }
+                >
+                    {shifts.isLoading || gates.isLoading ? (
+                        <LoadingRows rows={2} />
+                    ) : !activeGates.length ? (
+                        <EmptyState icon={MapPinIcon} title="No gates yet" text="Add your gates under Locations and gates, then put guards on them." />
+                    ) : !onNow.length ? (
+                        <Notice tone="attention">No guard is on duty at any gate right now.</Notice>
+                    ) : (
+                        <ul className="divide-y divide-line-soft">
+                            {onNow.map((s) => (
+                                <li key={s.id} className="flex items-center justify-between gap-4 py-3 text-sm">
+                                    <span className="font-medium text-ink">{names.get(s.staffId) ?? 'Guard'}</span>
+                                    <span className="text-ink-muted">
+                                        {gateLabel(s.gateLocation)} · until {new Date(s.shiftEnd).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}
+                                    </span>
+                                </li>
+                            ))}
+                        </ul>
+                    )}
+                </Panel>
+            </div>
+
+            {v && (
+                <Panel title="Visitors">
+                    <dl className="grid grid-cols-2 gap-4 text-sm sm:grid-cols-4">
+                        <Figure label="Checked in today" value={v.checkedInToday} />
+                        <Figure label="Left today" value={v.checkedOutToday} />
+                        <Figure label="Waiting to be routed" value={v.pendingRouting} />
+                        <Figure label="Average visit" value={v.averageDurationMinutes ? `${v.averageDurationMinutes} min` : '—'} />
+                        <Figure label="This week" value={v.totalThisWeek} hint={v.comparisonWithLastWeek ? `${v.comparisonWithLastWeek > 0 ? '+' : ''}${v.comparisonWithLastWeek}% on last week` : undefined} />
+                        {v.peakHour && <Figure label="Busiest hour" value={v.peakHour} />}
+                    </dl>
+                </Panel>
+            )}
+
+            <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+                <LinkCard href="/dashboard/department/security/external" icon={UserGroupIcon} title="Guards" text="Hired security staff and their gate sign-ins." />
+                <LinkCard href="/dashboard/department/security/external/register" icon={UserPlusIcon} title="Add a guard" text="Give a new guard a sign-in for the gate app." />
+                <LinkCard href="/dashboard/department/security/gates" icon={MapPinIcon} title="Gates and shifts" text="Put guards on gates and see who is next." />
+                <LinkCard href="/dashboard/department/security/internal" icon={UsersIcon} title="Department staff" text="Employees in the Security department." />
+            </div>
+        </div>
+    )
+}
+
+function Figure({ label, value, hint }: { label: string; value: React.ReactNode; hint?: string }) {
+    return (
         <div>
-          <div className="flex items-center gap-3 mb-2">
-            <Shield className="h-8 w-8 text-blue-600" />
-            <Heading>Security Department Dashboard</Heading>
-          </div>
-          <Text className="mt-2">
-            Manage internal staff, external contractors, gates, and security operations
-          </Text>
+            <dt className="text-ink-faint">{label}</dt>
+            <dd className="mt-1 text-lg font-semibold tabular-nums text-ink">{value}</dd>
+            {hint && <dd className="text-xs text-ink-faint">{hint}</dd>}
         </div>
-
-        <Divider />
-
-        {/* Quick Stats */}
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-          <StatsCard
-            icon={<Users className="h-6 w-6 text-blue-600" />}
-            title="Internal Staff"
-            value="--"
-            description="Active security staff"
-          />
-          <StatsCard
-            icon={<UserCheck className="h-6 w-6 text-green-600" />}
-            title="External Staff"
-            value="--"
-            description="Active contractors"
-          />
-          <StatsCard
-            icon={<MapPin className="h-6 w-6 text-purple-600" />}
-            title="Gates"
-            value="--"
-            description="Monitored locations"
-          />
-          <StatsCard
-            icon={<Eye className="h-6 w-6 text-orange-600" />}
-            title="Visitors Today"
-            value="--"
-            description="Active visits"
-          />
-        </div>
-
-        {/* Visitor Statistics Dashboard */}
-        <div>
-          <Heading level={2}>Visitor Statistics</Heading>
-          <Text className="mt-1 mb-4">Real-time visitor tracking and analytics</Text>
-          <VisitorStatsDashboard />
-        </div>
-
-        {/* Analytics Section */}
-        <div>
-          <Heading level={2}>Department Analytics</Heading>
-          <Text className="mt-1 mb-4">Real-time insights and trends</Text>
-
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            {/* Staff Distribution Chart */}
-            <div className="rounded-lg bg-white p-6 shadow-sm ring-1 ring-zinc-950/5">
-              <h3 className="text-base font-semibold text-zinc-900 mb-4">Staff Distribution</h3>
-              <StaffDistributionChart />
-            </div>
-
-            {/* Visitor Trends Chart */}
-            <div className="rounded-lg bg-white p-6 shadow-sm ring-1 ring-zinc-950/5">
-              <h3 className="text-base font-semibold text-zinc-900 mb-4">Visitor Trends (7 Days)</h3>
-              <VisitorTrendsChart />
-            </div>
-
-            {/* Incident Trends Chart */}
-            <div className="rounded-lg bg-white p-6 shadow-sm ring-1 ring-zinc-950/5">
-              <h3 className="text-base font-semibold text-zinc-900 mb-4">Incidents This Month</h3>
-              <IncidentTrendsChart />
-            </div>
-
-            {/* Gate Coverage Chart */}
-            <div className="rounded-lg bg-white p-6 shadow-sm ring-1 ring-zinc-950/5">
-              <h3 className="text-base font-semibold text-zinc-900 mb-4">Gate Coverage Status</h3>
-              <GateCoverageChart />
-            </div>
-          </div>
-        </div>
-
-        {/* Placeholder for backend integration */}
-        <div className="rounded-lg bg-blue-50 p-4 border border-blue-200">
-          <div className="flex items-start gap-3">
-            <FileText className="h-5 w-5 text-blue-600 mt-0.5" />
-            <div className="flex-1">
-              <p className="text-sm text-blue-700">
-                <strong>Backend integration in progress.</strong> Charts will display real-time data once connected to the backend API.
-              </p>
-            </div>
-          </div>
-        </div>
-      </div>
-    </ApplicationLayout>
-  );
+    )
 }
-
-// Chart Components
-function StaffDistributionChart() {
-  // Sample data - will be replaced with real API data
-  const data = [
-    { name: 'Internal Staff', value: 12, fill: '#3b82f6' },
-    { name: 'External Staff', value: 8, fill: '#10b981' },
-  ];
-
-  return (
-    <div className="h-64 w-full flex items-center justify-center">
-      <div className="text-center">
-        <div className="inline-flex items-center justify-center w-32 h-32 rounded-full bg-blue-100">
-          <Users className="h-16 w-16 text-blue-600" />
-        </div>
-        <div className="mt-4 space-y-2">
-          <div className="flex items-center justify-center gap-2">
-            <div className="w-3 h-3 rounded-full bg-blue-600"></div>
-            <span className="text-sm text-zinc-600">Internal: 12</span>
-          </div>
-          <div className="flex items-center justify-center gap-2">
-            <div className="w-3 h-3 rounded-full bg-green-600"></div>
-            <span className="text-sm text-zinc-600">External: 8</span>
-          </div>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function VisitorTrendsChart() {
-  // Sample data - will be replaced with real API data
-  const data = [
-    { day: 'Mon', visitors: 45 },
-    { day: 'Tue', visitors: 52 },
-    { day: 'Wed', visitors: 38 },
-    { day: 'Thu', visitors: 61 },
-    { day: 'Fri', visitors: 55 },
-    { day: 'Sat', visitors: 32 },
-    { day: 'Sun', visitors: 28 },
-  ];
-
-  return (
-    <div className="h-64 w-full">
-      <div className="flex flex-col h-full">
-        <div className="flex-1 flex items-end justify-between gap-2 px-4">
-          {data.map((item, idx) => (
-            <div key={idx} className="flex-1 flex flex-col items-center gap-2">
-              <div
-                className="w-full bg-blue-600 rounded-t transition-all hover:bg-blue-700"
-                style={{ height: `${(item.visitors / 70) * 100}%`, minHeight: '20px' }}
-              ></div>
-              <span className="text-xs text-zinc-600">{item.day}</span>
-            </div>
-          ))}
-        </div>
-        <div className="mt-4 text-center text-sm text-zinc-500">
-          Average: 44 visitors/day
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function IncidentTrendsChart() {
-  const data = [
-    { type: 'Minor', count: 3, color: 'bg-yellow-500' },
-    { type: 'Medium', count: 1, color: 'bg-orange-500' },
-    { type: 'Critical', count: 0, color: 'bg-red-500' },
-  ];
-
-  return (
-    <div className="h-64 w-full flex flex-col justify-center space-y-4">
-      {data.map((item, idx) => (
-        <div key={idx} className="space-y-2">
-          <div className="flex items-center justify-between">
-            <span className="text-sm font-medium text-zinc-700">{item.type}</span>
-            <span className="text-sm text-zinc-600">{item.count}</span>
-          </div>
-          <div className="w-full bg-zinc-100 rounded-full h-3">
-            <div
-              className={`${item.color} h-3 rounded-full transition-all`}
-              style={{ width: `${item.count > 0 ? (item.count / 5) * 100 : 0}%` }}
-            ></div>
-          </div>
-        </div>
-      ))}
-      <div className="mt-4 p-3 bg-green-50 rounded-lg border border-green-200">
-        <p className="text-sm text-green-700 text-center">
-          <strong>4 incidents</strong> resolved this month
-        </p>
-      </div>
-    </div>
-  );
-}
-
-function GateCoverageChart() {
-  const gates = [
-    { name: 'Main Entrance', coverage: 100, staff: 2 },
-    { name: 'Back Gate', coverage: 50, staff: 1 },
-    { name: 'Parking', coverage: 0, staff: 0 },
-    { name: 'Loading Bay', coverage: 100, staff: 1 },
-  ];
-
-  return (
-    <div className="h-64 w-full flex flex-col justify-center space-y-3">
-      {gates.map((gate, idx) => (
-        <div key={idx} className="space-y-1">
-          <div className="flex items-center justify-between">
-            <span className="text-sm font-medium text-zinc-700">{gate.name}</span>
-            <span className="text-xs text-zinc-500">{gate.staff} staff</span>
-          </div>
-          <div className="w-full bg-zinc-100 rounded-full h-2">
-            <div
-              className={`h-2 rounded-full transition-all ${
-                gate.coverage === 100
-                  ? 'bg-green-500'
-                  : gate.coverage > 0
-                  ? 'bg-yellow-500'
-                  : 'bg-red-500'
-              }`}
-              style={{ width: `${gate.coverage}%` }}
-            ></div>
-          </div>
-        </div>
-      ))}
-      <div className="mt-2 text-center text-sm text-zinc-600">
-        Overall Coverage: <strong className="text-zinc-900">75%</strong>
-      </div>
-    </div>
-  );
-}
-
-// Helper Components
-interface StatsCardProps {
-  icon: React.ReactNode;
-  title: string;
-  value: string;
-  description: string;
-}
-
-function StatsCard({ icon, title, value, description }: StatsCardProps) {
-  return (
-    <div className="rounded-lg bg-white p-6 shadow-sm ring-1 ring-zinc-950/5">
-      <div className="flex items-center justify-between mb-3">
-        {icon}
-      </div>
-      <div className="text-2xl font-bold text-zinc-900">{value}</div>
-      <div className="text-sm font-medium text-zinc-700">{title}</div>
-      <div className="text-xs text-zinc-500 mt-1">{description}</div>
-    </div>
-  );
-}
-

@@ -282,3 +282,9 @@ body {
 }
 
 
+
+/* The gate scanner's sweeping line (security-gate/components/QRScanner.tsx) */
+@keyframes scan {
+  0%, 100% { top: 10%; }
+  50% { top: 88%; }
+}

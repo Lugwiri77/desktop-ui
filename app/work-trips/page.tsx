@@ -21,14 +21,12 @@
  */
 
 import { useEffect, useMemo, useState } from 'react';
-import { useRouter } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { logout, isAuthenticated } from '@/lib/api';
-import { loadUserInfo, isAdministrator, getUserRoleDisplayName, isAllowedUser, UserInfo } from '@/lib/roles';
-import { createLayoutUserInfo } from '@/lib/layout-utils';
-import { ApplicationLayout } from '@/app/components/application-layout';
+import { DesktopPage } from '@/app/components/desktop-page';
 import { Heading } from '@/app/components/heading';
 import { Text } from '@/app/components/text';
+import { Notice, PageHeader, Tabs } from '@/app/components/kastaem-kit';
+import { localDate } from '@/app/payments/payments-ui';
 import { Badge } from '@/app/components/badge';
 import {
     addApprover, decideClaim, decideTrip, getApprovals, getMe, getSettings, getSpending, inviteStaff,
@@ -65,8 +63,8 @@ function useReceiptViewer() {
             {error && <Text className="mb-2 text-danger">{error}</Text>}
             {open && (
                 <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-                    <div className="flex h-[90vh] w-full max-w-3xl flex-col rounded-lg bg-white shadow-xl dark:bg-zinc-900">
-                        <div className="flex items-center justify-between border-b p-3 dark:border-zinc-700">
+                    <div className="flex h-[90vh] w-full max-w-3xl flex-col rounded-lg bg-surface shadow-xl">
+                        <div className="flex items-center justify-between border-b p-3">
                             <span className="font-semibold">{open.filename}</span>
                             <div className="flex gap-2">
                                 <a href={open.url} download={open.filename} className={primary}>
@@ -89,32 +87,22 @@ function useReceiptViewer() {
 type Tab = 'approvals' | 'trips' | 'claims' | 'spending' | 'statements' | 'billing' | 'staff' | 'approvers' | 'settings';
 
 const card = 'card p-6';
-const input = 'w-full rounded-lg border border-zinc-950/10 bg-white px-3 py-2 text-sm shadow-sm focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20';
+const input = 'w-full rounded-lg border border-line bg-surface px-3 py-2 text-sm shadow-sm focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20';
 const primary = 'inline-flex items-center justify-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-primary-hover disabled:opacity-50';
-const secondary = 'inline-flex items-center justify-center gap-2 rounded-lg bg-white px-4 py-2 text-sm font-semibold text-ink ring-1 ring-zinc-950/10 hover:bg-primary-soft disabled:opacity-50';
+const secondary = 'inline-flex items-center justify-center gap-2 rounded-lg bg-surface px-4 py-2 text-sm font-semibold text-ink ring-1 ring-line hover:bg-primary-soft disabled:opacity-50';
 const danger = 'inline-flex items-center justify-center gap-2 rounded-lg px-3 py-1.5 text-sm font-semibold text-danger ring-1 ring-danger/40 hover:bg-danger-soft disabled:opacity-50';
 
+// Sign-out used to fall back to clearing only this computer's storage; DesktopPage signs out properly.
 export default function WorkTripsPage() {
-    const router = useRouter();
-    const [userInfo, setUserInfo] = useState<UserInfo | null>(null);
+    return <DesktopPage>{() => <WorkTrips />}</DesktopPage>;
+}
+
+function WorkTrips() {
     const [tab, setTab] = useState<Tab>('approvals');
     const [message, setMessage] = useState<{ text: string; error?: boolean } | null>(null);
     const qc = useQueryClient();
 
-    useEffect(() => {
-        if (!isAuthenticated()) {
-            router.push('/login');
-            return;
-        }
-        const info = loadUserInfo();
-        if (!info || !isAllowedUser(info.userRole)) {
-            router.push('/login');
-            return;
-        }
-        setUserInfo(info);
-    }, [router]);
-
-    const { data: me, error: meError } = useQuery({ queryKey: ['workMe'], queryFn: getMe, enabled: !!userInfo });
+    const { data: me, error: meError } = useQuery({ queryKey: ['workMe'], queryFn: getMe });
     const canApprove = !!me && (me.is_admin || me.is_approver);
     const canSee = !!me && (me.can_manage || me.can_view_spending);
     const canManage = !!me?.can_manage;
@@ -132,28 +120,11 @@ export default function WorkTripsPage() {
         refetchInterval: 30_000,
     });
 
-    const handleLogout = async () => {
-        try {
-            await logout();
-        } catch {
-            localStorage.clear();
-        }
-        router.push('/login');
-    };
-
     const done = (text: string) => {
         setMessage({ text });
         qc.invalidateQueries({ predicate: (q) => String(q.queryKey[0]).startsWith('work') });
     };
     const failed = (e: unknown) => setMessage({ text: workError(e), error: true });
-
-    if (!userInfo) {
-        return (
-            <div className="flex min-h-screen items-center justify-center">
-                <span className="size-8 animate-spin rounded-full border-4 border-primary border-t-transparent" aria-label="Loading" />
-            </div>
-        );
-    }
 
     const tabs: { id: Tab; label: string; show: boolean; count?: number }[] = [
         {
@@ -176,59 +147,35 @@ export default function WorkTripsPage() {
     const current = visible.find((t) => t.id === tab)?.id ?? visible[0]?.id;
 
     return (
-        <ApplicationLayout
-            userInfo={createLayoutUserInfo(userInfo)}
-            onLogout={handleLogout}
-            roleDisplayName={getUserRoleDisplayName(userInfo.userRole)}
-            isAdmin={isAdministrator(userInfo.userRole)}
-        >
-            <div className="mx-auto max-w-7xl space-y-6">
-                <div>
-                    <Heading>Work trips</Heading>
-                    <Text className="mt-2">
-                        Staff ride with the Kastaem app. Trips are billed to {me?.organization_name ?? 'your organisation'}, or paid by
-                        them and claimed back.
-                    </Text>
-                </div>
+        <div className="space-y-6">
+                <PageHeader
+                    title="Work trips"
+                    description={`Staff ride with the Kastaem app. Trips are billed to ${me?.organization_name ?? 'your organisation'}, or paid by them and claimed back.`}
+                />
 
-                {meError && <div className={`${card} text-danger`}>{workError(meError)}</div>}
+                {meError && <Notice tone="error">{workError(meError)}</Notice>}
 
                 {message && (
-                    <div
-                        onClick={() => setMessage(null)}
-                        className={`cursor-pointer rounded-md p-3 text-sm ${message.error ? 'bg-danger/10 text-danger' : 'bg-accent/10'}`}
-                    >
-                        {message.text}
-                    </div>
+                    <Notice tone={message.error ? 'error' : 'success'}>
+                        <span className="flex items-start justify-between gap-4">
+                            {message.text}
+                            <button className="text-xs font-semibold underline" onClick={() => setMessage(null)}>Dismiss</button>
+                        </span>
+                    </Notice>
                 )}
 
                 {me && !me.is_admin && <MyAccountCard status={me.my_link_status} onDone={done} onError={failed} />}
 
-                {visible.length > 0 && (
-                    <div className="border-b border-zinc-200 dark:border-zinc-700">
-                        <nav className="-mb-px flex space-x-6 overflow-x-auto">
-                            {visible.map((t) => (
-                                <button
-                                    key={t.id}
-                                    onClick={() => {
-                                        setTab(t.id);
-                                        // Fresh figures on every tab: trips, claims and bills change from the apps
-                                        qc.invalidateQueries({ predicate: (q) => String(q.queryKey[0]).startsWith('work') });
-                                    }}
-                                    className={`${
-                                        current === t.id
-                                            ? 'border-indigo-500 text-indigo-600 dark:text-indigo-400'
-                                            : 'border-transparent text-zinc-500 hover:text-zinc-700 dark:text-zinc-400'
-                                    } whitespace-nowrap border-b-2 px-1 py-4 text-sm font-medium`}
-                                >
-                                    {t.label}
-                                    {!!t.count && (
-                                        <span className="ml-2 rounded-full bg-danger px-2 py-0.5 text-xs font-bold text-white">{t.count}</span>
-                                    )}
-                                </button>
-                            ))}
-                        </nav>
-                    </div>
+                {visible.length > 0 && current && (
+                    <Tabs<Tab>
+                        value={current}
+                        onChange={(t) => {
+                            setTab(t);
+                            // Fresh figures on every tab: trips, claims and bills change from the apps
+                            qc.invalidateQueries({ predicate: (q) => String(q.queryKey[0]).startsWith('work') });
+                        }}
+                        tabs={visible.map((t) => ({ id: t.id, label: t.label, count: t.count || undefined }))}
+                    />
                 )}
 
                 {current === 'approvals' && (
@@ -258,15 +205,12 @@ export default function WorkTripsPage() {
                 )}
 
                 {me && visible.length === 0 && (
-                    <div className={card}>
-                        <Text>
-                            Once your app account is linked you can book work trips in the Kastaem app. Approving trips, budgets and
-                            spending are for the people your organisation gives those permissions to.
-                        </Text>
-                    </div>
+                    <Notice>
+                        Once your app account is linked you can book work trips in the Kastaem app. Approving trips, budgets and
+                        spending are for the people your organisation gives those permissions to.
+                    </Notice>
                 )}
-            </div>
-        </ApplicationLayout>
+        </div>
     );
 }
 
@@ -343,7 +287,7 @@ function HireApprovals({ hires, onDone, onError }: { hires: WorkHire[] } & Handl
                                 {h.car} · {h.total_days} day{h.total_days === 1 ? '' : 's'} · {day(h.start_date)} to {day(h.end_date)}
                             </Text>
                             <Text className="mt-1">{h.purpose}</Text>
-                            <Text className="mt-1 text-sm text-zinc-500">
+                            <Text className="mt-1 text-sm text-ink-muted">
                                 {[
                                     h.department,
                                     h.journey_destination && `going to ${h.journey_destination}`,
@@ -356,7 +300,7 @@ function HireApprovals({ hires, onDone, onError }: { hires: WorkHire[] } & Handl
                         </div>
                         <div className="text-right">
                             <div className="text-lg font-bold">{kes(h.total_amount)}</div>
-                            <div className="text-xs text-zinc-500">+ {kes(h.security_deposit)} refundable deposit</div>
+                            <div className="text-xs text-ink-muted">+ {kes(h.security_deposit)} refundable deposit</div>
                         </div>
                     </div>
                     <div className="mt-4 flex gap-2">
@@ -457,7 +401,7 @@ function ApprovalsTab({ trips, claims, hasHires, onDone, onError }: { trips: Tri
                                 {t.pickup_address ?? 'Pickup'} → {t.destination_address ?? 'Destination'} · {t.distance_km.toFixed(1)} km
                             </Text>
                             <Text className="mt-1">{t.purpose}</Text>
-                            <Text className="mt-1 text-sm text-zinc-500">
+                            <Text className="mt-1 text-sm text-ink-muted">
                                 {[t.department, t.approval_reason, `lapses ${when(t.expires_at)}`].filter(Boolean).join(' · ')}
                             </Text>
                         </div>
@@ -484,7 +428,7 @@ function ApprovalsTab({ trips, claims, hasHires, onDone, onError }: { trips: Tri
                                 {c.pickup_address ?? 'Pickup'} → {c.destination_address ?? 'Destination'} · {when(c.trip_date)}
                             </Text>
                             <Text className="mt-1">{c.purpose}</Text>
-                            <Text className="mt-1 text-sm text-zinc-500">
+                            <Text className="mt-1 text-sm text-ink-muted">
                                 {[c.department, `receipt ${c.receipt_number}`].filter(Boolean).join(' · ')}
                             </Text>
                         </div>
@@ -568,7 +512,7 @@ function TripsTab() {
             ) : (
                 <div className="overflow-x-auto">
                     <table className="min-w-full text-sm">
-                        <thead className="text-left text-zinc-500">
+                        <thead className="text-left text-ink-muted">
                         <tr>
                             <th className="py-2 pr-4">Date</th>
                             <th className="py-2 pr-4">Staff</th>
@@ -579,13 +523,13 @@ function TripsTab() {
                             <th className="py-2">Receipt</th>
                         </tr>
                         </thead>
-                        <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800">
+                        <tbody className="divide-y divide-line-soft">
                         {data.map((t) => (
                             <tr key={t.ride_id}>
                                 <td className="py-2 pr-4 whitespace-nowrap">{when(t.completed_at ?? t.requested_at)}</td>
                                 <td className="py-2 pr-4">
                                     {t.passenger_name}
-                                    {t.department && <div className="text-xs text-zinc-500">{t.department}</div>}
+                                    {t.department && <div className="text-xs text-ink-muted">{t.department}</div>}
                                 </td>
                                 <td className="py-2 pr-4">
                                     {t.pickup_address ?? 'Pickup'} → {t.destination_address ?? 'Destination'}
@@ -692,7 +636,7 @@ function ClaimsTab({ onDone, onError }: Handlers) {
                 <Text>No claims.</Text>
             ) : (
                 <table className="min-w-full text-sm">
-                    <thead className="text-left text-zinc-500">
+                    <thead className="text-left text-ink-muted">
                     <tr>
                         <th className="py-2 pr-4">Claim</th>
                         <th className="py-2 pr-4">Staff</th>
@@ -702,14 +646,14 @@ function ClaimsTab({ onDone, onError }: Handlers) {
                         <th className="py-2 text-right">Amount</th>
                     </tr>
                     </thead>
-                    <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800">
+                    <tbody className="divide-y divide-line-soft">
                     {data.map((c) => (
                         <tr key={c.id}>
                             <td className="py-2 pr-4 font-mono text-xs">
                                 {c.claim_number}
                                 <div>
                                     <button
-                                        className="text-zinc-500 underline hover:text-primary disabled:opacity-50"
+                                        className="text-ink-muted underline hover:text-primary disabled:opacity-50"
                                         disabled={receipts.loading === c.ride_id}
                                         onClick={() => receipts.show(c.ride_id)}
                                         title="Open the receipt PDF"
@@ -720,14 +664,14 @@ function ClaimsTab({ onDone, onError }: Handlers) {
                             </td>
                             <td className="py-2 pr-4">
                                 {c.claimant_name}
-                                {c.department && <div className="text-xs text-zinc-500">{c.department}</div>}
+                                {c.department && <div className="text-xs text-ink-muted">{c.department}</div>}
                             </td>
                             <td className="py-2 pr-4">{c.purpose}</td>
                             <td className="py-2 pr-4">
                                 <Badge color={CLAIM_BADGE[c.status] ?? 'zinc'}>{CLAIM_STATUS[c.status] ?? c.status}</Badge>
-                                {c.decision_note && <div className="text-xs text-zinc-500">{c.decision_note}</div>}
+                                {c.decision_note && <div className="text-xs text-ink-muted">{c.decision_note}</div>}
                                 {c.status === 'paid' && c.reimbursed_method && (
-                                    <div className="text-xs text-zinc-500">
+                                    <div className="text-xs text-ink-muted">
                                         {reimbursedLabel(c.reimbursed_method)}
                                         {c.reimbursed_reference && ` · ${c.reimbursed_reference}`}
                                         {c.paid_at && ` · ${when(c.paid_at)}`}
@@ -841,7 +785,7 @@ function SpendingTab() {
                 <Text>No paid work trips in {year}.</Text>
             ) : (
                 <table className="min-w-full text-sm">
-                    <thead className="text-left text-zinc-500">
+                    <thead className="text-left text-ink-muted">
                     <tr>
                         <th className="py-2 pr-4">Month</th>
                         <th className="py-2 pr-4">Department</th>
@@ -852,7 +796,7 @@ function SpendingTab() {
                         <th className="py-2 text-right">Total</th>
                     </tr>
                     </thead>
-                    <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800">
+                    <tbody className="divide-y divide-line-soft">
                     {data.map((r, i) => (
                         <tr key={i}>
                             <td className="py-2 pr-4">{MONTHS[r.month - 1]}</td>
@@ -934,14 +878,14 @@ function StatementsTab() {
                                 <button
                                     onClick={() => setChosen(key)}
                                     className={`w-full rounded-md px-3 py-2 text-left text-sm ${
-                                        active ? 'bg-primary text-white' : 'hover:bg-zinc-100 dark:hover:bg-zinc-800'
+                                        active ? 'bg-primary text-white' : 'hover:bg-canvas'
                                     }`}
                                 >
                                     <span className="font-semibold">{m.period}</span>
                                     {m.in_progress && (
                                         <span className={`ml-2 text-xs ${active ? 'text-white/80' : 'text-danger'}`}>in progress</span>
                                     )}
-                                    <span className={`block text-xs ${active ? 'text-white/80' : 'text-zinc-500'}`}>
+                                    <span className={`block text-xs ${active ? 'text-white/80' : 'text-ink-muted'}`}>
                                         {m.trips} trip{m.trips === 1 ? '' : 's'} · {kes(m.total)}
                                     </span>
                                 </button>
@@ -989,10 +933,10 @@ function StatementsTab() {
                                     ? [[s.in_progress ? 'Wallet now' : 'Wallet at month end', `opened at ${money(s.wallet.opening)}`, money(s.wallet.closing)]]
                                     : []),
                             ].map(([label, hint, value]) => (
-                                <div key={label} className="rounded-lg bg-zinc-50 p-4 dark:bg-zinc-800">
-                                    <div className="text-xs font-semibold uppercase tracking-wider text-zinc-500">{label}</div>
+                                <div key={label} className="rounded-lg bg-canvas p-4">
+                                    <div className="text-xs font-semibold uppercase tracking-wider text-ink-muted">{label}</div>
                                     <div className="mt-1 text-lg font-bold text-primary ">{value}</div>
-                                    <div className="text-xs text-zinc-500">{hint}</div>
+                                    <div className="text-xs text-ink-muted">{hint}</div>
                                 </div>
                             ))}
                         </div>
@@ -1007,7 +951,7 @@ function StatementsTab() {
 
                         {s.departments.length > 0 && (
                             <table className="min-w-full text-sm">
-                                <thead className="text-left text-zinc-500">
+                                <thead className="text-left text-ink-muted">
                                 <tr>
                                     <th className="py-2 pr-4">Department</th>
                                     <th className="py-2 pr-4 text-right">Trips</th>
@@ -1016,7 +960,7 @@ function StatementsTab() {
                                     <th className="py-2 text-right">Total</th>
                                 </tr>
                                 </thead>
-                                <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800">
+                                <tbody className="divide-y divide-line-soft">
                                 {s.departments.map((d) => (
                                     <tr key={d.department ?? '—'}>
                                         <td className="py-2 pr-4">{d.department ?? 'No department'}</td>
@@ -1037,7 +981,7 @@ function StatementsTab() {
                             ) : (
                                 <div className="max-h-[28rem] overflow-y-auto">
                                     <table className="min-w-full text-sm">
-                                        <thead className="sticky top-0 bg-white text-left text-zinc-500 dark:bg-zinc-900">
+                                        <thead className="sticky top-0 bg-surface text-left text-ink-muted">
                                         <tr>
                                             <th className="py-2 pr-4">Paid</th>
                                             <th className="py-2 pr-4">Receipt</th>
@@ -1047,15 +991,15 @@ function StatementsTab() {
                                             <th className="py-2 text-right">Amount</th>
                                         </tr>
                                         </thead>
-                                        <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800">
+                                        <tbody className="divide-y divide-line-soft">
                                         {s.trips.map((t) => (
                                             <tr key={`${t.kind}-${t.ride_id}`}>
                                                 <td className="py-2 pr-4 whitespace-nowrap">{when(t.paid_at)}</td>
                                                 <td className="py-2 pr-4">
                                                     {t.receipt_number}
-                                                    {t.kra_invoice_no != null && <span className="block text-xs text-zinc-500">KRA invoice {t.kra_invoice_no}</span>}
-                                                    {t.claim_number && <span className="block text-xs text-zinc-500">claim {t.claim_number}</span>}
-                                                    {t.ride_status === 'cancelled' && <span className="block text-xs text-zinc-500">cancellation fee</span>}
+                                                    {t.kra_invoice_no != null && <span className="block text-xs text-ink-muted">KRA invoice {t.kra_invoice_no}</span>}
+                                                    {t.claim_number && <span className="block text-xs text-ink-muted">claim {t.claim_number}</span>}
+                                                    {t.ride_status === 'cancelled' && <span className="block text-xs text-ink-muted">cancellation fee</span>}
                                                 </td>
                                                 <td className="py-2 pr-4">{t.rider}</td>
                                                 <td className="py-2 pr-4">{t.department ?? '—'}</td>
@@ -1079,8 +1023,8 @@ function StatementsTab() {
 
             {file && (
                 <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-                    <div className="flex h-[90vh] w-full max-w-4xl flex-col rounded-lg bg-white shadow-xl dark:bg-zinc-900">
-                        <div className="flex items-center justify-between border-b p-3 dark:border-zinc-700">
+                    <div className="flex h-[90vh] w-full max-w-4xl flex-col rounded-lg bg-surface shadow-xl">
+                        <div className="flex items-center justify-between border-b p-3">
                             <span className="font-semibold">{file.filename}</span>
                             <div className="flex gap-2">
                                 <a href={file.url} download={file.filename} className={primary}>
@@ -1161,7 +1105,7 @@ function StaffTab({ onDone, onError }: Handlers) {
                     <Text className="mt-2">Nobody linked yet.</Text>
                 ) : (
                     <table className="mt-4 min-w-full text-sm">
-                        <thead className="text-left text-zinc-500">
+                        <thead className="text-left text-ink-muted">
                         <tr>
                             <th className="py-2 pr-4">Name</th>
                             <th className="py-2 pr-4">Phone</th>
@@ -1172,7 +1116,7 @@ function StaffTab({ onDone, onError }: Handlers) {
                             <th className="py-2" />
                         </tr>
                         </thead>
-                        <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800">
+                        <tbody className="divide-y divide-line-soft">
                         {data.map((l) =>
                             editing?.id === l.id ? (
                                 <tr key={l.id}>
@@ -1197,7 +1141,7 @@ function StaffTab({ onDone, onError }: Handlers) {
                                 <tr key={l.id}>
                                     <td className="py-2 pr-4">
                                         {l.first_name} {l.last_name}
-                                        {!l.staff_id && <div className="text-xs text-zinc-500">Not matched to a staff record</div>}
+                                        {!l.staff_id && <div className="text-xs text-ink-muted">Not matched to a staff record</div>}
                                     </td>
                                     <td className="py-2 pr-4">{l.phone_hint}</td>
                                     <td className="py-2 pr-4">{l.department ?? '—'}</td>
@@ -1208,7 +1152,7 @@ function StaffTab({ onDone, onError }: Handlers) {
                                     </td>
                                     <td className="py-2 text-right whitespace-nowrap">
                                         <button className={secondary} onClick={() => setEditing(l)}>Edit</button>{' '}
-                                        <button className={danger} disabled={revoke.isPending} onClick={() => revoke.mutate(l.id)}>Remove</button>
+                                        <ConfirmRemove what="this staff member’s work account" busy={revoke.isPending} onConfirm={() => revoke.mutate(l.id)} />
                                     </td>
                                 </tr>
                             ),
@@ -1250,8 +1194,8 @@ function ApproversTab({ canManage, onDone, onError }: { canManage: boolean } & H
     const remove = useMutation({ mutationFn: removeApprover, onSuccess: () => onDone('Approver removed.'), onError });
 
     const now = new Date();
-    const firstOfMonth = new Date(now.getFullYear(), now.getMonth(), 1).toISOString().slice(0, 10);
-    const lastOfMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0).toISOString().slice(0, 10);
+    const firstOfMonth = localDate(new Date(now.getFullYear(), now.getMonth(), 1));
+    const lastOfMonth = localDate(new Date(now.getFullYear(), now.getMonth() + 1, 0));
     const [bDept, setBDept] = useState('');
     const [bAmount, setBAmount] = useState('');
     const [bStart, setBStart] = useState(firstOfMonth);
@@ -1292,20 +1236,18 @@ function ApproversTab({ canManage, onDone, onError }: { canManage: boolean } & H
                         </button>
                     </div>
                     {candidates.length === 0 && (
-                        <Text className="mt-2 text-sm text-zinc-500">
+                        <Text className="mt-2 text-sm text-ink-muted">
                             No linked staff with a staff record yet. Staff link themselves from this page, then appear here.
                         </Text>
                     )}
-                    <ul className="mt-4 divide-y divide-zinc-100 dark:divide-zinc-800">
+                    <ul className="mt-4 divide-y divide-line-soft">
                         {approvers.map((a) => (
                             <li key={a.id} className="flex items-center justify-between py-2 text-sm">
               <span>
                 <span className="font-semibold">{nameOf(a.approver_id)}</span> · {a.department ?? 'All departments'} ·{' '}
                   {a.max_approval_amount == null ? 'no limit' : `up to ${kes(a.max_approval_amount)}`}
               </span>
-                                <button className={danger} disabled={remove.isPending} onClick={() => remove.mutate(a.id)}>
-                                    Remove
-                                </button>
+                                <ConfirmRemove what="this approver" busy={remove.isPending} onConfirm={() => remove.mutate(a.id)} />
                             </li>
                         ))}
                     </ul>
@@ -1328,7 +1270,7 @@ function ApproversTab({ canManage, onDone, onError }: { canManage: boolean } & H
                         </button>
                     </div>
                 )}
-                <ul className="mt-4 divide-y divide-zinc-100 dark:divide-zinc-800">
+                <ul className="mt-4 divide-y divide-line-soft">
                     {budgets.map((b) => {
                         const pct = b.monthly_budget > 0 ? Math.min(100, (b.current_usage / b.monthly_budget) * 100) : 0;
                         return (
@@ -1339,12 +1281,10 @@ function ApproversTab({ canManage, onDone, onError }: { canManage: boolean } & H
                       {kes(b.current_usage)} of {kes(b.monthly_budget)}
                   </span>
                                     {canManage && (
-                                        <button className={danger} disabled={dropBudget.isPending} onClick={() => dropBudget.mutate(b.id)}>
-                                            Remove
-                                        </button>
+                                        <ConfirmRemove what="this budget" busy={dropBudget.isPending} onConfirm={() => dropBudget.mutate(b.id)} />
                                     )}
                                 </div>
-                                <div className="mt-2 h-2 rounded bg-zinc-100 dark:bg-zinc-800">
+                                <div className="mt-2 h-2 rounded bg-canvas">
                                     <div className={`h-2 rounded ${pct >= 90 ? 'bg-danger' : 'bg-primary'}`} style={{ width: `${pct}%` }} />
                                 </div>
                             </li>
@@ -1513,5 +1453,17 @@ function KraPinCard({ onDone, onError }: Handlers) {
     );
 }
 
-
-
+/** Asks once before removing: the first click turns into "Remove … ? Yes / No". */
+function ConfirmRemove({ what, busy, onConfirm }: { what: string; busy: boolean; onConfirm: () => void }) {
+    const [asking, setAsking] = useState(false);
+    if (!asking) {
+        return <button className={danger} disabled={busy} onClick={() => setAsking(true)}>Remove</button>;
+    }
+    return (
+        <span className="inline-flex items-center gap-2 text-sm text-ink-muted">
+            Remove {what}?
+            <button className={danger} disabled={busy} onClick={() => { setAsking(false); onConfirm(); }}>Yes, remove</button>
+            <button className={secondary} onClick={() => setAsking(false)}>Keep</button>
+        </span>
+    );
+}

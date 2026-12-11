@@ -16,33 +16,6 @@ export interface SecurityGateStats {
   organizationType: string;
 }
 
-export interface VisitorActivity {
-  id: string;
-  visitorName: string;
-  visitorPhone: string;
-  visitorIdNumber?: string;
-  purpose: string;
-  hostName?: string;
-  gateLocation: string;
-  entryTime: string;
-  exitTime?: string;
-  scannedByStaffId: string;
-  organizationId: string;
-  organizationType: string;
-  notes?: string;
-  createdAt: string;
-}
-
-export interface SecurityStaffInfo {
-  id: string;
-  firstName: string;
-  lastName: string;
-  badgeNumber: string;
-  securityRole: 'security_manager' | 'team_lead' | 'security_guard';
-  assignedGate?: string;
-  profilePicUrl?: string;
-}
-
 // ============================================================================
 // Queries
 // ============================================================================
@@ -69,31 +42,6 @@ export async function getSecurityGateStats(): Promise<SecurityGateStats[]> {
 
   const data = await graphql<{ securityGateStats: SecurityGateStats[] }>(query);
   return data.securityGateStats;
-}
-
-/**
- * Get recent visitor activity at the gate
- */
-export async function getRecentVisitorActivity(): Promise<VisitorActivity[]> {
-  const query = `
-    query GetRecentVisitorActivity {
-      recentVisitorActivity {
-        id
-        visitorName
-        visitorPhone
-        visitorIdNumber
-        purpose
-        hostName
-        entryTime
-        exitTime
-        activityType
-        gateLocation
-      }
-    }
-  `;
-
-  const data = await graphql<{ recentVisitorActivity: VisitorActivity[] }>(query);
-  return data.recentVisitorActivity;
 }
 
 /**
@@ -256,86 +204,45 @@ export async function reportIncident(input: ReportIncidentInput) {
   return data.reportIncident;
 }
 
-/**
- * Get current shift information
- */
-export async function getCurrentShift() {
-  const query = `
-    query GetCurrentShift {
-      currentShift {
-        id
-        shiftStartTime
-        shiftEndTime
-        assignedGate
-        actualCheckIn
-        status
-      }
-    }
-  `;
+/** A guard's shift. Times are ISO; the gate is uppercase, e.g. MAIN_GATE. */
+export interface GuardShift {
+  id: string;
+  gateLocation: string;
+  shiftStart: string;
+  shiftEnd: string;
+  actualCheckIn?: string | null;
+  actualCheckOut?: string | null;
+  status: 'SCHEDULED' | 'ACTIVE' | 'COMPLETED' | 'MISSED' | 'CANCELLED';
+  isLateCheckIn: boolean;
+}
 
-  const data = await graphql<{ currentShift: any }>(query);
+const SHIFT_FIELDS = 'id gateLocation shiftStart shiftEnd actualCheckIn actualCheckOut status isLateCheckIn';
+
+/**
+ * The signed-in guard's shift: the one they're checked in to, or else their next one that
+ * hasn't ended and starts within 24 hours. Null if neither.
+ */
+export async function getMyShift(): Promise<GuardShift | null> {
+  const data = await graphql<{ currentShift: GuardShift | null }>(`query MyShift { currentShift { ${SHIFT_FIELDS} } }`);
   return data.currentShift;
 }
 
-/**
- * Check in for shift
- */
-export async function checkInShift(shiftId: string) {
-  const mutation = `
-    mutation CheckInShift($shiftId: String!) {
-      checkInShift(shiftId: $shiftId) {
-        id
-        actualCheckIn
-        status
-      }
-    }
-  `;
-
-  const data = await graphql<{ checkInShift: any }>(mutation, { shiftId });
+/** Start the shift: allowed from 30 minutes before it begins until it ends. */
+export async function checkInShift(shiftId: string): Promise<GuardShift> {
+  const data = await graphql<{ checkInShift: GuardShift }>(
+      `mutation CheckInShift($shiftId: ID!) { checkInShift(shiftId: $shiftId) { ${SHIFT_FIELDS} } }`,
+      { shiftId },
+  );
   return data.checkInShift;
 }
 
-/**
- * Check out from shift
- */
-export async function checkOutShift(shiftId: string) {
-  const mutation = `
-    mutation CheckOutShift($shiftId: String!) {
-      checkOutShift(shiftId: $shiftId) {
-        id
-        actualCheckOut
-        status
-      }
-    }
-  `;
-
-  const data = await graphql<{ checkOutShift: any }>(mutation, { shiftId });
+/** End the shift after checking in. */
+export async function checkOutShift(shiftId: string): Promise<GuardShift> {
+  const data = await graphql<{ checkOutShift: GuardShift }>(
+      `mutation CheckOutShift($shiftId: ID!) { checkOutShift(shiftId: $shiftId) { ${SHIFT_FIELDS} } }`,
+      { shiftId },
+  );
   return data.checkOutShift;
-}
-
-/**
- * Create shift handover notes
- */
-export interface ShiftHandoverInput {
-  visitorsCurrentlyInside: number;
-  pendingExits: number;
-  incidentsToNote?: string;
-  equipmentStatus?: string;
-  notes?: string;
-}
-
-export async function createShiftHandover(input: ShiftHandoverInput) {
-  const mutation = `
-    mutation CreateShiftHandover($input: ShiftHandoverInput!) {
-      createShiftHandover(input: $input) {
-        id
-        handoverTime
-      }
-    }
-  `;
-
-  const data = await graphql<{ createShiftHandover: any }>(mutation, { input });
-  return data.createShiftHandover;
 }
 
 // ============================================================================

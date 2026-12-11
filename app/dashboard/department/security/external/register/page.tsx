@@ -1,542 +1,231 @@
-'use client';
+'use client'
 
-import { useEffect, useState } from 'react';
-import { useRouter } from 'next/navigation';
-import { ChevronLeft, UserPlus, AlertCircle, Check, Key, Copy, Eye, EyeOff } from 'lucide-react';
-import { ApplicationLayout } from '@/app/components/application-layout';
-import { Heading } from '@/app/components/heading';
-import { Text } from '@/app/components/text';
-import { Button } from '@/app/components/button';
-import { Input } from '@/app/components/input';
-import { Field, Label, Description } from '@/app/components/fieldset';
-import { Divider } from '@/app/components/divider';
-import { logout, isAuthenticated } from '@/lib/api';
-import {
-  loadUserInfo,
-  isAdministrator,
-  getUserRoleDisplayName,
-  UserInfo,
-} from '@/lib/roles';
-import { registerExternalSecurityStaff, RegisterExternalSecurityStaffInput } from '@/lib/external-security-registration-api';
-import {createLayoutUserInfo} from "@/lib/layout-utils";
+/**
+ * Add a guard: gives a hired guard a sign-in for the gate app. For the Security
+ * department's manager.
+ *
+ * Fixed here: it called an operation the server doesn't have, so no guard could be added;
+ * generated passwords used Math.random (now the browser's cryptographic generator); the
+ * server accepted any password, even an empty one (now 10+ characters with letters and
+ * numbers); "copy failed" used alert().
+ */
 
-// Type aliases for external security staff roles
-type SecurityRole = 'SECURITY_GUARD' | 'TEAM_LEAD';
-type GateLocation = 'MAIN_GATE' | 'SIDE_GATE' | 'STAFF_ENTRANCE' | 'VIP_ENTRANCE' | 'PARKING_ENTRANCE' | 'BACK_ENTRANCE';
+import { useState } from 'react'
+import { useRouter } from 'next/navigation'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { ArrowPathIcon, ClipboardDocumentIcon } from '@heroicons/react/16/solid'
+import { GATE_KINDS, registerGuard, type GateLocation } from '@/lib/security-department-api'
+import { Button } from '../../../../../components/button'
+import { Description, Field, FieldGroup, Fieldset, Label, Legend } from '../../../../../components/fieldset'
+import { Input } from '../../../../../components/input'
+import { Select } from '../../../../../components/select'
+import { DesktopPage } from '../../../../../components/desktop-page'
+import { Notice, PageHeader, Panel } from '../../../../../components/kastaem-kit'
+import { message } from '../../../../../payments/payments-ui'
+import { isSecurityManager, newPassword, passwordOk as PASSWORD_OK } from '../../security-ui'
 
-export default function RegisterExternalStaffWithPasswordPage() {
-  const router = useRouter();
-  const [userInfo, setUserInfo] = useState<UserInfo | null>(null);
-  const [loggingOut, setLoggingOut] = useState(false);
-  const [formData, setFormData] = useState({
-    firstName: '',
-    lastName: '',
-    workEmail: '',
-    phoneNumber: '',
-    idNumber: '',
-    personalEmail: '',
-    badgeNumber: '',
-    securityCompanyId: '',
-    reportsTo: '',
-  });
-  const [password, setPassword] = useState('');
-  const [confirmPassword, setConfirmPassword] = useState('');
-  const [showPassword, setShowPassword] = useState(false);
-  const [role, setRole] = useState<SecurityRole>('SECURITY_GUARD');
-  const [gate, setGate] = useState<GateLocation | undefined>();
-  const [profilePicUrl, setProfilePicUrl] = useState('');
-  const [videoUrl, setVideoUrl] = useState('');
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const [passwordCopied, setPasswordCopied] = useState(false);
-  const [isSubmitting, setIsSubmitting] = useState(false);
+export default function AddGuardPage() {
+    return <DesktopPage allow={isSecurityManager}>{() => <AddGuard />}</DesktopPage>
+}
 
-  useEffect(() => {
-    if (!isAuthenticated()) {
-      router.push('/login');
-      return;
+function AddGuard() {
+    const router = useRouter()
+    const qc = useQueryClient()
+    const [f, setF] = useState({ firstName: '', lastName: '', phoneNumber: '', idNumber: '', workEmail: '', badgeNumber: '', username: '' })
+    const [role, setRole] = useState<'SECURITY_GUARD' | 'TEAM_LEAD'>('SECURITY_GUARD')
+    const [gate, setGate] = useState<GateLocation | ''>('')
+    const [password, setPassword] = useState(newPassword)
+    const [copied, setCopied] = useState('')
+    const [usernameTouched, setUsernameTouched] = useState(false)
+
+    const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement>) => {
+        const v = e.target.value
+        setF((prev) => {
+            const next = { ...prev, [k]: v }
+            // Suggest a username from the name until it is typed in
+            if (!usernameTouched && (k === 'firstName' || k === 'lastName')) {
+                next.username = `${next.firstName}.${next.lastName}`.toLowerCase().replace(/[^a-z0-9.]/g, '').replace(/^\.|\.$/g, '')
+            }
+            return next
+        })
     }
 
-    const info = loadUserInfo();
-    if (!info) {
-      router.push('/login');
-      return;
+    const add = useMutation({
+        mutationFn: async () => {
+            const phone = f.phoneNumber.replace(/\s/g, '')
+            if (!f.firstName.trim() || !f.lastName.trim()) throw new Error('Enter the guard’s first and last name.')
+            if (!/^\+?\d{9,15}$/.test(phone)) throw new Error('Enter a valid phone number, e.g. +254712345678.')
+            if (!f.idNumber.trim()) throw new Error('Enter the guard’s ID number.')
+            if (!/^\S+@\S+\.\S+$/.test(f.workEmail.trim())) throw new Error('Enter a valid email address.')
+            if (!f.badgeNumber.trim()) throw new Error('Enter the guard’s badge number.')
+            if (!/^[a-z0-9._-]{3,50}$/i.test(f.username.trim())) throw new Error('The username needs 3 to 50 letters, numbers, dots, dashes or underscores.')
+            if (!PASSWORD_OK(password)) throw new Error('The password needs at least 10 characters, with letters and numbers.')
+            return registerGuard({
+                firstName: f.firstName.trim(),
+                lastName: f.lastName.trim(),
+                phoneNumber: phone,
+                idNumber: f.idNumber.trim(),
+                workEmail: f.workEmail.trim().toLowerCase(),
+                username: f.username.trim(),
+                badgeNumber: f.badgeNumber.trim().toUpperCase(),
+                password,
+                role,
+                assignedGate: gate || undefined,
+            })
+        },
+        onSuccess: () => {
+            qc.invalidateQueries({ queryKey: ['security-external-staff'] })
+            qc.invalidateQueries({ queryKey: ['security-overview'] })
+        },
+    })
+
+    const copy = async (text: string, what: string) => {
+        try {
+            await navigator.clipboard.writeText(text)
+            setCopied(what)
+        } catch {
+            setCopied('')
+        }
     }
 
-    // Check if user has access to Security Department
-    if (info.staffRole !== 'DepartmentManager' || info.department !== 'Security') {
-      router.push('/dashboard');
-      return;
+    if (add.isSuccess) {
+        return (
+            <div className="space-y-6">
+                <PageHeader eyebrow="Security department" title="Guard added" />
+                <Panel>
+                    <p className="text-sm text-ink">
+                        {f.firstName} {f.lastName} can now sign in to the gate app. Give them these details in person; the password isn’t shown again.
+                    </p>
+                    <dl className="mt-4 grid grid-cols-[8rem_1fr] gap-y-2 text-sm">
+                        <dt className="text-ink-faint">Username</dt>
+                        <dd className="font-mono text-ink">{f.username.trim()}</dd>
+                        <dt className="text-ink-faint">Password</dt>
+                        <dd className="flex items-center gap-2 font-mono text-ink">
+                            {password}
+                            <Button plain onClick={() => copy(password, 'password')}>
+                                <ClipboardDocumentIcon data-slot="icon" className="size-4" />
+                                {copied === 'password' ? 'Copied' : 'Copy'}
+                            </Button>
+                        </dd>
+                    </dl>
+                    <div className="mt-6 flex gap-2">
+                        <Button className="btn-primary" href="/dashboard/department/security/gates">
+                            Put them on a gate
+                        </Button>
+                        <Button plain onClick={() => router.push('/dashboard/department/security/external')}>
+                            Back to guards
+                        </Button>
+                    </div>
+                </Panel>
+            </div>
+        )
     }
 
-    setUserInfo(info);
-  }, [router]);
-
-  const handleLogout = async () => {
-    setLoggingOut(true);
-    try {
-      await logout();
-      router.push('/login');
-    } catch (error) {
-      console.error('Logout failed:', error);
-      localStorage.clear();
-      router.push('/login');
-    } finally {
-      setLoggingOut(false);
-    }
-  };
-
-  const generateStrongPassword = (length: number = 16) => {
-    const uppercase = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
-    const lowercase = 'abcdefghijklmnopqrstuvwxyz';
-    const numbers = '0123456789';
-    const symbols = '!@#$%^&*()_+-=[]{}|;:,.<>?';
-    const allChars = uppercase + lowercase + numbers + symbols;
-
-    let password = '';
-    password += uppercase[Math.floor(Math.random() * uppercase.length)];
-    password += lowercase[Math.floor(Math.random() * lowercase.length)];
-    password += numbers[Math.floor(Math.random() * numbers.length)];
-    password += symbols[Math.floor(Math.random() * symbols.length)];
-
-    for (let i = password.length; i < length; i++) {
-      password += allChars[Math.floor(Math.random() * allChars.length)];
-    }
-
-    return password.split('').sort(() => Math.random() - 0.5).join('');
-  };
-
-  const isPasswordValid = (pwd: string) => {
-    return pwd.length >= 8 &&
-      /[A-Z]/.test(pwd) &&
-      /[a-z]/.test(pwd) &&
-      /[0-9]/.test(pwd) &&
-      /[!@#$%^&*()_+\-=[\]{}|;:,.<>?]/.test(pwd);
-  };
-
-  const handleGeneratePassword = () => {
-    const generated = generateStrongPassword(16);
-    setPassword(generated);
-    setConfirmPassword(generated);
-    setErrors((prev) => {
-      const { password, confirmPassword, ...rest } = prev;
-      return rest;
-    });
-  };
-
-  const handleCopyPassword = async () => {
-    try {
-      await navigator.clipboard.writeText(password);
-      setPasswordCopied(true);
-      setTimeout(() => setPasswordCopied(false), 2000);
-    } catch (err) {
-      alert('Failed to copy password');
-    }
-  };
-
-  const validateForm = () => {
-    const newErrors: Record<string, string> = {};
-
-    if (!formData.firstName.trim()) newErrors.firstName = 'First name is required';
-    if (!formData.lastName.trim()) newErrors.lastName = 'Last name is required';
-    if (!formData.workEmail.trim()) {
-      newErrors.workEmail = 'Work email is required';
-    } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(formData.workEmail)) {
-      newErrors.workEmail = 'Invalid email format';
-    }
-    if (!formData.phoneNumber.trim()) {
-      newErrors.phoneNumber = 'Phone number is required';
-    }
-    if (!formData.idNumber.trim()) {
-      newErrors.idNumber = 'ID number is required';
-    }
-    if (!password) {
-      newErrors.password = 'Password is required';
-    } else if (!isPasswordValid(password)) {
-      newErrors.password = 'Password does not meet security requirements';
-    }
-    if (password !== confirmPassword) {
-      newErrors.confirmPassword = 'Passwords do not match';
-    }
-
-    setErrors(newErrors);
-    return Object.keys(newErrors).length === 0;
-  };
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-
-    if (!validateForm()) {
-      return;
-    }
-
-    if (!userInfo?.organizationName) {
-      alert('Organization information not found. Please log in again.');
-      return;
-    }
-
-    setIsSubmitting(true);
-    try {
-      // Generate username from work email (part before @)
-      const username = formData.workEmail.split('@')[0];
-
-      // Organization info is automatically derived from the authenticated user by the backend
-      await registerExternalSecurityStaff({
-        companyId: formData.securityCompanyId || undefined,
-        firstName: formData.firstName,
-        lastName: formData.lastName,
-        phoneNumber: formData.phoneNumber,
-        idNumber: formData.idNumber,
-        workEmail: formData.workEmail,
-        username,
-        password,
-        personalEmail: formData.personalEmail || undefined,
-        role,
-        badgeNumber: formData.badgeNumber,
-        assignedGate: gate,
-        profilePicUrl: profilePicUrl || undefined,
-        videoUrl: videoUrl || undefined,
-      });
-
-      alert(`Staff member ${formData.firstName} ${formData.lastName} registered successfully!\n\nCredentials:\nEmail: ${formData.workEmail}\nPassword: ${password}`);
-      router.push('/dashboard/department/security/external');
-    } catch (err: any) {
-      console.error('Registration failed:', err);
-      alert(`Failed to register staff member: ${err.message || 'Unknown error'}. Please try again.`);
-    } finally {
-      setIsSubmitting(false);
-    }
-  };
-
-  const handleInputChange = (field: string, value: string) => {
-    setFormData((prev) => ({ ...prev, [field]: value }));
-    if (errors[field]) {
-      setErrors((prev) => ({ ...prev, [field]: '' }));
-    }
-  };
-
-  if (!userInfo) {
     return (
-      <div className="flex items-center justify-center min-h-screen">
-        <div className="text-gray-600">Loading...</div>
-      </div>
-    );
-  }
+        <div className="space-y-6">
+            <PageHeader eyebrow="Security department" title="Add a guard" description="Gives a hired guard a sign-in for the gate app." />
 
-  const isAdmin = isAdministrator(userInfo.userRole);
-  const roleDisplayName = getUserRoleDisplayName(userInfo.userRole);
+            {add.error && <Notice tone="error">{message(add.error, 'Couldn’t add the guard.')}</Notice>}
 
-  const layoutUserInfo = {
-    username: userInfo.username,
-    email: userInfo.email,
-    profilePicUrl: userInfo.profilePicUrl,
-    logoUrl: userInfo.logoUrl,
-    organizationName: userInfo.organizationName,
-    accountType: userInfo.accountType,
-    organizationType: userInfo.organizationType,
-    isAdministrator: isAdmin,
-    staffRole: userInfo.staffRole,
-    department: userInfo.department,
-  };
-
-  return (
-    <ApplicationLayout
-      userInfo={createLayoutUserInfo(userInfo)}
-      onLogout={handleLogout}
-      roleDisplayName={roleDisplayName}
-      isAdmin={isAdmin}
-    >
-      <div className="space-y-6 max-w-4xl">
-        {/* Back Button */}
-        <Button
-          outline
-          onClick={() => router.push('/dashboard/department/security/external')}
-          className="group"
-        >
-          <ChevronLeft className="h-4 w-4 group-hover:-translate-x-1 transition-transform" />
-          Back to External Staff
-        </Button>
-
-        {/* Header */}
-        <div>
-          <div className="flex items-center gap-3 mb-2">
-            <UserPlus className="h-8 w-8 text-green-600" />
-            <Heading>Register External Security Staff</Heading>
-          </div>
-          <Text className="mt-2">
-            Create account with non-resetable password
-          </Text>
-        </div>
-
-        <Divider />
-
-        {/* Password Warning Alert */}
-        <div className="rounded-lg bg-red-50 border border-red-200 p-4">
-          <div className="flex items-start gap-3">
-            <AlertCircle className="h-5 w-5 text-red-600 flex-shrink-0 mt-0.5" />
-            <div className="text-sm text-red-900">
-              <p className="font-semibold mb-1">Important: Password Management</p>
-              <p className="text-red-800">
-                The password you create for this external security staff member <strong>CANNOT be reset by them</strong>.
-                Only department managers and administrators can reset passwords for external security staff.
-                Please save this password securely and provide it to the staff member.
-              </p>
-            </div>
-          </div>
-        </div>
-
-        {/* Registration Form */}
-        <form onSubmit={handleSubmit} className="space-y-6">
-          {/* Personal Information */}
-          <div className="rounded-lg border border-zinc-200 bg-white p-6 shadow-sm ring-1 ring-zinc-950/5">
-            <h2 className="text-lg font-semibold text-zinc-900 mb-4">Personal Information</h2>
-            <div className="grid gap-4 sm:grid-cols-2">
-              <Field>
-                <Label>First Name <span className="text-red-600">*</span></Label>
-                <Input
-                  type="text"
-                  value={formData.firstName}
-                  onChange={(e) => handleInputChange('firstName', e.target.value)}
-                  className={errors.firstName ? 'border-red-500' : ''}
-                />
-                {errors.firstName && <p className="mt-1 text-xs text-red-600">{errors.firstName}</p>}
-              </Field>
-
-              <Field>
-                <Label>Last Name <span className="text-red-600">*</span></Label>
-                <Input
-                  type="text"
-                  value={formData.lastName}
-                  onChange={(e) => handleInputChange('lastName', e.target.value)}
-                  className={errors.lastName ? 'border-red-500' : ''}
-                />
-                {errors.lastName && <p className="mt-1 text-xs text-red-600">{errors.lastName}</p>}
-              </Field>
-
-              <Field>
-                <Label>Work Email (Login Username) <span className="text-red-600">*</span></Label>
-                <Input
-                  type="email"
-                  value={formData.workEmail}
-                  onChange={(e) => handleInputChange('workEmail', e.target.value)}
-                  className={errors.workEmail ? 'border-red-500' : ''}
-                />
-                {errors.workEmail && <p className="mt-1 text-xs text-red-600">{errors.workEmail}</p>}
-              </Field>
-
-              <Field>
-                <Label>Personal Email (Optional)</Label>
-                <Input
-                  type="email"
-                  value={formData.personalEmail}
-                  onChange={(e) => handleInputChange('personalEmail', e.target.value)}
-                />
-              </Field>
-
-              <Field>
-                <Label>Phone Number <span className="text-red-600">*</span></Label>
-                <Input
-                  type="tel"
-                  value={formData.phoneNumber}
-                  onChange={(e) => handleInputChange('phoneNumber', e.target.value)}
-                  className={errors.phoneNumber ? 'border-red-500' : ''}
-                />
-                {errors.phoneNumber && <p className="mt-1 text-xs text-red-600">{errors.phoneNumber}</p>}
-              </Field>
-
-              <Field>
-                <Label>ID Number <span className="text-red-600">*</span></Label>
-                <Input
-                  type="text"
-                  value={formData.idNumber}
-                  onChange={(e) => handleInputChange('idNumber', e.target.value)}
-                  className={errors.idNumber ? 'border-red-500' : ''}
-                />
-                {errors.idNumber && <p className="mt-1 text-xs text-red-600">{errors.idNumber}</p>}
-              </Field>
-            </div>
-          </div>
-
-          {/* Password Section - CRITICAL */}
-          <div className="rounded-lg border border-yellow-300 bg-yellow-50 p-6">
-            <h2 className="text-lg font-semibold text-zinc-900 mb-4 flex items-center gap-2">
-              <Key className="h-5 w-5 text-yellow-600" />
-              Create Password (Non-Resetable)
-            </h2>
-
-            <div className="space-y-4">
-              {/* Generate Password Button */}
-              <div className="flex items-center justify-between p-3 bg-white rounded-lg border border-zinc-200">
-                <span className="text-sm text-zinc-700">Need a strong password?</span>
-                <Button
-                  type="button"
-                  onClick={handleGeneratePassword}
-                  color="blue"
-                >
-                  <Key className="h-4 w-4 mr-2" />
-                  Generate Strong Password
-                </Button>
-              </div>
-
-              {/* Password Input */}
-              <Field>
-                <Label>Password <span className="text-red-600">*</span></Label>
-                <div className="flex gap-2">
-                  <Input
-                    type={showPassword ? 'text' : 'password'}
-                    value={password}
-                    onChange={(e) => {
-                      setPassword(e.target.value);
-                      setErrors((prev) => {
-                        const { password, ...rest } = prev;
-                        return rest;
-                      });
+            <Panel>
+                <form
+                    onSubmit={(e) => {
+                        e.preventDefault()
+                        add.mutate()
                     }}
-                    className={`flex-1 ${errors.password ? 'border-red-500' : ''}`}
-                  />
-                  <Button
-                    type="button"
-                    outline
-                    onClick={() => setShowPassword(!showPassword)}
-                  >
-                    {showPassword ? <EyeOff className="h-5 w-5" /> : <Eye className="h-5 w-5" />}
-                  </Button>
-                </div>
-                {errors.password && <p className="mt-1 text-xs text-red-600">{errors.password}</p>}
-              </Field>
-
-              {/* Confirm Password */}
-              <Field>
-                <Label>Confirm Password <span className="text-red-600">*</span></Label>
-                <Input
-                  type={showPassword ? 'text' : 'password'}
-                  value={confirmPassword}
-                  onChange={(e) => {
-                    setConfirmPassword(e.target.value);
-                    setErrors((prev) => {
-                      const { confirmPassword, ...rest } = prev;
-                      return rest;
-                    });
-                  }}
-                  className={errors.confirmPassword ? 'border-red-500' : ''}
-                />
-                {errors.confirmPassword && (
-                  <p className="mt-1 text-xs text-red-600">{errors.confirmPassword}</p>
-                )}
-              </Field>
-
-              {/* Copy Password */}
-              {password && isPasswordValid(password) && password === confirmPassword && (
-                <div className="rounded-lg bg-green-50 border border-green-200 p-4">
-                  <div className="flex items-center justify-between mb-2">
-                    <span className="text-sm font-medium text-green-900">Password Ready to Copy:</span>
-                    <Button
-                      type="button"
-                      onClick={handleCopyPassword}
-                      color="green"
-                      className="text-sm"
-                    >
-                      {passwordCopied ? (
-                        <>
-                          <Check className="h-4 w-4 mr-2" />
-                          Copied!
-                        </>
-                      ) : (
-                        <>
-                          <Copy className="h-4 w-4 mr-2" />
-                          Copy Password
-                        </>
-                      )}
-                    </Button>
-                  </div>
-                  <code className="block text-sm font-mono text-green-900 bg-white px-3 py-2 rounded border border-green-200">
-                    {showPassword ? password : '••••••••••••••••'}
-                  </code>
-                  <p className="mt-2 text-xs text-green-800">
-                    Copy this password and provide it to the staff member securely. They cannot reset it themselves.
-                  </p>
-                </div>
-              )}
-            </div>
-          </div>
-
-          {/* Role & Assignment */}
-          <div className="rounded-lg border border-zinc-200 bg-white p-6 shadow-sm ring-1 ring-zinc-950/5">
-            <h2 className="text-lg font-semibold text-zinc-900 mb-4">Role & Assignment</h2>
-            <div className="space-y-4">
-              <Field>
-                <Label>Security Role</Label>
-                <select
-                  value={role}
-                  onChange={(e) => setRole(e.target.value as SecurityRole)}
-                  className="w-full rounded-lg border border-zinc-300 bg-white px-4 py-2 text-zinc-900 focus:border-blue-500 focus:outline-none"
+                    className="space-y-8"
                 >
-                  <option value="SECURITY_GUARD">Security Guard</option>
-                  <option value="TEAM_LEAD">Team Lead</option>
-                </select>
-                <Description>Only Security Guards and Team Leads can be registered by department managers</Description>
-              </Field>
+                    <Fieldset>
+                        <Legend>The guard</Legend>
+                        <FieldGroup>
+                            <div className="grid gap-6 sm:grid-cols-2">
+                                <Field>
+                                    <Label>First name</Label>
+                                    <Input value={f.firstName} onChange={set('firstName')} autoFocus />
+                                </Field>
+                                <Field>
+                                    <Label>Last name</Label>
+                                    <Input value={f.lastName} onChange={set('lastName')} />
+                                </Field>
+                                <Field>
+                                    <Label>Phone</Label>
+                                    <Input type="tel" value={f.phoneNumber} onChange={set('phoneNumber')} placeholder="+254712345678" />
+                                </Field>
+                                <Field>
+                                    <Label>ID number</Label>
+                                    <Input value={f.idNumber} onChange={set('idNumber')} />
+                                </Field>
+                                <Field>
+                                    <Label>Badge number</Label>
+                                    <Input value={f.badgeNumber} onChange={set('badgeNumber')} placeholder="SG-014" />
+                                </Field>
+                                <Field>
+                                    <Label>Role</Label>
+                                    <Select value={role} onChange={(e) => setRole(e.target.value as 'SECURITY_GUARD' | 'TEAM_LEAD')}>
+                                        <option value="SECURITY_GUARD">Guard: scans visitors in and out</option>
+                                        <option value="TEAM_LEAD">Team lead: also resolves incidents</option>
+                                    </Select>
+                                </Field>
+                                <Field>
+                                    <Label>Usual gate</Label>
+                                    <Select value={gate} onChange={(e) => setGate(e.target.value as GateLocation | '')}>
+                                        <option value="">None</option>
+                                        {GATE_KINDS.map((g) => (
+                                            <option key={g.value} value={g.value}>
+                                                {g.label}
+                                            </option>
+                                        ))}
+                                    </Select>
+                                    <Description>Where they work is set by their shifts.</Description>
+                                </Field>
+                            </div>
+                        </FieldGroup>
+                    </Fieldset>
 
-              <Field>
-                <Label>Assigned Gate (Optional)</Label>
-                <select
-                  value={gate || ''}
-                  onChange={(e) => setGate((e.target.value as GateLocation) || undefined)}
-                  className="w-full rounded-lg border border-zinc-300 bg-white px-4 py-2 text-zinc-900 focus:border-blue-500 focus:outline-none"
-                >
-                  <option value="">No Gate Assigned</option>
-                  <option value="MAIN_GATE">Main Gate</option>
-                  <option value="SIDE_GATE">Side Gate</option>
-                  <option value="STAFF_ENTRANCE">Staff Entrance</option>
-                  <option value="VIP_ENTRANCE">VIP Entrance</option>
-                  <option value="PARKING_ENTRANCE">Parking Entrance</option>
-                  <option value="BACK_ENTRANCE">Back Entrance</option>
-                </select>
-              </Field>
+                    <Fieldset>
+                        <Legend>Sign-in</Legend>
+                        <FieldGroup>
+                            <div className="grid gap-6 sm:grid-cols-2">
+                                <Field>
+                                    <Label>Email</Label>
+                                    <Input type="email" value={f.workEmail} onChange={set('workEmail')} />
+                                </Field>
+                                <Field>
+                                    <Label>Username</Label>
+                                    <Input
+                                        value={f.username}
+                                        onChange={(e) => {
+                                            setUsernameTouched(true)
+                                            set('username')(e)
+                                        }}
+                                    />
+                                </Field>
+                                <Field className="sm:col-span-2">
+                                    <Label>Password</Label>
+                                    <div className="flex gap-2">
+                                        <Input value={password} onChange={(e) => setPassword(e.target.value)} className="font-mono" autoComplete="new-password" />
+                                        <Button outline onClick={() => setPassword(newPassword())} aria-label="Make a new password">
+                                            <ArrowPathIcon data-slot="icon" className="size-4" />
+                                        </Button>
+                                    </div>
+                                    <Description>
+                                        {PASSWORD_OK(password) ? 'You’ll see it once more after adding, to give to the guard.' : 'At least 10 characters, with letters and numbers.'}
+                                    </Description>
+                                </Field>
+                            </div>
+                        </FieldGroup>
+                    </Fieldset>
 
-              <Field>
-                <Label>Badge Number (Optional)</Label>
-                <Input
-                  type="text"
-                  value={formData.badgeNumber}
-                  onChange={(e) => handleInputChange('badgeNumber', e.target.value)}
-                  placeholder="Auto-generated if not provided"
-                />
-              </Field>
-            </div>
-          </div>
-
-          {/* Actions */}
-          <div className="flex gap-3">
-            <Button
-              type="button"
-              outline
-              onClick={() => router.push('/dashboard/department/security/external')}
-              className="flex-1"
-            >
-              Cancel
-            </Button>
-            <Button
-              type="submit"
-              disabled={isSubmitting}
-              color="green"
-              className="flex-1"
-            >
-              {isSubmitting ? (
-                <>
-                  <div className="animate-spin rounded-full h-5 w-5 border-b-2 border-white mr-2" />
-                  Registering...
-                </>
-              ) : (
-                <>
-                  <Check className="h-5 w-5 mr-2" />
-                  Register Staff Member
-                </>
-              )}
-            </Button>
-          </div>
-
-        </form>
-      </div>
-    </ApplicationLayout>
-  );
+                    <div className="flex justify-end gap-2">
+                        <Button plain href="/dashboard/department/security/external">
+                            Cancel
+                        </Button>
+                        <Button type="submit" className="btn-primary" disabled={add.isPending}>
+                            {add.isPending ? 'Adding…' : 'Add guard'}
+                        </Button>
+                    </div>
+                </form>
+            </Panel>
+        </div>
+    )
 }

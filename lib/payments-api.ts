@@ -133,26 +133,18 @@ export interface PaymentStatistics {
 /**
  * Get the owner type and ID for the current user
  */
-function getCurrentOwnerInfo(): { ownerType: OwnerType; ownerId: string } {
+export function getCurrentOwnerInfo(): { ownerType: OwnerType; ownerId: string } {
   const userInfo = loadUserInfo();
   if (!userInfo?.organizationId) {
     throw new Error('No organization ID found');
   }
 
-  // Determine owner type based on organization type
-  let ownerType: OwnerType;
-  if (userInfo.organizationType === 'EducationalInstitution' ||
-      userInfo.organizationType === 'ReligiousOrganization' ||
-      userInfo.organizationType === 'GovernmentEntity' ||
-      userInfo.organizationType === 'HealthcareProvider' ||
-      userInfo.organizationType === 'NonProfitOrganization') {
-    ownerType = OwnerType.InstitutionAccount;
-  } else {
-    ownerType = OwnerType.BusinessAccount;
-  }
-
+  // Whose wallet: the organisation the person signed in to. Institution accounts
+  // (schools, churches, hospitals…) own institution wallets, everyone else a business
+  // wallet. Decided from the account kind, not from the organisation type string,
+  // which listed some institution types and missed others.
   return {
-    ownerType,
+    ownerType: userInfo.accountType === 'Institution' ? OwnerType.InstitutionAccount : OwnerType.BusinessAccount,
     ownerId: userInfo.organizationId,
   };
 }
@@ -421,15 +413,12 @@ export interface WalletBalance {
   availableBalanceKes: string;
   pendingBalanceKes: string;
   dailySpendLimitKes: string;
-  dailySpentTodayKes: string;
-  lastResetDate?: string;
+  /** Spent today, counted against dailySpendLimitKes */
+  dailySpentKes: string;
   isFrozen: boolean;
   frozenReason?: string;
-  frozenAt?: string;
-  frozenBy?: string;
   isActive: boolean;
   createdAt: string;
-  updatedAt: string;
 }
 
 export interface PaymentOperationResponse {
@@ -453,15 +442,11 @@ export const GET_WALLET_BALANCE = `
       availableBalanceKes
       pendingBalanceKes
       dailySpendLimitKes
-      dailySpentTodayKes
-      lastResetDate
+      dailySpentKes
       isFrozen
       frozenReason
-      frozenAt
-      frozenBy
       isActive
       createdAt
-      updatedAt
     }
   }
 `;
@@ -480,7 +465,6 @@ export const FREEZE_WALLET = `
       availableBalanceKes
       isFrozen
       frozenReason
-      frozenAt
     }
   }
 `;
@@ -539,6 +523,71 @@ export async function getWalletBalance(): Promise<WalletBalance | null> {
     console.error('Failed to get wallet balance:', error);
     return null;
   }
+}
+
+export type WalletTransactionType = 'deposit' | 'withdrawal' | 'payment' | 'refund' | 'transfer' | 'fee' | 'reversal' | 'hold' | 'release';
+export type WalletTransactionStatus = 'pending' | 'processing' | 'completed' | 'failed' | 'cancelled' | 'refunded' | 'reversed';
+
+export interface WalletTransaction {
+  id: string;
+  transactionReference: string;
+  transactionType: WalletTransactionType;
+  amountKes: string;
+  feeKes: string;
+  netAmountKes: string;
+  balanceAfterKes: string;
+  status: WalletTransactionStatus;
+  description?: string;
+  createdAt: string;
+}
+
+const WALLET_TRANSACTION_FIELDS = `
+  id
+  transactionReference
+  transactionType
+  amountKes
+  feeKes
+  netAmountKes
+  balanceAfterKes
+  status
+  description
+  createdAt
+`;
+
+/** The wallet's latest movements, newest first. */
+export async function getWalletTransactions(limit = 50, transactionType?: WalletTransactionType): Promise<WalletTransaction[]> {
+  const { ownerType, ownerId } = getCurrentOwnerInfo();
+  const data = await graphql<{ getWalletTransactions: WalletTransaction[] }>(
+    `query WalletTransactions($ownerType: OwnerType!, $ownerId: String!, $transactionType: WalletTransactionType, $limit: Int) {
+      getWalletTransactions(ownerType: $ownerType, ownerId: $ownerId, transactionType: $transactionType, limit: $limit) { ${WALLET_TRANSACTION_FIELDS} }
+    }`,
+    { ownerType, ownerId, transactionType, limit },
+  );
+  return data.getWalletTransactions;
+}
+
+/** One movement, e.g. to follow a top-up until M-Pesa confirms it. */
+export async function getWalletTransaction(transactionId: string): Promise<WalletTransaction> {
+  const data = await graphql<{ getWalletTransaction: WalletTransaction }>(
+    `query WalletTransaction($transactionId: String!) { getWalletTransaction(transactionId: $transactionId) { ${WALLET_TRANSACTION_FIELDS} } }`,
+    { transactionId },
+  );
+  return data.getWalletTransaction;
+}
+
+/**
+ * Add money to the organisation's wallet by M-Pesa: the phone gets a prompt, and the
+ * money lands once the PIN is entered. Returns the pending deposit's id.
+ */
+export async function topUpWalletByMpesa(amountKes: string, phoneNumber: string): Promise<PaymentOperationResponse> {
+  const { ownerType, ownerId } = getCurrentOwnerInfo();
+  const data = await graphql<{ topUpWallet: PaymentOperationResponse }>(
+    `mutation TopUp($ownerType: OwnerType!, $ownerId: String!, $amountKes: String!, $paymentMethod: PaymentMethodType!, $phoneNumber: String) {
+      topUpWallet(ownerType: $ownerType, ownerId: $ownerId, amountKes: $amountKes, paymentMethod: $paymentMethod, phoneNumber: $phoneNumber) { success message transactionId invoiceId }
+    }`,
+    { ownerType, ownerId, amountKes, paymentMethod: 'mpesa', phoneNumber },
+  );
+  return data.topUpWallet;
 }
 
 /**
@@ -700,4 +749,207 @@ export async function autoMatchStatements(
     }
   );
   return data.autoMatchStatements;
+}
+
+// ============================================================================
+// ACCOUNTS, INVOICES AND PAYMENTS: WRITES
+// Each mirrors a mutation in backend/src/graphql/mutations/payments*.rs; money is a
+// string so the decimal survives the trip.
+// ============================================================================
+
+const ACCOUNT_FIELDS = `id ownerType ownerId accountName paymentMethodType status mpesaPaybill mpesaAccountName bankName bankAccountNumber bankBranch accountHolderName cardLastFour cardBrand isDefault isVerified verifiedAt notes createdAt updatedAt`;
+
+export interface NewPaymentAccount {
+  accountName: string;
+  paymentMethodType: PaymentMethodType;
+  mpesaPaybill?: string;
+  mpesaAccountName?: string;
+  mpesaShortcode?: string;
+  bankName?: string;
+  bankAccountNumber?: string;
+  bankBranch?: string;
+  bankSwiftCode?: string;
+  accountHolderName?: string;
+  isDefault?: boolean;
+  notes?: string;
+}
+
+/** Add a paybill, till or bank account where the organisation is paid. */
+export async function createPaymentAccount(input: NewPaymentAccount): Promise<PaymentAccount> {
+  const { ownerType, ownerId } = getCurrentOwnerInfo();
+  const data = await graphql<{ createPaymentAccount: PaymentAccount }>(
+    `mutation CreatePaymentAccount($input: CreatePaymentAccountInput!) { createPaymentAccount(input: $input) { ${ACCOUNT_FIELDS} } }`,
+    { input: { ...input, ownerType, ownerId } },
+  );
+  return data.createPaymentAccount;
+}
+
+export async function updatePaymentAccount(input: {
+  accountId: string;
+  accountName?: string;
+  status?: PaymentAccountStatus;
+  isDefault?: boolean;
+  notes?: string;
+}): Promise<PaymentAccount> {
+  const data = await graphql<{ updatePaymentAccount: PaymentAccount }>(
+    `mutation UpdatePaymentAccount($input: UpdatePaymentAccountInput!) { updatePaymentAccount(input: $input) { ${ACCOUNT_FIELDS} } }`,
+    { input },
+  );
+  return data.updatePaymentAccount;
+}
+
+export async function deletePaymentAccount(accountId: string): Promise<PaymentOperationResponse> {
+  const data = await graphql<{ deletePaymentAccount: PaymentOperationResponse }>(
+    `mutation DeletePaymentAccount($accountId: String!) { deletePaymentAccount(accountId: $accountId) { success message } }`,
+    { accountId },
+  );
+  return data.deletePaymentAccount;
+}
+
+/** Who a Kastaem account number belongs to; how an invoice finds its recipient. */
+export interface AccountLookup {
+  found: boolean;
+  accountType?: OwnerType;
+  accountId?: string;
+  accountName?: string;
+  accountNumber?: string;
+}
+
+export async function lookupAccountByNumber(accountNumber: string): Promise<AccountLookup> {
+  const data = await graphql<{ lookupAccountByNumber: AccountLookup }>(
+    `query LookupAccount($accountNumber: String!) { lookupAccountByNumber(accountNumber: $accountNumber) { found accountType accountId accountName accountNumber } }`,
+    { accountNumber },
+  );
+  return data.lookupAccountByNumber;
+}
+
+export type InvoiceType = 'service' | 'subscription' | 'tuition' | 'membership' | 'rent' | 'utilities' | 'maintenance' | 'license' | 'custom';
+
+export interface NewInvoice {
+  recipientType: OwnerType;
+  recipientId: string;
+  invoiceType: InvoiceType;
+  title: string;
+  description?: string;
+  lineItems: { description: string; quantity: string; unitPriceKes: string }[];
+  discountKes?: string;
+  lateFeePercentage?: string;
+  /** YYYY-MM-DD */
+  issueDate: string;
+  /** YYYY-MM-DD */
+  dueDate: string;
+  paymentAccountId?: string;
+  notes?: string;
+}
+
+/** Bill someone, from the organisation, with itemised lines. */
+export async function createInvoiceWithItems(input: NewInvoice): Promise<Invoice> {
+  const { ownerType, ownerId } = getCurrentOwnerInfo();
+  const data = await graphql<{ createInvoiceWithItems: Invoice }>(
+    `mutation CreateInvoice($input: CreateInvoiceWithItemsInput!) { createInvoiceWithItems(input: $input) { id invoiceNumber } }`,
+    { input: { ...input, issuerType: ownerType, issuerId: ownerId } },
+  );
+  return data.createInvoiceWithItems;
+}
+
+export interface InvoiceLineItem {
+  id: string;
+  itemNumber: number;
+  description: string;
+  quantity: string;
+  unitPriceKes: string;
+  taxAmountKes: string;
+  discountAmountKes: string;
+  totalKes: string;
+}
+
+export async function getInvoiceLineItems(invoiceId: string): Promise<InvoiceLineItem[]> {
+  const data = await graphql<{ getInvoiceLineItems: InvoiceLineItem[] }>(
+    `query InvoiceLines($invoiceId: String!) { getInvoiceLineItems(invoiceId: $invoiceId) { id itemNumber description quantity unitPriceKes taxAmountKes discountAmountKes totalKes } }`,
+    { invoiceId },
+  );
+  return data.getInvoiceLineItems;
+}
+
+export type InvoicePaymentMethod = 'cash' | 'mpesa' | 'bank_transfer' | 'cheque' | 'card' | 'other';
+
+/**
+ * Record money received outside Kastaem (cash, M-Pesa to your own paybill, a bank
+ * transfer, a cheque, a card terminal) against an invoice. Returns the updated invoice.
+ * A reference recorded before is refused by the server.
+ */
+export async function recordInvoicePayment(input: {
+  invoiceId: string;
+  amountKes: string;
+  method: InvoicePaymentMethod;
+  reference?: string;
+  note?: string;
+  /** ISO date-time; now if left out */
+  receivedAt?: string;
+}): Promise<{ id: string; balanceKes: string; status: string }> {
+  const data = await graphql<{ recordInvoicePayment: { id: string; balanceKes: string; status: string } }>(
+    `mutation RecordInvoicePayment($input: RecordInvoicePaymentInput!) { recordInvoicePayment(input: $input) { id balanceKes status } }`,
+    { input },
+  );
+  return data.recordInvoicePayment;
+}
+
+export interface InvoicePayment {
+  id: string;
+  amountKes: string;
+  method: InvoicePaymentMethod | 'wallet';
+  reference?: string | null;
+  note?: string | null;
+  feeKes: string;
+  receivedAt: string;
+  createdAt: string;
+}
+
+/** Every payment on an invoice, newest first, by hand or from a wallet. */
+export async function getInvoicePayments(invoiceId: string): Promise<InvoicePayment[]> {
+  const data = await graphql<{ getInvoicePayments: InvoicePayment[] }>(
+    `query InvoicePayments($invoiceId: String!) { getInvoicePayments(invoiceId: $invoiceId) { id amountKes method reference note feeKes receivedAt createdAt } }`,
+    { invoiceId },
+  );
+  return data.getInvoicePayments;
+}
+
+export interface PaymentTransaction {
+  id: string;
+  transactionReference: string;
+  invoiceId?: string;
+  amountKes: string;
+  netAmountKes: string;
+  paymentMethod: 'mpesa' | 'flutterwave' | 'intasend' | 'wallet' | 'manual';
+  gatewayReference?: string;
+  status: string;
+  isReconciled: boolean;
+  description?: string;
+  customerPhone?: string;
+  initiatedAt: string;
+  completedAt?: string;
+}
+
+/**
+ * Payments received that aren't yet matched to a bank or M-Pesa statement line.
+ */
+export async function getUnreconciledTransactions(limit = 100): Promise<PaymentTransaction[]> {
+  const { ownerType, ownerId } = getCurrentOwnerInfo();
+  const data = await graphql<{ getUnreconciledTransactions: PaymentTransaction[] }>(
+    `query Unreconciled($ownerType: OwnerType!, $ownerId: String!, $limit: Int) {
+      getUnreconciledTransactions(ownerType: $ownerType, ownerId: $ownerId, limit: $limit) {
+        id transactionReference invoiceId amountKes netAmountKes paymentMethod gatewayReference status isReconciled description customerPhone initiatedAt completedAt
+      }
+    }`,
+    { ownerType, ownerId, limit },
+  );
+  return data.getUnreconciledTransactions;
+}
+
+/** Mark one payment as matched to a statement line by hand. */
+export async function reconcilePaymentTransaction(transactionId: string, externalReference: string, notes?: string): Promise<void> {
+  await graphql(
+    `mutation Reconcile($transactionId: String!, $externalReference: String!, $notes: String) { reconcilePaymentTransaction(transactionId: $transactionId, externalReference: $externalReference, notes: $notes) { id } }`,
+    { transactionId, externalReference, notes },
+  );
 }

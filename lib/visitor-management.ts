@@ -52,16 +52,14 @@ export interface VisitorLog {
 
 export interface VisitorJourneyEntry {
   id: string;
+  /** e.g. checked_in, routed, transferred, served, checked_out */
   action: string;
-  fromStatus?: string;
-  toStatus?: string;
-  timestamp: string;
-  performedByStaff?: {
-    id: string;
-    firstName: string;
-    lastName: string;
-  };
-  notes?: string;
+  fromDepartment?: { id: string; name: string } | null;
+  toDepartment?: { id: string; name: string } | null;
+  actionTimestamp: string;
+  performedBy?: { id: string; firstName: string; lastName: string } | null;
+  notes?: string | null;
+  location?: string | null;
 }
 
 export interface VisitorStats {
@@ -329,15 +327,12 @@ export async function getVisitorJourney(visitorLogId: string): Promise<VisitorJo
       visitorJourney(visitorLogId: $visitorLogId) {
         id
         action
-        fromStatus
-        toStatus
-        timestamp
-        performedByStaff {
-          id
-          firstName
-          lastName
-        }
+        fromDepartment { id name }
+        toDepartment { id name }
+        actionTimestamp
+        performedBy { id firstName lastName }
         notes
+        location
       }
     }
   `;

@@ -1,523 +1,413 @@
-'use client';
+'use client'
 
-import { useEffect, useState } from 'react';
-import { useRouter } from 'next/navigation';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useOfflineMutation } from '@/lib/hooks/useOfflineMutation';
-import { ApplicationLayout } from '../../../components/application-layout';
-import { isAuthenticated, loadUserInfo, isAdministrator, getUserRoleDisplayName, type UserInfo } from '@/lib/roles';
-import { createLayoutUserInfo } from '@/lib/layout-utils';
-import {
-  getMyProperties,
-  getParkingSpaces,
-  getPropertyStatistics,
-  createParkingSpace,
-  assignParkingSpace,
-  releaseParkingSpace,
-} from '@/lib/real-estate-api';
-import type {
-  Property,
-  ParkingSpace,
-  CreateParkingSpaceInput,
-  AssignParkingSpaceInput,
-  ParkingSpaceType,
-  ParkingSpaceStatus,
-} from '@/types/real-estate';
-import { Button } from '@/app/components/button';
-import { Input } from '@/app/components/input';
-import { Select } from '@/app/components/select';
-import { Dialog, DialogTitle, DialogBody, DialogActions } from '@/app/components/dialog';
-import { Field, Label } from '@/app/components/fieldset';
-import { Badge } from '@/app/components/badge';
-import { Table, TableHead, TableBody, TableRow, TableHeader, TableCell } from '@/app/components/table';
-import { toast } from 'sonner';
-import { PlusIcon, TruckIcon } from '@heroicons/react/20/solid';
+/**
+ * Parking: a property's spaces, who each belongs to, and which have a car in them now.
+ *
+ * Administrators add spaces and give them to tenants. The gate frees a space when a
+ * visitor's car leaves; a pre-registered visitor's space is marked taken at check-in.
+ *
+ * Fixed here: units and tenants showed as raw ids, a space could be given to any id typed
+ * in, "release" made a tenant's own space look free to everyone (the server now keeps it
+ * theirs), and freeing a space asked for no confirmation.
+ */
+
+import { Suspense, useMemo, useState } from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { MagnifyingGlassIcon, PlusIcon } from '@heroicons/react/16/solid'
+import { TruckIcon } from '@heroicons/react/24/outline'
+import { assignParkingSpace, createParkingSpace, getParkingSpaces, getTenantsByProperty, getUnitsByProperty, releaseParkingSpace } from '@/lib/real-estate-api'
+import { isAdministrator, type UserInfo } from '@/lib/roles'
+import type { ParkingSpace, ParkingSpaceStatus, ParkingSpaceType } from '@/types/real-estate'
+import { Alert, AlertActions, AlertDescription, AlertTitle } from '../../../components/alert'
+import { Badge } from '../../../components/badge'
+import { Button } from '../../../components/button'
+import { Dialog, DialogActions, DialogBody, DialogTitle } from '../../../components/dialog'
+import { Description, Field, Label } from '../../../components/fieldset'
+import { Input, InputGroup } from '../../../components/input'
+import { Select } from '../../../components/select'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../../../components/table'
+import { DesktopPage } from '../../../components/desktop-page'
+import { EmptyState, FullPageSpinner, LoadingRows, Notice, PageHeader, Panel, StatGrid, Tabs } from '../../../components/kastaem-kit'
+import { message } from '../../../payments/payments-ui'
+import { NoProperty, PropertyPicker, useChosenProperty } from '../real-estate-ui'
+
+const canWatch = (u: UserInfo) =>
+    !!u.realEstateBusinessSubcategory && (isAdministrator(u.userRole) || u.department?.toLowerCase() === 'security' || u.staffRole === 'Security' || u.staffRole === 'SecurityManager')
 
 export default function ParkingPage() {
-  const router = useRouter();
-  const queryClient = useQueryClient();
-  const [userInfo, setUserInfo] = useState<UserInfo | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [selectedPropertyId, setSelectedPropertyId] = useState<string>('');
-  const [isCreateDialogOpen, setIsCreateDialogOpen] = useState(false);
-  const [isAssignDialogOpen, setIsAssignDialogOpen] = useState(false);
-  const [selectedSpace, setSelectedSpace] = useState<ParkingSpace | null>(null);
-
-  // Form states
-  const [createFormData, setCreateFormData] = useState<CreateParkingSpaceInput>({
-    propertyId: '',
-    spaceNumber: '',
-    parkingType: 'open',
-    floorLevel: '',
-    section: '',
-  });
-
-  const [assignFormData, setAssignFormData] = useState<AssignParkingSpaceInput>({
-    parkingSpaceId: '',
-    unitId: '',
-    tenantId: '',
-    visitorLogId: '',
-    vehicleRegistration: '',
-  });
-
-  useEffect(() => {
-    if (!isAuthenticated()) {
-      router.push('/login');
-      return;
-    }
-
-    const info = loadUserInfo();
-    if (!info || !info.realEstateBusinessSubcategory) {
-      router.push('/dashboard');
-      return;
-    }
-
-    // Security staff or administrators can access
-    const canAccess = isAdministrator(info.userRole) ||
-                      info.staffRole === 'Security' ||
-                      info.department === 'Security';
-
-    if (!canAccess) {
-      router.push('/dashboard/real-estate/approvals');
-      return;
-    }
-
-    setUserInfo(info);
-    setLoading(false);
-  }, [router]);
-
-  // Fetch properties
-  const { data: properties } = useQuery({
-    queryKey: ['properties'],
-    queryFn: getMyProperties,
-    enabled: !!userInfo,
-  });
-
-  // Fetch parking spaces
-  const { data: parkingSpaces, isLoading: spacesLoading } = useQuery({
-    queryKey: ['parking-spaces', selectedPropertyId],
-    queryFn: () => getParkingSpaces(selectedPropertyId),
-    enabled: !!selectedPropertyId,
-  });
-
-  // Fetch property statistics
-  const { data: stats } = useQuery({
-    queryKey: ['property-stats', selectedPropertyId],
-    queryFn: () => getPropertyStatistics(selectedPropertyId),
-    enabled: !!selectedPropertyId,
-  });
-
-  // Create parking space mutation (offline-aware)
-  const createMutation = useOfflineMutation(
-    createParkingSpace,
-    {
-      module: 'real-estate',
-      operation: 'createParkingSpace',
-      priority: 'high', // High priority - security/access control
-      invalidateKeys: ['parking-spaces', 'property-stats'],
-      successMessage: 'Parking space created successfully',
-      onSuccess: () => {
-        setIsCreateDialogOpen(false);
-        resetCreateForm();
-      },
-    }
-  );
-
-  // Assign parking space mutation (offline-aware)
-  const assignMutation = useOfflineMutation(
-    assignParkingSpace,
-    {
-      module: 'real-estate',
-      operation: 'assignParkingSpace',
-      priority: 'high', // High priority - security/access control
-      invalidateKeys: ['parking-spaces', 'property-stats'],
-      successMessage: 'Parking space assigned successfully',
-      onSuccess: () => {
-        setIsAssignDialogOpen(false);
-        setSelectedSpace(null);
-        resetAssignForm();
-      },
-    }
-  );
-
-  // Release parking space mutation (offline-aware)
-  const releaseMutation = useOfflineMutation(
-    releaseParkingSpace,
-    {
-      module: 'real-estate',
-      operation: 'releaseParkingSpace',
-      priority: 'high', // High priority - security/access control
-      invalidateKeys: ['parking-spaces', 'property-stats'],
-      successMessage: 'Parking space released successfully',
-    }
-  );
-
-  const resetCreateForm = () => {
-    setCreateFormData({
-      propertyId: selectedPropertyId,
-      spaceNumber: '',
-      parkingType: 'open',
-      floorLevel: '',
-      section: '',
-    });
-  };
-
-  const resetAssignForm = () => {
-    setAssignFormData({
-      parkingSpaceId: '',
-      unitId: '',
-      tenantId: '',
-      visitorLogId: '',
-      vehicleRegistration: '',
-    });
-  };
-
-  const handleCreateSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!selectedPropertyId) {
-      toast.error('Please select a property first');
-      return;
-    }
-    createMutation.mutate({ ...createFormData, propertyId: selectedPropertyId });
-  };
-
-  const handleAssignSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!selectedSpace) return;
-    assignMutation.mutate({
-      ...assignFormData,
-      parkingSpaceId: selectedSpace.id,
-    });
-  };
-
-  const getTypeBadge = (type: ParkingSpaceType) => {
-    const badges = {
-      covered: { color: 'blue' as const, label: 'Covered' },
-      open: { color: 'green' as const, label: 'Open' },
-      reserved: { color: 'purple' as const, label: 'Reserved' },
-      visitor: { color: 'cyan' as const, label: 'Visitor' },
-      disabled: { color: 'amber' as const, label: 'Disabled' },
-      vip: { color: 'red' as const, label: 'VIP' },
-      motorcycle: { color: 'pink' as const, label: 'Motorcycle' },
-      loading_bay: { color: 'zinc' as const, label: 'Loading Bay' },
-    };
-    const badge = badges[type];
-    return <Badge color={badge.color}>{badge.label}</Badge>;
-  };
-
-  const getStatusBadge = (status: ParkingSpaceStatus) => {
-    const badges = {
-      available: { color: 'lime' as const, label: 'Available' },
-      occupied: { color: 'red' as const, label: 'Occupied' },
-      reserved: { color: 'amber' as const, label: 'Reserved' },
-      under_maintenance: { color: 'zinc' as const, label: 'Maintenance' },
-    };
-    const badge = badges[status];
-    return <Badge color={badge.color}>{badge.label}</Badge>;
-  };
-
-  if (loading || !userInfo) {
     return (
-      <div className="flex items-center justify-center min-h-screen">
-        <div className="text-center">
-          <div className="text-lg text-gray-600">Loading...</div>
-        </div>
-      </div>
-    );
-  }
-
-  const selectedProperty = properties?.find((p) => p.id === selectedPropertyId);
-  const isAdmin = isAdministrator(userInfo.userRole);
-
-  return (
-    <ApplicationLayout
-      userInfo={createLayoutUserInfo(userInfo)}
-      onLogout={() => {
-        localStorage.clear();
-        router.push('/login');
-      }}
-      roleDisplayName={getUserRoleDisplayName(userInfo.userRole)}
-      isAdmin={isAdmin}
-    >
-      <div className="p-6">
-        <div className="mb-6 flex justify-between items-start">
-          <div>
-            <h1 className="text-2xl font-bold text-gray-900">Parking Management</h1>
-            <p className="mt-1 text-sm text-gray-500">Manage parking spaces and assignments</p>
-          </div>
-          {selectedPropertyId && isAdmin && (
-            <Button onClick={() => setIsCreateDialogOpen(true)}>
-              <PlusIcon className="w-4 h-4 mr-2" />
-              Add Parking Space
-            </Button>
-          )}
-        </div>
-
-        {/* Property Selector */}
-        <div className="mb-6">
-          <div className="flex items-center gap-4">
-            <Select
-              value={selectedPropertyId}
-              onChange={(e) => setSelectedPropertyId(e.target.value)}
-              className="w-96"
-            >
-              <option value="">Select a property...</option>
-              {properties?.map((property) => (
-                <option key={property.id} value={property.id}>
-                  {property.propertyName} ({property.propertyCode}) - {property.city}
-                </option>
-              ))}
-            </Select>
-
-            {selectedProperty && (
-              <Badge color="blue">{selectedProperty.propertyType.replace(/_/g, ' ')}</Badge>
+        <DesktopPage allow={canWatch}>
+            {(user) => (
+                <Suspense>
+                    <Parking admin={isAdministrator(user.userRole)} />
+                </Suspense>
             )}
-          </div>
+        </DesktopPage>
+    )
+}
 
-          {/* Parking Statistics */}
-          {stats && selectedPropertyId && (
-            <div className="mt-4 grid grid-cols-3 gap-4">
-              <div className="bg-white border border-gray-200 rounded-lg p-4">
-                <div className="text-sm text-gray-600">Total Spaces</div>
-                <div className="text-2xl font-bold text-gray-900">{stats.totalParkingSpaces || 0}</div>
-              </div>
-              <div className="bg-white border border-lime-200 rounded-lg p-4">
-                <div className="text-sm text-gray-600">Available</div>
-                <div className="text-2xl font-bold text-lime-600">{stats.availableParking || 0}</div>
-              </div>
-              <div className="bg-white border border-red-200 rounded-lg p-4">
-                <div className="text-sm text-gray-600">Occupied</div>
-                <div className="text-2xl font-bold text-red-600">
-                  {(stats.totalParkingSpaces || 0) - (stats.availableParking || 0)}
+const TYPES: { value: ParkingSpaceType; label: string }[] = [
+    { value: 'open', label: 'Open' },
+    { value: 'covered', label: 'Covered' },
+    { value: 'visitor', label: 'Visitor' },
+    { value: 'reserved', label: 'Reserved' },
+    { value: 'disabled', label: 'Accessible' },
+    { value: 'vip', label: 'VIP' },
+    { value: 'motorcycle', label: 'Motorcycle' },
+    { value: 'loading_bay', label: 'Loading bay' },
+]
+const typeLabel = (t: string) => TYPES.find((x) => x.value === t)?.label ?? t
+
+const STATUS: Record<ParkingSpaceStatus, { label: string; color: 'lime' | 'red' | 'blue' | 'zinc' }> = {
+    available: { label: 'Free', color: 'lime' },
+    occupied: { label: 'Car parked', color: 'red' },
+    reserved: { label: 'Tenant’s', color: 'blue' },
+    under_maintenance: { label: 'Closed', color: 'zinc' },
+}
+
+type View = 'all' | 'free' | 'occupied' | 'tenants' | 'visitor'
+
+function Parking({ admin }: { admin: boolean }) {
+    const { properties, list, chosen, choose } = useChosenProperty()
+    const id = chosen?.id ?? ''
+    const [view, setView] = useState<View>('all')
+    const [search, setSearch] = useState('')
+    const [adding, setAdding] = useState(false)
+    const [assigning, setAssigning] = useState<ParkingSpace | null>(null)
+    const [freeing, setFreeing] = useState<ParkingSpace | null>(null)
+
+    const spaces = useQuery({ queryKey: ['parking', id], queryFn: () => getParkingSpaces(id), enabled: !!id, refetchInterval: 30_000 })
+    const units = useQuery({ queryKey: ['units', id], queryFn: () => getUnitsByProperty(id), enabled: !!id })
+    const tenants = useQuery({ queryKey: ['tenants', id], queryFn: () => getTenantsByProperty(id), enabled: !!id })
+    const unitNumber = useMemo(() => new Map((units.data ?? []).map((u) => [u.id, u.unitNumber])), [units.data])
+    const tenantName = useMemo(() => new Map((tenants.data ?? []).map((t) => [t.id, `${t.firstName} ${t.lastName}`])), [tenants.data])
+
+    if (properties.isLoading) return <FullPageSpinner />
+    if (!list.length) {
+        return admin ? <NoProperty /> : <EmptyState icon={TruckIcon} title="No properties yet" text="Parking appears here once the business has a property." />
+    }
+
+    const all = spaces.data ?? []
+    const owned = (s: ParkingSpace) => !!(s.unitId || s.tenantId)
+    const owner = (s: ParkingSpace) =>
+        [s.unitId && `Unit ${unitNumber.get(s.unitId) ?? '…'}`, s.tenantId && tenantName.get(s.tenantId)].filter(Boolean).join(' · ')
+    const match: Record<View, (s: ParkingSpace) => boolean> = {
+        all: () => true,
+        free: (s) => s.parkingStatus === 'available',
+        occupied: (s) => s.parkingStatus === 'occupied',
+        tenants: owned,
+        visitor: (s) => s.parkingType === 'visitor',
+    }
+    const q = search.trim().toLowerCase()
+    const shown = all
+        .filter(match[view])
+        .filter((s) => !q || `${s.spaceNumber} ${s.section ?? ''} ${s.floorLevel ?? ''} ${s.currentVehicleRegistration ?? ''} ${owner(s)}`.toLowerCase().includes(q))
+        .sort((a, b) => a.spaceNumber.localeCompare(b.spaceNumber, undefined, { numeric: true }))
+    const count = (v: View) => all.filter(match[v]).length
+
+    return (
+        <div className="space-y-6">
+            <PageHeader
+                eyebrow={chosen && list.length > 1 ? chosen.propertyName : 'Property'}
+                title="Parking"
+                description="Every space, who it belongs to, and which have a car in them now."
+                actions={
+                    <>
+                        <PropertyPicker list={list} chosen={chosen} choose={choose} />
+                        {admin && (
+                            <Button className="btn-primary" onClick={() => setAdding(true)}>
+                                <PlusIcon data-slot="icon" className="size-4" />
+                                Add space
+                            </Button>
+                        )}
+                    </>
+                }
+            />
+
+            {spaces.error && <Notice tone="error">{message(spaces.error, 'Couldn’t load the parking spaces.')}</Notice>}
+
+            <StatGrid
+                loading={spaces.isLoading}
+                items={[
+                    { label: 'Spaces', value: all.length, onClick: () => setView('all') },
+                    { label: 'Free now', value: count('free'), tone: 'success', onClick: () => setView('free') },
+                    { label: 'Cars parked', value: count('occupied'), onClick: () => setView('occupied') },
+                    { label: 'Given to tenants', value: count('tenants'), onClick: () => setView('tenants') },
+                ]}
+            />
+
+            <Panel>
+                <div className="flex flex-wrap items-end justify-between gap-4">
+                    <Tabs<View>
+                        value={view}
+                        onChange={setView}
+                        tabs={[
+                            { id: 'all', label: 'All', count: all.length },
+                            { id: 'free', label: 'Free', count: count('free') },
+                            { id: 'occupied', label: 'Car parked', count: count('occupied') },
+                            { id: 'tenants', label: 'Tenants’', count: count('tenants') },
+                            { id: 'visitor', label: 'Visitor spaces', count: count('visitor') },
+                        ]}
+                    />
+                    <InputGroup className="sm:w-64">
+                        <MagnifyingGlassIcon data-slot="icon" className="size-4" />
+                        <Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Space, plate or unit" aria-label="Search" />
+                    </InputGroup>
                 </div>
-              </div>
-            </div>
-          )}
-        </div>
 
-        {/* Parking Spaces List */}
-        {selectedPropertyId && (
-          <>
-            {spacesLoading ? (
-              <div className="text-center py-12">
-                <div className="text-gray-500">Loading parking spaces...</div>
-              </div>
-            ) : !parkingSpaces || parkingSpaces.length === 0 ? (
-              <div className="text-center py-12 bg-white rounded-lg border border-gray-200">
-                <TruckIcon className="w-12 h-12 text-gray-400 mx-auto mb-3" />
-                <h3 className="text-lg font-medium text-gray-900 mb-2">No parking spaces yet</h3>
-                <p className="text-gray-500 mb-4">Add parking spaces to this property</p>
-                {isAdmin && (
-                  <Button onClick={() => setIsCreateDialogOpen(true)}>
-                    <PlusIcon className="w-4 h-4 mr-2" />
-                    Add First Space
-                  </Button>
-                )}
-              </div>
-            ) : (
-              <div className="bg-white rounded-lg border border-gray-200">
-                <Table>
-                  <TableHead>
-                    <TableRow>
-                      <TableHeader>Space Number</TableHeader>
-                      <TableHeader>Type</TableHeader>
-                      <TableHeader>Status</TableHeader>
-                      <TableHeader>Location</TableHeader>
-                      <TableHeader>Assignment</TableHeader>
-                      <TableHeader>Vehicle</TableHeader>
-                      <TableHeader>Actions</TableHeader>
-                    </TableRow>
-                  </TableHead>
-                  <TableBody>
-                    {parkingSpaces.map((space) => (
-                      <TableRow key={space.id}>
-                        <TableCell>
-                          <div className="font-medium text-gray-900">{space.spaceNumber}</div>
-                        </TableCell>
-                        <TableCell>{getTypeBadge(space.parkingType)}</TableCell>
-                        <TableCell>{getStatusBadge(space.parkingStatus)}</TableCell>
-                        <TableCell>
-                          <div className="text-sm text-gray-600">
-                            {space.floorLevel && <div>Floor: {space.floorLevel}</div>}
-                            {space.section && <div>Section: {space.section}</div>}
-                            {!space.floorLevel && !space.section && <span>-</span>}
-                          </div>
-                        </TableCell>
-                        <TableCell>
-                          {space.unitId ? (
-                            <div className="text-sm">
-                              <Badge color="blue">Unit: {space.unitId}</Badge>
-                            </div>
-                          ) : space.tenantId ? (
-                            <div className="text-sm">
-                              <Badge color="green">Tenant: {space.tenantId}</Badge>
-                            </div>
-                          ) : space.currentVisitorLogId ? (
-                            <div className="text-sm">
-                              <Badge color="purple">Visitor</Badge>
-                            </div>
-                          ) : (
-                            <span className="text-gray-400 text-sm">Unassigned</span>
-                          )}
-                        </TableCell>
-                        <TableCell>
-                          {space.currentVehicleRegistration ? (
-                            <code className="text-sm bg-gray-100 px-2 py-1 rounded">
-                              {space.currentVehicleRegistration}
-                            </code>
-                          ) : (
-                            <span className="text-gray-400 text-sm">-</span>
-                          )}
-                        </TableCell>
-                        <TableCell>
-                          <div className="flex items-center gap-2">
-                            {space.parkingStatus === 'available' ? (
-                              <Button
-                                outline
-                                onClick={() => {
-                                  setSelectedSpace(space);
-                                  setIsAssignDialogOpen(true);
-                                }}
-                              >
-                                Assign
-                              </Button>
-                            ) : (
-                              <Button
-                                outline
-                                onClick={() => releaseMutation.mutate(space.id)}
-                                disabled={releaseMutation.isPending}
-                              >
-                                Release
-                              </Button>
-                            )}
-                          </div>
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              </div>
+                <div className="mt-4">
+                    {spaces.isLoading ? (
+                        <LoadingRows />
+                    ) : !shown.length ? (
+                        !spaces.error && (
+                            <EmptyState
+                                icon={TruckIcon}
+                                title={all.length ? 'Nothing here' : 'No parking spaces yet'}
+                                text={q ? 'No space matches that search.' : all.length ? 'No spaces in this view.' : admin ? 'Add the property’s spaces to track them.' : 'An administrator adds the spaces.'}
+                                action={
+                                    !all.length && admin ? (
+                                        <Button className="btn-primary" onClick={() => setAdding(true)}>
+                                            <PlusIcon data-slot="icon" className="size-4" />
+                                            Add space
+                                        </Button>
+                                    ) : undefined
+                                }
+                            />
+                        )
+                    ) : (
+                        <Table bleed className="[--gutter:--spacing(6)]">
+                            <TableHead>
+                                <TableRow>
+                                    <TableHeader>Space</TableHeader>
+                                    <TableHeader>Kind</TableHeader>
+                                    <TableHeader>Belongs to</TableHeader>
+                                    <TableHeader>Car</TableHeader>
+                                    <TableHeader>Status</TableHeader>
+                                    <TableHeader>
+                                        <span className="sr-only">Actions</span>
+                                    </TableHeader>
+                                </TableRow>
+                            </TableHead>
+                            <TableBody>
+                                {shown.map((s) => (
+                                    <TableRow key={s.id}>
+                                        <TableCell>
+                                            <p className="font-medium text-ink">{s.spaceNumber}</p>
+                                            <p className="text-xs text-ink-faint">{[s.floorLevel && `Level ${s.floorLevel}`, s.section].filter(Boolean).join(' · ')}</p>
+                                        </TableCell>
+                                        <TableCell className="text-ink-muted">{typeLabel(s.parkingType)}</TableCell>
+                                        <TableCell className="text-ink">{owned(s) ? owner(s) : <span className="text-ink-faint">Shared</span>}</TableCell>
+                                        <TableCell className="font-mono text-sm text-ink">{s.currentVehicleRegistration ?? (s.currentVisitorLogId ? 'Visitor' : '')}</TableCell>
+                                        <TableCell>
+                                            <Badge color={STATUS[s.parkingStatus]?.color ?? 'zinc'}>{STATUS[s.parkingStatus]?.label ?? s.parkingStatus}</Badge>
+                                        </TableCell>
+                                        <TableCell className="text-right whitespace-nowrap">
+                                            {s.parkingStatus === 'occupied' && (
+                                                <Button plain onClick={() => setFreeing(s)}>
+                                                    Car left
+                                                </Button>
+                                            )}
+                                            {admin && (
+                                                <Button plain onClick={() => setAssigning(s)}>
+                                                    {owned(s) ? 'Change' : 'Give to tenant'}
+                                                </Button>
+                                            )}
+                                        </TableCell>
+                                    </TableRow>
+                                ))}
+                            </TableBody>
+                        </Table>
+                    )}
+                </div>
+            </Panel>
+
+            {adding && <AddSpaceDialog propertyId={id} existing={all} onClose={() => setAdding(false)} />}
+            {assigning && (
+                <AssignDialog
+                    space={assigning}
+                    tenants={(tenants.data ?? []).filter((t) => t.tenantStatus === 'active')}
+                    unitNumber={unitNumber}
+                    onClose={() => setAssigning(null)}
+                />
             )}
-          </>
-        )}
+            {freeing && <FreeAlert space={freeing} owned={owned(freeing)} onClose={() => setFreeing(null)} />}
+        </div>
+    )
+}
 
-        {!selectedPropertyId && (
-          <div className="text-center py-12 bg-white rounded-lg border border-gray-200">
-            <TruckIcon className="w-12 h-12 text-gray-400 mx-auto mb-3" />
-            <h3 className="text-lg font-medium text-gray-900 mb-2">Select a property</h3>
-            <p className="text-gray-500">Choose a property to view and manage parking spaces</p>
-          </div>
-        )}
+// ---------- Add a space ----------
 
-        {/* Create Parking Space Dialog */}
-        <Dialog open={isCreateDialogOpen} onClose={() => setIsCreateDialogOpen(false)}>
-          <DialogTitle>Add Parking Space</DialogTitle>
-          <DialogBody>
-            <form onSubmit={handleCreateSubmit} className="space-y-4">
-              <Field>
-                <Label>Space Number *</Label>
-                <Input
-                  value={createFormData.spaceNumber}
-                  onChange={(e) => setCreateFormData({ ...createFormData, spaceNumber: e.target.value })}
-                  required
-                  placeholder="e.g., P-001, A12, G-Level-5"
-                />
-              </Field>
+function AddSpaceDialog({ propertyId, existing, onClose }: { propertyId: string; existing: ParkingSpace[]; onClose: () => void }) {
+    const qc = useQueryClient()
+    const [number, setNumber] = useState('')
+    const [type, setType] = useState<ParkingSpaceType>('open')
+    const [level, setLevel] = useState('')
+    const [section, setSection] = useState('')
+    const [another, setAnother] = useState(false)
 
-              <Field>
-                <Label>Parking Type *</Label>
-                <Select
-                  value={createFormData.parkingType}
-                  onChange={(e) =>
-                    setCreateFormData({ ...createFormData, parkingType: e.target.value as ParkingSpaceType })
-                  }
-                  required
-                >
-                  <option value="open">Open</option>
-                  <option value="covered">Covered</option>
-                  <option value="reserved">Reserved</option>
-                  <option value="visitor">Visitor</option>
-                  <option value="disabled">Disabled</option>
-                  <option value="vip">VIP</option>
-                  <option value="motorcycle">Motorcycle</option>
-                  <option value="loading_bay">Loading Bay</option>
-                </Select>
-              </Field>
+    const add = useMutation({
+        mutationFn: async () => {
+            const n = number.trim().toUpperCase()
+            if (!n) throw new Error('Give the space a number.')
+            if (existing.some((s) => s.spaceNumber.toUpperCase() === n)) throw new Error(`There is already a space ${n}.`)
+            const r = await createParkingSpace({ propertyId, spaceNumber: n, parkingType: type, floorLevel: level.trim() || undefined, section: section.trim() || undefined })
+            if (!r.success) throw new Error(r.message)
+            return n
+        },
+        onSuccess: (n) => {
+            qc.invalidateQueries({ queryKey: ['parking', propertyId] })
+            if (another) {
+                // Ready for the next one: P12 → P13
+                setNumber(n.replace(/(\d+)$/, (d) => String(Number(d) + 1).padStart(d.length, '0')))
+            } else onClose()
+        },
+    })
 
-              <div className="grid grid-cols-2 gap-4">
-                <Field>
-                  <Label>Floor Level</Label>
-                  <Input
-                    value={createFormData.floorLevel || ''}
-                    onChange={(e) => setCreateFormData({ ...createFormData, floorLevel: e.target.value })}
-                    placeholder="e.g., G, B1, Floor 2"
-                  />
-                </Field>
-
-                <Field>
-                  <Label>Section</Label>
-                  <Input
-                    value={createFormData.section || ''}
-                    onChange={(e) => setCreateFormData({ ...createFormData, section: e.target.value })}
-                    placeholder="e.g., North Wing, Block A"
-                  />
-                </Field>
-              </div>
-            </form>
-          </DialogBody>
-          <DialogActions>
-            <Button plain onClick={() => setIsCreateDialogOpen(false)}>
-              Cancel
-            </Button>
-            <Button onClick={handleCreateSubmit} disabled={createMutation.isPending}>
-              {createMutation.isPending ? 'Creating...' : 'Create Space'}
-            </Button>
-          </DialogActions>
+    return (
+        <Dialog open onClose={onClose}>
+            <DialogTitle>Add a parking space</DialogTitle>
+            <DialogBody className="space-y-4">
+                {add.error && <Notice tone="error">{message(add.error, 'Couldn’t add the space.')}</Notice>}
+                {add.isSuccess && another && <Notice tone="success">Space {add.data} added.</Notice>}
+                <div className="grid gap-4 sm:grid-cols-2">
+                    <Field>
+                        <Label>Space number</Label>
+                        <Input value={number} onChange={(e) => setNumber(e.target.value)} placeholder="P12" autoFocus />
+                    </Field>
+                    <Field>
+                        <Label>Kind</Label>
+                        <Select value={type} onChange={(e) => setType(e.target.value as ParkingSpaceType)}>
+                            {TYPES.map((t) => (
+                                <option key={t.value} value={t.value}>
+                                    {t.label}
+                                </option>
+                            ))}
+                        </Select>
+                    </Field>
+                    <Field>
+                        <Label>Level</Label>
+                        <Input value={level} onChange={(e) => setLevel(e.target.value)} placeholder="Basement 1" />
+                    </Field>
+                    <Field>
+                        <Label>Section</Label>
+                        <Input value={section} onChange={(e) => setSection(e.target.value)} placeholder="Block A" />
+                    </Field>
+                </div>
+                {type === 'visitor' && <Description>Visitor spaces are for guests; the gate fills them as visitors check in.</Description>}
+                <label className="flex items-center gap-2 text-sm text-ink-muted">
+                    <input type="checkbox" checked={another} onChange={(e) => setAnother(e.target.checked)} />
+                    Add another after this one
+                </label>
+            </DialogBody>
+            <DialogActions>
+                <Button plain onClick={onClose}>
+                    {another && add.isSuccess ? 'Done' : 'Cancel'}
+                </Button>
+                <Button className="btn-primary" onClick={() => add.mutate()} disabled={add.isPending}>
+                    {add.isPending ? 'Adding…' : 'Add space'}
+                </Button>
+            </DialogActions>
         </Dialog>
+    )
+}
 
-        {/* Assign Parking Space Dialog */}
-        <Dialog open={isAssignDialogOpen} onClose={() => setIsAssignDialogOpen(false)}>
-          <DialogTitle>Assign Parking Space</DialogTitle>
-          <DialogBody>
-            <p className="text-sm text-gray-600 mb-4">
-              Assign parking space <strong>{selectedSpace?.spaceNumber}</strong>
-            </p>
-            <form onSubmit={handleAssignSubmit} className="space-y-4">
-              <Field>
-                <Label>Assignment Type *</Label>
-                <Select required>
-                  <option value="">Select assignment type...</option>
-                  <option value="unit">Unit (Permanent)</option>
-                  <option value="tenant">Tenant (Temporary)</option>
-                  <option value="visitor">Visitor</option>
-                </Select>
-              </Field>
+// ---------- Give a space to a tenant ----------
 
-              <Field>
-                <Label>Vehicle Registration *</Label>
-                <Input
-                  value={assignFormData.vehicleRegistration || ''}
-                  onChange={(e) => setAssignFormData({ ...assignFormData, vehicleRegistration: e.target.value })}
-                  required
-                  placeholder="e.g., KAA 123B"
-                />
-              </Field>
+function AssignDialog({
+    space,
+    tenants,
+    unitNumber,
+    onClose,
+}: {
+    space: ParkingSpace
+    tenants: { id: string; firstName: string; lastName: string; unitId?: string | null }[]
+    unitNumber: Map<string, string>
+    onClose: () => void
+}) {
+    const qc = useQueryClient()
+    const [tenantId, setTenantId] = useState(space.tenantId ?? '')
+    const sorted = [...tenants].sort((a, b) => (unitNumber.get(a.unitId ?? '') ?? '').localeCompare(unitNumber.get(b.unitId ?? '') ?? '', undefined, { numeric: true }))
 
-              <p className="text-xs text-gray-500">
-                Note: For unit/tenant assignments, you'll need to provide the unit ID or tenant ID. This is a simplified version.
-              </p>
-            </form>
-          </DialogBody>
-          <DialogActions>
-            <Button plain onClick={() => setIsAssignDialogOpen(false)}>
-              Cancel
-            </Button>
-            <Button onClick={handleAssignSubmit} disabled={assignMutation.isPending}>
-              {assignMutation.isPending ? 'Assigning...' : 'Assign Space'}
-            </Button>
-          </DialogActions>
+    const save = useMutation({
+        mutationFn: async (to: string) => {
+            const t = tenants.find((x) => x.id === to)
+            const r = await assignParkingSpace({ parkingSpaceId: space.id, tenantId: to || undefined, unitId: t?.unitId ?? undefined })
+            if (!r.success) throw new Error(r.message)
+        },
+        onSuccess: () => {
+            qc.invalidateQueries({ queryKey: ['parking', space.propertyId] })
+            onClose()
+        },
+    })
+    const owned = !!(space.unitId || space.tenantId)
+
+    return (
+        <Dialog open onClose={onClose}>
+            <DialogTitle>Space {space.spaceNumber}</DialogTitle>
+            <DialogBody className="space-y-4">
+                {save.error && <Notice tone="error">{message(save.error, 'Couldn’t save.')}</Notice>}
+                <Field>
+                    <Label>Tenant</Label>
+                    <Select value={tenantId} onChange={(e) => setTenantId(e.target.value)}>
+                        <option value="">Nobody (shared space)</option>
+                        {sorted.map((t) => (
+                            <option key={t.id} value={t.id}>
+                                {t.unitId ? `Unit ${unitNumber.get(t.unitId) ?? '…'} · ` : ''}
+                                {t.firstName} {t.lastName}
+                            </option>
+                        ))}
+                    </Select>
+                    <Description>Only current tenants are listed. The space stays theirs until you change it here.</Description>
+                </Field>
+            </DialogBody>
+            <DialogActions>
+                <Button plain onClick={onClose}>
+                    Cancel
+                </Button>
+                {owned && (
+                    <Button outline onClick={() => save.mutate('')} disabled={save.isPending}>
+                        Make shared
+                    </Button>
+                )}
+                <Button className="btn-primary" onClick={() => save.mutate(tenantId)} disabled={save.isPending || !tenantId || tenantId === space.tenantId}>
+                    {save.isPending ? 'Saving…' : 'Give to tenant'}
+                </Button>
+            </DialogActions>
         </Dialog>
-      </div>
-    </ApplicationLayout>
-  );
+    )
+}
+
+// ---------- A car left ----------
+
+function FreeAlert({ space, owned, onClose }: { space: ParkingSpace; owned: boolean; onClose: () => void }) {
+    const qc = useQueryClient()
+    const free = useMutation({
+        mutationFn: async () => {
+            const r = await releaseParkingSpace(space.id)
+            if (!r.success) throw new Error(r.message)
+        },
+        onSuccess: () => {
+            qc.invalidateQueries({ queryKey: ['parking', space.propertyId] })
+            onClose()
+        },
+    })
+    return (
+        <Alert open onClose={onClose}>
+            <AlertTitle>
+                Has {space.currentVehicleRegistration ?? 'the car'} left space {space.spaceNumber}?
+            </AlertTitle>
+            <AlertDescription>
+                {owned ? 'The space goes back to its tenant.' : 'The space shows as free for the next car.'}
+                {free.error && <span className="mt-2 block text-danger">{message(free.error, 'Couldn’t free the space.')}</span>}
+            </AlertDescription>
+            <AlertActions>
+                <Button plain onClick={onClose}>
+                    Not yet
+                </Button>
+                <Button className="btn-primary" onClick={() => free.mutate()} disabled={free.isPending}>
+                    Car left
+                </Button>
+            </AlertActions>
+        </Alert>
+    )
 }

@@ -28,7 +28,7 @@ import {
   type SecurityGate,
   type OrganizationLocation,
 } from '@/lib/security-department-api'
-import type { GateLocation } from '@/lib/security-api'
+import type { GateLocation } from '@/lib/security-department-api'
 import { Alert, AlertActions, AlertDescription, AlertTitle } from '../components/alert'
 import { Badge } from '../components/badge'
 import { Button } from '../components/button'

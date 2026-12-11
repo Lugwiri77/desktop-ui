@@ -1,408 +1,243 @@
-'use client';
+'use client'
 
-import { useState, useEffect } from 'react';
-import { useRouter } from 'next/navigation';
-import { ApplicationLayout } from '@/app/components/application-layout';
-import { createLayoutUserInfo } from '@/lib/layout-utils';
-import { Heading } from '@/app/components/heading';
-import { Text } from '@/app/components/text';
-import { Button } from '@/app/components/button';
-import { Badge } from '@/app/components/badge';
-import { Link } from '@/app/components/link';
-import { isAuthenticated, logout } from '@/lib/api';
-import { loadUserInfo, isEducationInstitution, isPrimaryOrSecondarySchool, type UserInfo } from '@/lib/roles';
-import { formatCurrency } from '@/lib/formatting-utils';
-import { graphql } from '@/lib/graphql';
-import {
-  AcademicCapIcon,
-  DocumentTextIcon,
-  UserGroupIcon,
-  CurrencyDollarIcon,
-  ChartBarIcon,
-  PlusIcon,
-} from '@heroicons/react/20/solid';
+/**
+ * School fees: what has been collected for a term, and the fees charged in it.
+ *
+ * Opens on the term running today (it used to be fixed on Term 1, so from May onwards the
+ * figures were for a term already over). The overdue figure is the server's own; it used
+ * to be hard-coded to 0.
+ *
+ * Staff of the institution can look; only administrators can add fees, retire them or
+ * invoice a class, because the server only accepts those from administrators.
+ */
+
+import { useState } from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { DocumentTextIcon, PlusIcon, TrashIcon } from '@heroicons/react/16/solid'
+import { AcademicCapIcon } from '@heroicons/react/24/outline'
+import { graphql } from '@/lib/graphql'
+import { deleteFeeStructure } from '@/lib/education-api'
+import { formatCurrency } from '@/lib/formatting-utils'
+import { isAdministrator, isEducationInstitution, type UserInfo } from '@/lib/roles'
+import { Alert, AlertActions, AlertDescription, AlertTitle } from '../components/alert'
+import { Badge } from '../components/badge'
+import { Button } from '../components/button'
+import { Select } from '../components/select'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../components/table'
+import { DesktopPage } from '../components/desktop-page'
+import { EmptyState, LoadingRows, Notice, PageHeader, Panel, StatGrid } from '../components/kastaem-kit'
+import { academicYearOptions, currentPeriod, feeTypeLabel, schoolTypeLabel, termLabel, termsFor } from './terms'
 
 interface FeeStatistics {
-  totalCollected: number;
-  totalPending: number;
-  totalOverdue: number;
-  studentsWithArrears: number;
-  currency: string;
+    totalExpectedKes: number
+    totalCollectedKes: number
+    totalPendingKes: number
+    totalOverdueKes: number
+    studentsWithArrears: number
+    studentsFullyPaid: number
 }
 
 interface FeeStructure {
-  id: string;
-  name: string;
-  amount: number;
-  currency: string;
-  gradeLevel: string;
-  term: string;
-  isActive: boolean;
+    id: string
+    feeName: string
+    feeType: string
+    amountKes: number
+    gradeLevel: string | null
+    isMandatory: boolean
+    isActive: boolean
 }
+
+const STATISTICS = `
+  query FeeStatistics($institutionId: String!, $academicYear: String!, $term: AcademicTermEnum!) {
+    getFeeStatistics(institutionId: $institutionId, academicYear: $academicYear, term: $term) {
+      totalExpectedKes totalCollectedKes totalPendingKes totalOverdueKes studentsWithArrears studentsFullyPaid
+    }
+  }`
+
+const STRUCTURES = `
+  query FeeStructures($institutionId: String!, $academicYear: String, $term: AcademicTermEnum) {
+    getFeeStructures(institutionId: $institutionId, academicYear: $academicYear, term: $term) {
+      id feeName feeType amountKes gradeLevel isMandatory isActive
+    }
+  }`
+
+const message = (e: unknown, fallback: string) => (e instanceof Error && e.message) || fallback
 
 export default function SchoolFeesPage() {
-  const router = useRouter();
-  const [userInfo, setUserInfo] = useState<UserInfo | null>(null);
-  const [statistics, setStatistics] = useState<FeeStatistics | null>(null);
-  const [feeStructures, setFeeStructures] = useState<FeeStructure[]>([]);
-  const [loading, setLoading] = useState(true);
+    return (
+        <DesktopPage allow={(u) => isEducationInstitution(u.accountType, u.organizationType)}>
+            {(user) => <SchoolFees user={user} />}
+        </DesktopPage>
+    )
+}
 
-  useEffect(() => {
-    if (!isAuthenticated()) {
-      router.push('/login');
-      return;
-    }
+function SchoolFees({ user }: { user: UserInfo }) {
+    const qc = useQueryClient()
+    const institutionId = user.organizationId ?? ''
+    const admin = isAdministrator(user.userRole)
+    const [period, setPeriod] = useState(() => currentPeriod(user))
+    const [retiring, setRetiring] = useState<FeeStructure | null>(null)
+    const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null)
 
-    const info = loadUserInfo();
-    if (!info) {
-      router.push('/login');
-      return;
-    }
+    const vars = { institutionId, ...period }
 
-    // Check if user's organization is an educational institution
-    if (!isEducationInstitution(info.accountType, info.organizationType)) {
-      router.push('/payments');
-      return;
-    }
+    const stats = useQuery({
+        queryKey: ['fee-statistics', vars],
+        queryFn: () => graphql<{ getFeeStatistics: FeeStatistics }>(STATISTICS, vars).then((d) => d.getFeeStatistics),
+        enabled: !!institutionId,
+    })
 
-    setUserInfo(info);
-    // Guarded: organizationId is optional on UserInfo, and there are no school fees
-    // to load without an organisation.
-    if (info.organizationId) {
-      loadSchoolFeeData(info.organizationId);
-    }
-  }, [router]);
+    const structures = useQuery({
+        queryKey: ['fee-structures', vars],
+        queryFn: () => graphql<{ getFeeStructures: FeeStructure[] }>(STRUCTURES, vars).then((d) => d.getFeeStructures),
+        enabled: !!institutionId,
+    })
 
-  const loadSchoolFeeData = async (institutionId: string) => {
-    setLoading(true);
-    try {
-      if (!institutionId) {
-        console.error('No institution ID found');
-        return;
-      }
+    const retire = useMutation({
+        mutationFn: (id: string) => deleteFeeStructure(id),
+        onSuccess: () => {
+            qc.invalidateQueries({ queryKey: ['fee-structures'] })
+            setNotice({ ok: true, text: 'Fee retired. Students already charged it keep their invoices.' })
+        },
+        onError: (e) => setNotice({ ok: false, text: message(e, 'Couldn’t retire that fee.') }),
+        onSettled: () => setRetiring(null),
+    })
 
-      // Get current academic year and term
-      const currentYear = new Date().getFullYear();
-      const academicYear = `${currentYear}/${currentYear + 1}`;
-      const term = 'TERM_1'; // TODO: Make this dynamic based on current date
+    const s = stats.data
+    const fees = structures.data ?? []
 
-      // Fetch real data from backend using graphql helper
-      const [statsData, structuresData] = await Promise.all([
-        graphql<{ getFeeStatistics: any }>(`
-          query GetFeeStatistics($institutionId: String!, $academicYear: String!, $term: AcademicTermEnum!) {
-            getFeeStatistics(institutionId: $institutionId, academicYear: $academicYear, term: $term) {
-              totalCollectedKes
-              totalPendingKes
-              studentsWithArrears
-            }
-          }
-        `, {
-          institutionId: institutionId,
-          academicYear,
-          term,
-        }),
-
-        graphql<{ getFeeStructures: any[] }>(`
-          query GetFeeStructures($institutionId: String!, $isActive: Boolean) {
-            getFeeStructures(institutionId: $institutionId, isActive: $isActive) {
-              id
-              feeName
-              amountKes
-              gradeLevel
-              term
-              academicYear
-              isActive
-            }
-          }
-        `, {
-          institutionId: institutionId,
-          isActive: true,
-        }),
-      ]);
-
-      // Process statistics
-      if (statsData?.getFeeStatistics) {
-        const stats = statsData.getFeeStatistics;
-        setStatistics({
-          totalCollected: stats.totalCollectedKes || 0,
-          totalPending: stats.totalPendingKes || 0,
-          totalOverdue: 0, // Calculate from pending if needed
-          studentsWithArrears: stats.studentsWithArrears || 0,
-          currency: 'KES',
-        });
-      }
-
-      // Process fee structures
-      if (structuresData?.getFeeStructures) {
-        const structures = structuresData.getFeeStructures.map((fee: any) => ({
-          id: fee.id,
-          name: fee.feeName,
-          amount: parseFloat(fee.amountKes || '0'),
-          currency: 'KES',
-          gradeLevel: fee.gradeLevel || 'All Grades',
-          term: `${fee.term.replace('_', ' ')} ${fee.academicYear}`,
-          isActive: fee.isActive,
-        }));
-        setFeeStructures(structures);
-      }
-    } catch (error) {
-      console.error('Failed to load school fee data:', error);
-      // Set empty data on error
-      setStatistics({
-        totalCollected: 0,
-        totalPending: 0,
-        totalOverdue: 0,
-        studentsWithArrears: 0,
-        currency: 'KES',
-      });
-      setFeeStructures([]);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleLogout = async () => {
-    try {
-      await logout();
-      router.push('/login');
-    } catch (error) {
-      console.error('Logout failed:', error);
-      localStorage.clear();
-      router.push('/login');
-    }
-  };
-
-  if (!userInfo) {
-    return null;
-  }
-
-  const getSchoolTypeLabel = () => {
-    if (isPrimaryOrSecondarySchool(userInfo)) {
-      return userInfo.educationalInstitutionSubcategory === 'PrimarySchool'
-        ? 'Primary School'
-        : 'Secondary School';
-    }
-    return 'Educational Institution';
-  };
-
-  return (
-    <ApplicationLayout userInfo={createLayoutUserInfo(userInfo)} onLogout={handleLogout}>
-    <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-8">
-      {/* Header */}
-      <div className="mb-8">
-        <div className="flex items-center justify-between">
-          <div>
-            <Heading>School Fees Management</Heading>
-            <Text className="mt-2">
-              Manage fee structures, generate invoices, and track student payments
-            </Text>
-            <Badge color="blue" className="mt-2">{getSchoolTypeLabel()}</Badge>
-          </div>
-          <div className="flex gap-3">
-            <Button href="/school-fees/structure/create" color="blue">
-              <PlusIcon className="h-5 w-5 mr-2" />
-              New Fee Structure
-            </Button>
-            <Button href="/school-fees/bulk-invoice" outline>
-              <DocumentTextIcon className="h-5 w-5 mr-2" />
-              Bulk Invoice
-            </Button>
-          </div>
-        </div>
-      </div>
-
-      {/* Statistics Cards */}
-      {loading ? (
-        <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-4 mb-8">
-          {[...Array(4)].map((_, i) => (
-            <div
-              key={i}
-              className="h-32 animate-pulse rounded-lg bg-zinc-100 dark:bg-zinc-800"
+    return (
+        <div className="space-y-6">
+            <PageHeader
+                eyebrow={schoolTypeLabel(user)}
+                title="School fees"
+                description="What each term charges, what has come in, and who still owes."
+                actions={
+                    admin && (
+                        <>
+                            <Button outline href="/school-fees/bulk-invoice">
+                                <DocumentTextIcon data-slot="icon" className="size-4" />
+                                Invoice a class
+                            </Button>
+                            <Button className="btn-primary" href="/school-fees/structure/create">
+                                <PlusIcon data-slot="icon" className="size-4" />
+                                New fee
+                            </Button>
+                        </>
+                    )
+                }
             />
-          ))}
-        </div>
-      ) : statistics ? (
-        <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-4 mb-8">
-          <StatCard
-            title="Total Collected"
-            value={formatCurrency(statistics.totalCollected, statistics.currency)}
-            icon={CurrencyDollarIcon}
-            color="green"
-            subtitle="This term"
-          />
-          <StatCard
-            title="Pending Fees"
-            value={formatCurrency(statistics.totalPending, statistics.currency)}
-            icon={DocumentTextIcon}
-            color="yellow"
-            subtitle="Awaiting payment"
-          />
-          <StatCard
-            title="Overdue Amount"
-            value={formatCurrency(statistics.totalOverdue, statistics.currency)}
-            icon={ChartBarIcon}
-            color="red"
-            subtitle="Requires follow-up"
-          />
-          <StatCard
-            title="Students in Arrears"
-            value={statistics.studentsWithArrears.toString()}
-            icon={UserGroupIcon}
-            color="orange"
-            subtitle="Need attention"
-          />
-        </div>
-      ) : null}
 
-      {/* Fee Structures */}
-      <div className="mb-8">
-        <div className="flex items-center justify-between mb-4">
-          <Heading level={2}>Fee Structures</Heading>
-          <Link href="/school-fees/structure">View all →</Link>
-        </div>
+            {!institutionId && <Notice tone="error">Your account isn’t linked to an institution, so there are no fees to show.</Notice>}
+            {notice && (
+                <Notice tone={notice.ok ? 'success' : 'error'} onDismiss={() => setNotice(null)}>
+                    {notice.text}
+                </Notice>
+            )}
 
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {loading ? (
-            <>
-              {[...Array(3)].map((_, i) => (
-                <div
-                  key={i}
-                  className="h-40 animate-pulse rounded-lg bg-zinc-100 dark:bg-zinc-800"
+            <div className="flex flex-wrap items-center gap-3">
+                <Select aria-label="Academic year" value={period.academicYear} onChange={(e) => setPeriod((p) => ({ ...p, academicYear: e.target.value }))} className="max-w-40">
+                    {academicYearOptions(user).map((y) => (
+                        <option key={y} value={y}>
+                            {y}
+                        </option>
+                    ))}
+                </Select>
+                <Select aria-label="Term" value={period.term} onChange={(e) => setPeriod((p) => ({ ...p, term: e.target.value }))} className="max-w-40">
+                    {termsFor(user).map((t) => (
+                        <option key={t} value={t}>
+                            {termLabel(t)}
+                        </option>
+                    ))}
+                </Select>
+            </div>
+
+            {stats.error ? (
+                <Notice tone="error">{message(stats.error, 'Couldn’t load the fee figures.')}</Notice>
+            ) : (
+                <StatGrid
+                    loading={stats.isLoading}
+                    items={[
+                        { label: 'Collected', value: formatCurrency(s?.totalCollectedKes ?? 0), hint: s?.totalExpectedKes ? `of ${formatCurrency(s.totalExpectedKes)} charged` : undefined, tone: 'success' },
+                        { label: 'Still to pay', value: formatCurrency(s?.totalPendingKes ?? 0), hint: 'Not yet due or part-paid', tone: 'primary' },
+                        { label: 'Overdue', value: formatCurrency(s?.totalOverdueKes ?? 0), hint: 'Past the due date', tone: s?.totalOverdueKes ? 'danger' : 'default' },
+                        { label: 'Students in arrears', value: s?.studentsWithArrears ?? 0, hint: s ? `${s.studentsFullyPaid} fully paid` : undefined, tone: s?.studentsWithArrears ? 'warning' : 'default' },
+                    ]}
                 />
-              ))}
-            </>
-          ) : feeStructures.length > 0 ? (
-            feeStructures.map((fee) => (
-              <Link
-                key={fee.id}
-                href={`/school-fees/structure/${fee.id}`}
-                className="block rounded-lg border border-zinc-200 bg-white p-6 transition hover:border-zinc-300 hover:shadow-md dark:border-zinc-800 dark:bg-zinc-900 dark:hover:border-zinc-700"
-              >
-                <div className="flex items-start justify-between mb-4">
-                  <div className="flex items-center gap-2">
-                    <AcademicCapIcon className="h-5 w-5 text-blue-600" />
-                    <Heading level={3} className="text-lg">
-                      {fee.name}
-                    </Heading>
-                  </div>
-                  <Badge color={fee.isActive ? 'green' : 'zinc'}>
-                    {fee.isActive ? 'Active' : 'Inactive'}
-                  </Badge>
-                </div>
+            )}
 
-                <div className="space-y-2">
-                  <div>
-                    <Text className="text-2xl font-bold text-blue-600">
-                      {formatCurrency(fee.amount, fee.currency)}
-                    </Text>
-                  </div>
-                  <div className="flex items-center justify-between text-sm">
-                    <Text className="text-zinc-600 dark:text-zinc-400">
-                      {fee.gradeLevel}
-                    </Text>
-                    <Text className="text-zinc-600 dark:text-zinc-400">
-                      {fee.term}
-                    </Text>
-                  </div>
-                </div>
-              </Link>
-            ))
-          ) : (
-            <div className="col-span-3">
-              <div className="rounded-lg border border-dashed border-zinc-200 p-12 text-center dark:border-zinc-800">
-                <AcademicCapIcon className="mx-auto h-12 w-12 text-zinc-400" />
-                <Heading level={3} className="mt-4">
-                  No Fee Structures Yet
-                </Heading>
-                <Text className="mt-2 text-zinc-500">
-                  Create fee structures for different grades and terms
-                </Text>
-                <Button href="/school-fees/structure/create" className="mt-4" color="blue">
-                  Create Fee Structure
-                </Button>
-              </div>
-            </div>
-          )}
+            <Panel title={`Fees for ${termLabel(period.term)} ${period.academicYear}`}>
+                {structures.error ? (
+                    <Notice tone="error">{message(structures.error, 'Couldn’t load the fees.')}</Notice>
+                ) : structures.isLoading ? (
+                    <LoadingRows />
+                ) : fees.length === 0 ? (
+                    <EmptyState
+                        icon={AcademicCapIcon}
+                        title="No fees for this term"
+                        text="Add the fees this term charges, then invoice each class."
+                        action={
+                            admin && (
+                                <Button className="btn-primary" href="/school-fees/structure/create">
+                                    New fee
+                                </Button>
+                            )
+                        }
+                    />
+                ) : (
+                    <Table className="[--gutter:--spacing(6)]" bleed>
+                        <TableHead>
+                            <TableRow>
+                                <TableHeader>Fee</TableHeader>
+                                <TableHeader>For</TableHeader>
+                                <TableHeader className="text-right">Amount</TableHeader>
+                                <TableHeader>Status</TableHeader>
+                                {admin && <TableHeader />}
+                            </TableRow>
+                        </TableHead>
+                        <TableBody>
+                            {fees.map((f) => (
+                                <TableRow key={f.id}>
+                                    <TableCell>
+                                        <p className="font-medium text-ink">{f.feeName}</p>
+                                        <p className="text-xs text-ink-faint">
+                                            {feeTypeLabel(f.feeType)}
+                                            {!f.isMandatory && ' · optional'}
+                                        </p>
+                                    </TableCell>
+                                    <TableCell>{f.gradeLevel || 'All grades'}</TableCell>
+                                    <TableCell className="text-right tabular-nums">{formatCurrency(f.amountKes)}</TableCell>
+                                    <TableCell>{f.isActive ? <Badge color="green">Active</Badge> : <Badge color="zinc">Retired</Badge>}</TableCell>
+                                    {admin && (
+                                        <TableCell className="text-right">
+                                            {f.isActive && (
+                                                <Button plain onClick={() => setRetiring(f)} aria-label={`Retire ${f.feeName}`}>
+                                                    <TrashIcon data-slot="icon" className="size-4 !text-danger" />
+                                                </Button>
+                                            )}
+                                        </TableCell>
+                                    )}
+                                </TableRow>
+                            ))}
+                        </TableBody>
+                    </Table>
+                )}
+            </Panel>
+
+            <Alert open={!!retiring} onClose={() => setRetiring(null)}>
+                <AlertTitle>Retire {retiring?.feeName}?</AlertTitle>
+                <AlertDescription>
+                    It won’t be charged to any more students. Anyone already invoiced for it still owes it, and its payments stay on record.
+                </AlertDescription>
+                <AlertActions>
+                    <Button plain onClick={() => setRetiring(null)}>
+                        Keep it
+                    </Button>
+                    <Button color="red" disabled={retire.isPending} onClick={() => retiring && retire.mutate(retiring.id)}>
+                        {retire.isPending ? 'Retiring…' : 'Retire fee'}
+                    </Button>
+                </AlertActions>
+            </Alert>
         </div>
-      </div>
-
-      {/* Quick Actions */}
-      <div>
-        <Heading level={2} className="mb-4">
-          Quick Actions
-        </Heading>
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          <Button href="/school-fees/students" outline className="justify-start h-auto py-4">
-            <UserGroupIcon className="h-5 w-5 mr-3" />
-            <div className="text-left">
-              <div className="font-semibold">Student Accounts</div>
-              <div className="text-xs text-zinc-500 mt-1">Manage student fee accounts</div>
-            </div>
-          </Button>
-
-          <Button href="/school-fees/reports" outline className="justify-start h-auto py-4">
-            <ChartBarIcon className="h-5 w-5 mr-3" />
-            <div className="text-left">
-              <div className="font-semibold">Fee Reports</div>
-              <div className="text-xs text-zinc-500 mt-1">View collection reports by class</div>
-            </div>
-          </Button>
-
-          <Button href="/school-fees/bulk-invoice" outline className="justify-start h-auto py-4">
-            <DocumentTextIcon className="h-5 w-5 mr-3" />
-            <div className="text-left">
-              <div className="font-semibold">Bulk Invoicing</div>
-              <div className="text-xs text-zinc-500 mt-1">Generate invoices for entire classes</div>
-            </div>
-          </Button>
-
-          <Button href="/school-fees/guardians" outline className="justify-start h-auto py-4">
-            <UserGroupIcon className="h-5 w-5 mr-3" />
-            <div className="text-left">
-              <div className="font-semibold">Guardian Portal</div>
-              <div className="text-xs text-zinc-500 mt-1">Manage guardian access</div>
-            </div>
-          </Button>
-        </div>
-      </div>
-    </div>
-    </ApplicationLayout>
-  );
-}
-
-interface StatCardProps {
-  title: string;
-  value: string;
-  subtitle?: string;
-  icon: React.ComponentType<{ className?: string }>;
-  color?: 'green' | 'yellow' | 'red' | 'blue' | 'orange';
-}
-
-function StatCard({ title, value, subtitle, icon: Icon, color = 'blue' }: StatCardProps) {
-  const colorClasses = {
-    green: 'bg-green-50 text-green-700 dark:bg-green-950/50 dark:text-green-400',
-    yellow: 'bg-yellow-50 text-yellow-700 dark:bg-yellow-950/50 dark:text-yellow-400',
-    red: 'bg-red-50 text-red-700 dark:bg-red-950/50 dark:text-red-400',
-    blue: 'bg-blue-50 text-blue-700 dark:bg-blue-950/50 dark:text-blue-400',
-    orange: 'bg-orange-50 text-orange-700 dark:bg-orange-950/50 dark:text-orange-400',
-  };
-
-  return (
-    <div className="rounded-lg border border-zinc-200 bg-white p-6 shadow-sm dark:border-zinc-800 dark:bg-zinc-900">
-      <div className="flex items-start justify-between">
-        <div className="flex-1">
-          <Text className="text-sm font-medium text-zinc-500 dark:text-zinc-400">{title}</Text>
-          <Heading level={2} className="mt-2 text-3xl font-semibold">
-            {value}
-          </Heading>
-          {subtitle && (
-            <Text className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">{subtitle}</Text>
-          )}
-        </div>
-        <div className={`rounded-lg p-3 ${colorClasses[color]}`}>
-          <Icon className="h-6 w-6" />
-        </div>
-      </div>
-    </div>
-  );
+    )
 }

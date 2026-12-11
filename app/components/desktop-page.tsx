@@ -15,6 +15,7 @@
 
 import { useCallback, useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
+import { useQueryClient } from '@tanstack/react-query'
 import { logout, isAuthenticated } from '@/lib/api'
 import { loadUserInfo, isAdministrator, getUserRoleDisplayName, isAllowedUser, UserInfo } from '@/lib/roles'
 import { createLayoutUserInfo } from '@/lib/layout-utils'
@@ -24,14 +25,17 @@ import { FullPageSpinner } from './kastaem-kit'
 /** Signs out on the server, forgets the stored profile, and goes to sign-in. */
 export function useSignOut() {
     const router = useRouter()
+    const queryClient = useQueryClient()
     return useCallback(async () => {
         try {
             await logout()
         } catch {
             localStorage.clear()
         }
+        // The in-memory copy too, or the next person briefly sees this organisation's data
+        queryClient.clear()
         router.push('/login')
-    }, [router])
+    }, [router, queryClient])
 }
 
 /**
