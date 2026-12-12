@@ -71,6 +71,13 @@ Change both together if the backend runs on another machine.
 - **Layout and navigation:** `app/components/application-layout.tsx` builds the sidebar
   from the signed-in user ([docs/organisations-and-access.md](docs/organisations-and-access.md)).
 
+## Adverts
+
+`/adverts` is for administrators only. `app/components/adverts-manager.tsx` is kept
+identical to kastaem-ui's `components/organization/AdvertsManager.tsx`. Each app passes
+its own `lib/adverts-api.ts`. The desktop app never shows adverts itself. See
+[adverts.md](../backend/docs/adverts.md).
+
 ## Code layout
 
 ```

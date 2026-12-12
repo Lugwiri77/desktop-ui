@@ -23,14 +23,53 @@ function errorStatus(error: unknown): number | null {
   return match ? Number(match[1]) : null;
 }
 
+/** A failed request: `message` is the server's own sentence, ready to show. */
+export class ApiError extends Error {
+  constructor(message: string, readonly status: number | null) {
+    super(message);
+    this.name = 'ApiError';
+  }
+}
+
 /**
- * 403 (not allowed here) and 404 (nothing there) are answers the screens expect and
- * handle themselves, e.g. useSupportAccess treats 403 as "not a support agent". Logging
- * them as errors filled the console with red lines for normal behaviour.
+ * Tauri's authenticated_request fails with "Request failed (400 Bad Request): {json}".
+ * Screens showed that raw text; this keeps only what the server said ("The link must
+ * be a full web address starting with https://").
+ */
+function toApiError(error: unknown): unknown {
+  if (error instanceof ApiError) return error;
+  const text = typeof error === 'string' ? error : (error as any)?.message;
+  if (typeof text !== 'string') return error;
+  const m = /^Request failed \((\d{3})[^)]*\):\s*([\s\S]*)$/.exec(text.trim());
+  if (!m) return new ApiError(text, errorStatus(text));
+  const status = Number(m[1]);
+  let said = m[2].trim();
+  try {
+    const body = JSON.parse(said);
+    const msg = typeof body === 'string' ? body : body?.error ?? body?.message ?? body?.detail;
+    if (typeof msg === 'string' && msg) said = msg;
+  } catch {
+    // Plain text answer: show it as it is
+  }
+  if (!said || said.startsWith('<')) said = status >= 500 ? 'Something went wrong on our side. Please try again.' : `Request failed (${status})`;
+  return new ApiError(said, status);
+}
+
+/** The status of an error thrown by apiRequest, if there was one. */
+export function apiErrorStatus(error: unknown): number | null {
+  return error instanceof ApiError ? error.status : errorStatus(error);
+}
+
+/**
+ * Refusals (4xx but 401) are answers the screens expect and handle themselves: 403 (not
+ * allowed here; useSupportAccess treats it as "not a support agent"), 404 (nothing there),
+ * 400/409/422 (a reason to show, e.g. a bad link). Logging them as errors filled the
+ * console with red lines, and in development opened Next's error overlay for them.
  */
 function isExpectedRefusal(error: unknown): boolean {
   const status = errorStatus(error);
-  return status === 403 || status === 404;
+  // 400/409/422...: the server refused what was sent, with a reason the screen shows
+  return status !== null && status >= 400 && status < 500 && status !== 401;
 }
 let refreshSubscribers: Array<(token: string) => void> = [];
 
@@ -179,7 +218,7 @@ export async function apiRequest<T = any>(
             if (!isExpectedRefusal(retryError)) {
               console.error(`API ${method} ${endpoint} failed after refresh:`, retryError);
             }
-            throw retryError;
+            throw toApiError(retryError);
           }
         } else {
           throw new Error('Authentication failed - unable to refresh token');
@@ -204,12 +243,12 @@ export async function apiRequest<T = any>(
           if (!isExpectedRefusal(retryError)) {
             console.error(`API ${method} ${endpoint} failed after refresh:`, retryError);
           }
-          throw retryError;
+          throw toApiError(retryError);
         }
       }
     }
 
-    throw error;
+    throw toApiError(error);
   }
 }
 

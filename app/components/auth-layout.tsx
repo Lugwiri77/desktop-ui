@@ -11,7 +11,7 @@ export function AuthLayout({ children }: { children: React.ReactNode }) {
             <aside className="relative hidden w-[42%] max-w-xl flex-col justify-between overflow-hidden bg-night p-10 text-white lg:flex">
                 <div className="dot-grid absolute inset-0 opacity-50" aria-hidden="true" />
                 <div className="absolute -bottom-40 -left-24 size-[32rem] rounded-full bg-navy-600/30 blur-3xl" aria-hidden="true" />
-                <Logo className="relative h-7 text-white" />
+                <Logo onDark className="relative h-11 self-start text-white" />
                 <div className="relative">
                     <p className="eyebrow !text-accent-on-dark">Kastaem desktop</p>
                     <p className="mt-3 font-display text-3xl font-semibold leading-tight">

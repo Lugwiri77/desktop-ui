@@ -132,7 +132,7 @@ export default function LoginScreen() {
   return (
       <AuthLayout>
         <form onSubmit={handleLogin} className="w-full max-w-sm space-y-8">
-          <Logo className="h-7 text-primary lg:hidden" />
+          <Logo className="h-10 text-primary lg:hidden" />
 
           <div>
             <h1 className="font-display text-2xl font-semibold tracking-tight text-ink">Sign in</h1>

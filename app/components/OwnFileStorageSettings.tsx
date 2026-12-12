@@ -15,6 +15,7 @@
  */
 
 import { useEffect, useState } from 'react'
+import { apiErrorStatus } from '@/lib/api'
 import { configureOrgStorage, forgetOrgStorage, getOrgStorage, OrgStorage } from '@/lib/sessions-api'
 import { Alert, AlertActions, AlertDescription, AlertTitle } from './alert'
 import { Button } from './button'
@@ -54,7 +55,7 @@ export default function OwnFileStorageSettings() {
         })
         .catch((e: Error) => {
           // Staff get 403: this section isn't theirs, which isn't an error to show
-          if (!String(e.message).includes('403')) setError(e.message)
+          if (apiErrorStatus(e) !== 403) setError(e.message)
         })
         .finally(() => setLoading(false))
   }, [])

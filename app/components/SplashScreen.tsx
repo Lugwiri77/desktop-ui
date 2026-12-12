@@ -13,9 +13,10 @@
 import { useEffect } from 'react'
 import { useRouter } from 'next/navigation'
 import { isAuthenticated } from '@/lib/api'
+import { Logo } from './logo'
 
 // Long enough to register the brand, short enough not to be in the way
-const MIN_SHOWN_MS = 1100
+const MIN_SHOWN_MS = 1400
 
 function destination(): string {
     try {
@@ -46,26 +47,11 @@ export default function SplashScreen() {
             />
 
             <div className="relative flex flex-col items-center">
-                {/* K mark, drawn in */}
-                <span className="flex size-24 items-center justify-center rounded-3xl bg-white/5 ring-1 ring-white/10 backdrop-blur-sm">
-          <svg viewBox="0 0 24 40" className="h-14" fill="none" aria-hidden="true">
-            <path
-                d="M5 8L5 32M5 20L18 8M5 20L18 32"
-                stroke="#D9CF86"
-                strokeWidth="3.5"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                strokeDasharray="60"
-                style={{ animation: 'splash-draw 0.8s ease-out both' }}
-            />
-          </svg>
-        </span>
+                {/* The rings draw themselves in, then the name rises */}
+                <Logo mark onDark animate className="size-32" />
 
-                <h1
-                    className="mt-8 font-display text-5xl font-semibold tracking-[0.08em]"
-                    style={{ animation: 'splash-rise 0.5s 0.35s ease-out both' }}
-                >
-                    KASTAEM
+                <h1 className="mt-8" style={{ animation: 'splash-rise 0.5s 0.45s ease-out both' }}>
+                    <Logo word className="h-11 text-white" />
                 </h1>
                 <p className="mt-2 text-sm text-navy-200" style={{ animation: 'splash-rise 0.5s 0.5s ease-out both' }}>
                     For organisations

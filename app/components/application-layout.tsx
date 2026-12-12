@@ -42,6 +42,7 @@ import {
   NewspaperIcon,
   QuestionMarkCircleIcon,
   ReceiptPercentIcon,
+  MegaphoneIcon,
   ScaleIcon,
   IdentificationIcon,
   ShieldCheckIcon,
@@ -206,6 +207,7 @@ const NAV: NavGroup[] = [
       { href: '/payments/transactions', label: 'Transactions', icon: ClipboardDocumentListIcon },
       { href: '/payments/arrears', label: 'Arrears', icon: ReceiptPercentIcon },
       { href: '/payments/reconciliation', label: 'Reconciliation', icon: ScaleIcon },
+      { href: '/adverts', label: 'Adverts', icon: MegaphoneIcon },
       { href: '/school-fees', label: 'School fees', icon: AcademicCapIcon, show: (w) => w.education },
       { href: '/church-giving', label: 'Giving', icon: HeartIcon, match: exact('/church-giving'), show: (w) => /church|religious/i.test(w.u.organizationType ?? '') },
       { href: '/church-giving/funds', label: 'Giving funds and QR', icon: QrCodeIcon, show: (w) => /church|religious/i.test(w.u.organizationType ?? '') },
@@ -345,7 +347,7 @@ export function ApplicationLayout({ children, userInfo, onLogout, roleDisplayNam
       <SidebarLayout
           navbar={
             <Navbar>
-              <Logo className="h-5 text-primary" />
+              <Logo className="h-8 text-primary" />
               <NavbarSpacer />
               <NavbarSection>
                 <Dropdown>
@@ -367,7 +369,7 @@ export function ApplicationLayout({ children, userInfo, onLogout, roleDisplayNam
                   ) : userInfo.organizationName ? (
                       <span className="truncate font-display text-base font-semibold text-primary">{userInfo.organizationName}</span>
                   ) : (
-                      <Logo className="h-6 text-primary" />
+                      <Logo className="h-9 text-primary" />
                   )}
                 </div>
               </SidebarHeader>

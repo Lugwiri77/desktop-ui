@@ -49,7 +49,7 @@ function ResetPasswordForm() {
 
   return (
       <form onSubmit={submit} className="w-full max-w-sm space-y-8">
-        <Logo className="h-7 text-primary lg:hidden" />
+        <Logo className="h-10 text-primary lg:hidden" />
         <div>
           <h1 className="font-display text-2xl font-semibold tracking-tight text-ink">Choose a new password</h1>
           <p className="mt-1.5 text-sm text-ink-muted">At least {MIN_LENGTH} characters.</p>
