@@ -18,6 +18,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { Advert, AdvertInput, AdvertStatus, AdvertsApi, Credit, DayStats, Payment, PayMethod, Receipt, Setup } from '@/lib/adverts-api'
+import { mediaRatio, shapeWarnings } from '@/lib/adverts-api'
 
 const STATUS: Record<AdvertStatus, { label: string; tone: string }> = {
     draft: { label: 'Draft', tone: 'bg-zinc-100 text-zinc-700' },
@@ -115,7 +116,7 @@ export function AdvertsManager({ api }: { api: AdvertsApi }) {
                     </div>
                     <div className="flex items-center justify-between">
                         <p className="text-sm text-zinc-600">
-                            Adverts show in Spreang, on the ride booking screen, in the Orgs and events lists and on the website, to people 18 and over.
+                            Adverts show in Spreang, on the ride booking screen and in the events list, to people 18 and over.
                         </p>
                         <button className={primary} onClick={() => setView({ kind: 'edit' })}>New advert</button>
                     </div>
@@ -266,6 +267,17 @@ function Editor({ api, setup, advert, onCancel, onSaved }: { api: AdvertsApi; se
     const [error, setError] = useState<string | null>(null)
     const set = (patch: Partial<typeof f>) => setF((x) => ({ ...x, ...patch }))
     const usable = setup.slots.filter((s) => s.formats.includes(f.format))
+    // The file's shape, to warn when it doesn't suit a chosen place
+    const [ratio, setRatio] = useState<number | null>(null)
+    useEffect(() => {
+        let live = true
+        setRatio(null)
+        if (f.media_url) mediaRatio(f.media_url, f.format).then((r) => live && setRatio(r))
+        return () => {
+            live = false
+        }
+    }, [f.media_url, f.format])
+    const warnings = shapeWarnings(setup.slots, f.slots, ratio)
 
     // Roughly how many views the budget buys, at the chosen places' average price
     const estimate = useMemo(() => {
@@ -429,11 +441,17 @@ function Editor({ api, setup, advert, onCancel, onSaved }: { api: AdvertsApi; se
                                 <span>
                                     <span className="block text-sm font-medium text-zinc-900">{s.label} · {kes(s.price_per_1000)} per 1,000 views</span>
                                     <span className="block text-xs text-zinc-500">{s.description}</span>
+                                    {s.best_size && <span className="mt-0.5 block text-xs text-zinc-500">Best: {s.best_size}</span>}
                                 </span>
                             </label>
                         ))}
                     </div>
                     {f.format === 'image' && <p className={hint}>Cine shows videos only.</p>}
+                    {warnings.map((w) => (
+                        <p key={w} className="mt-2 rounded-lg bg-amber-50 p-2 text-xs text-amber-900 ring-1 ring-amber-200">
+                            {w}
+                        </p>
+                    ))}
                 </div>
 
                 <div className="grid gap-4 sm:grid-cols-2">

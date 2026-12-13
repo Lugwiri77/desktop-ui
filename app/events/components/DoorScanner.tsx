@@ -27,6 +27,7 @@
  * queue up.
  */
 
+import { PassHolderCard } from '@/components/door/PassHolderCard';
 import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { AlertCircle, Check, Loader2, ScanLine, UserSearch } from 'lucide-react';
@@ -248,6 +249,7 @@ function TicketVerdict({ result }: { result: TicketScanResult }) {
           badge={result.admitted ? result.ticket?.ticketTypeName : undefined}
       >
         <p className="mt-0.5 text-sm">{result.message}</p>
+        {result.passHolder && <PassHolderCard holder={result.passHolder} />}
 
         {result.ticket && (
             <dl className="mt-3 space-y-0.5 text-sm text-zinc-700 dark:text-zinc-200">

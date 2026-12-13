@@ -60,6 +60,13 @@ export interface Slot {
     price_per_1000: number
     every_n_items: number
     enabled: boolean
+    /** The shape this place suits, e.g. "Landscape 1600 × 700 (16:7)" */
+    best_size: string
+    /** Width ÷ height the place shows as it is */
+    min_ratio: number
+    max_ratio: number
+    /** How a file outside that range is shown, e.g. "shown whole but small, with blurred sides" */
+    off_shape: string
 }
 
 export interface Setup {
@@ -210,4 +217,42 @@ export const advertsApi: AdvertsApi = {
         if (!r.ok || !data.media_id) throw new Error(data.error || data.message || text.slice(0, 200) || `Upload failed (${r.status})`)
         return { media_id: data.media_id, file_url: data.file_url ?? '' }
     },
+}
+
+
+// ---------------------------------------------------------------------------
+// Shapes: each place suits a shape (`best_size`) and shows files between `min_ratio` and
+// `max_ratio` (width ÷ height) as they are. The form warns about anything outside.
+// ---------------------------------------------------------------------------
+
+/** Width ÷ height of a picture or video at `src`, or null if it can't be read. */
+export function mediaRatio(src: string, format: string): Promise<number | null> {
+    return new Promise((resolve) => {
+        if (format === 'video') {
+            const v = document.createElement('video')
+            v.preload = 'metadata'
+            v.muted = true
+            v.onloadedmetadata = () => resolve(v.videoWidth && v.videoHeight ? v.videoWidth / v.videoHeight : null)
+            v.onerror = () => resolve(null)
+            v.src = src
+        } else {
+            const img = new Image()
+            img.onload = () => resolve(img.naturalWidth && img.naturalHeight ? img.naturalWidth / img.naturalHeight : null)
+            img.onerror = () => resolve(null)
+            img.src = src
+        }
+    })
+}
+
+/** "portrait", "square" or "landscape" for a width ÷ height. */
+export function shapeName(ratio: number): string {
+    return ratio < 0.95 ? 'portrait' : ratio > 1.05 ? 'landscape' : 'square'
+}
+
+/** One sentence for each chosen place this file doesn't suit. */
+export function shapeWarnings(slots: Slot[], chosen: string[], ratio: number | null): string[] {
+    if (ratio == null) return []
+    return slots
+        .filter((s) => chosen.includes(s.slot) && (ratio < s.min_ratio - 0.01 || ratio > s.max_ratio + 0.01))
+        .map((s) => `This ${shapeName(ratio)} file suits ${s.label} poorly: it will be ${s.off_shape}. Best for ${s.label}: ${s.best_size}.`)
 }

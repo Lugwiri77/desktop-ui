@@ -43,6 +43,7 @@ import {
   QuestionMarkCircleIcon,
   ReceiptPercentIcon,
   MegaphoneIcon,
+  HomeModernIcon,
   ScaleIcon,
   IdentificationIcon,
   ShieldCheckIcon,
@@ -212,6 +213,12 @@ const NAV: NavGroup[] = [
       { href: '/church-giving', label: 'Giving', icon: HeartIcon, match: exact('/church-giving'), show: (w) => /church|religious/i.test(w.u.organizationType ?? '') },
       { href: '/church-giving/funds', label: 'Giving funds and QR', icon: QrCodeIcon, show: (w) => /church|religious/i.test(w.u.organizationType ?? '') },
     ],
+  },
+  {
+    // Staff check guests in, so this isn't under Money (administrators only)
+    heading: 'Hosting',
+    show: (w) => w.u.accountType === 'Business',
+    links: [{ href: '/stays', label: 'Places to stay', icon: HomeModernIcon }],
   },
   {
     heading: 'Groups',

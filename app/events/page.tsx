@@ -308,6 +308,7 @@ function OurEventCard({
               <p className="font-medium text-ink">{event.title}</p>
               <Badge color={event.status === 'published' ? 'green' : event.status === 'draft' ? 'amber' : 'zinc'}>{event.status}</Badge>
               {event.requiresSecurityClearance && <Badge color="blue">Our premises</Badge>}
+              {event.adultsOnly && <Badge color="red">18+</Badge>}
             </div>
             <p className="text-sm text-ink-muted">{[formatEventWhen(event.startsAt), event.venueName].filter(Boolean).join(' · ')}</p>
           </div>

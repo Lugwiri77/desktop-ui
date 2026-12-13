@@ -34,6 +34,7 @@ export default function CreateEventDialog({
     const [startsAt, setStartsAt] = useState('');
     const [endsAt, setEndsAt] = useState('');
     const [onPremises, setOnPremises] = useState(false);
+    const [adultsOnly, setAdultsOnly] = useState(false);
     const [error, setError] = useState('');
 
     /** Set once the event exists, which is what moves the dialog to step two. */
@@ -44,7 +45,7 @@ export default function CreateEventDialog({
     const reset = () => {
         setTitle(''); setDescription(''); setCategory('');
         setVenueName(''); setVenueAddress('');
-        setStartsAt(''); setEndsAt(''); setOnPremises(false);
+        setStartsAt(''); setEndsAt(''); setOnPremises(false); setAdultsOnly(false);
         setCreated(null); setError(''); setTiers([]);
     };
 
@@ -64,6 +65,7 @@ export default function CreateEventDialog({
                 startsAt: new Date(startsAt).toISOString(),
                 endsAt: endsAt ? new Date(endsAt).toISOString() : undefined,
                 requiresSecurityClearance: onPremises,
+                adultsOnly,
             }),
         onSuccess: (result) => {
             if (!result.success || !result.event) {
@@ -173,6 +175,24 @@ export default function CreateEventDialog({
                 <span className="mt-0.5 block text-zinc-500 dark:text-zinc-400">
                   Lets your own gate admit ticket holders, and puts the event in the guard's
                   expected-arrivals list. Leave this off for a hired venue.
+                </span>
+              </span>
+                        </label>
+
+                        <label className="flex items-start gap-3 rounded-md bg-zinc-50 p-3 text-sm dark:bg-zinc-800/50">
+                            <input
+                                type="checkbox"
+                                className="mt-1"
+                                checked={adultsOnly}
+                                onChange={(e) => setAdultsOnly(e.target.checked)}
+                            />
+                            <span>
+                <span className="font-medium text-zinc-900 dark:text-white">
+                  18 and over only
+                </span>
+                <span className="mt-0.5 block text-zinc-500 dark:text-zinc-400">
+                  Members under 18 can't get a ticket, not even a free one. Paid tickets
+                  already need 18 or over.
                 </span>
               </span>
                         </label>

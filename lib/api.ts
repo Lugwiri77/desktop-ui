@@ -71,19 +71,19 @@ function isExpectedRefusal(error: unknown): boolean {
   // 400/409/422...: the server refused what was sent, with a reason the screen shows
   return status !== null && status >= 400 && status < 500 && status !== 401;
 }
-let refreshSubscribers: Array<(token: string) => void> = [];
+let refreshSubscribers: Array<(token: string | null) => void> = [];
 
 /**
- * Subscribe to token refresh completion
+ * Subscribe to token refresh completion. Null: the refresh didn't work.
  */
-function subscribeTokenRefresh(callback: (token: string) => void) {
+function subscribeTokenRefresh(callback: (token: string | null) => void) {
   refreshSubscribers.push(callback);
 }
 
 /**
- * Notify all subscribers when token refresh completes
+ * Tell everyone waiting how the refresh went. Always called, so nobody waits for ever.
  */
-function onRefreshComplete(token: string) {
+function onRefreshComplete(token: string | null) {
   refreshSubscribers.forEach(callback => callback(token));
   refreshSubscribers = [];
 }
@@ -99,8 +99,9 @@ async function refreshAccessToken(): Promise<string | null> {
     return null;
   }
 
+  let response: Response;
   try {
-    const response = await fetch(`${API_BASE_URL}/auth/refresh_token`, {
+    response = await fetch(`${API_BASE_URL}/auth/refresh_token`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -108,28 +109,36 @@ async function refreshAccessToken(): Promise<string | null> {
         'Authorization': `Bearer ${refreshToken}`,
       },
     });
+  } catch {
+    // The API can't be reached (offline, or restarting). The session is still good: keep
+    // it, and let the screen say it can't connect. Signing out here was what turned a
+    // short outage into a wall of 401s once the API came back.
+    console.warn('Could not reach the server to refresh the session; keeping it');
+    return null;
+  }
 
-    if (!response.ok) {
-      console.warn('Token refresh failed with status:', response.status);
-      throw new Error('Token refresh failed');
-    }
-
-    const data: RefreshTokenResponse = await response.json();
-
-    // Store the new tokens
-    localStorage.setItem('auth_token', data.access_token);
-    localStorage.setItem('refresh_token', data.refresh_token);
-
-    return data.access_token;
-  } catch (error) {
-    console.warn('Could not refresh the session; signing out');
-
-    // Clear tokens and redirect to login
+  // Only the server saying no to the refresh token ends the session. A 5xx is the server's
+  // problem, not the session's.
+  if (response.status === 401 || response.status === 403) {
+    console.warn('The session has ended; signing out');
     localStorage.clear();
     if (typeof window !== 'undefined') {
       window.location.href = '/login';
     }
+    return null;
+  }
+  if (!response.ok) {
+    console.warn('Token refresh failed with status:', response.status);
+    return null;
+  }
 
+  try {
+    const data: RefreshTokenResponse = await response.json();
+    localStorage.setItem('auth_token', data.access_token);
+    localStorage.setItem('refresh_token', data.refresh_token);
+    return data.access_token;
+  } catch {
+    console.warn('Token refresh returned something unreadable');
     return null;
   }
 }
@@ -201,9 +210,9 @@ export async function apiRequest<T = any>(
         isRefreshing = true;
         const newToken = await refreshAccessToken();
         isRefreshing = false;
+        onRefreshComplete(newToken);
 
         if (newToken) {
-          onRefreshComplete(newToken);
           // Retry the original request with new token
           try {
             const retryResponse = await invoke<string>('authenticated_request', {
@@ -221,13 +230,16 @@ export async function apiRequest<T = any>(
             throw toApiError(retryError);
           }
         } else {
-          throw new Error('Authentication failed - unable to refresh token');
+          throw new Error("Can't confirm your session with the server right now. Check the connection and try again.");
         }
       } else {
         // Wait for the ongoing refresh to complete
-        const newToken = await new Promise<string>((resolve) => {
+        const newToken = await new Promise<string | null>((resolve) => {
           subscribeTokenRefresh(resolve);
         });
+        if (!newToken) {
+          throw new Error("Can't confirm your session with the server right now. Check the connection and try again.");
+        }
 
         // Retry with new token
         try {

@@ -25,6 +25,7 @@
  * to switch while a queue waits.
  */
 
+import { PassHolderCard } from '@/components/door/PassHolderCard';
 import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { AlertCircle, Check, Loader2, ScanLine, Ticket } from 'lucide-react';
@@ -243,6 +244,7 @@ function Verdict({
                 )}
               </div>
               <p className="mt-0.5 text-sm text-ink">{outcome.result.message}</p>
+              {outcome.result.passHolder && <PassHolderCard holder={outcome.result.passHolder} />}
               {outcome.result.ticket && (
                 <p className="mt-2 text-sm text-ink-muted">
                   <span className="font-medium text-ink">

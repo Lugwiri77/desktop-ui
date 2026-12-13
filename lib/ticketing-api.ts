@@ -72,6 +72,8 @@ export interface TicketingEvent {
   /** True for anything on the organisation's own premises — this is what lets its gate admit holders. */
   requiresSecurityClearance: boolean;
   admissionClosesMinutesAfterStart: number;
+  /** 18 and over only */
+  adultsOnly: boolean;
   ticketTypes: TicketType[];
   /** The cheapest tier still on sale, so a listing can say "from KES 500". */
   lowestPriceKes?: string | null;
@@ -159,6 +161,21 @@ export interface TicketScanResult {
   message: string;
   ticket?: Ticket | null;
   previouslyCheckedInAt?: string | null;
+  /** Set when they showed their identity pass instead of the ticket. */
+  passHolder?: PassHolder | null;
+}
+
+/**
+ * Whose identity pass was scanned. The pass can't be copied, but a phone can be borrowed:
+ * the photo is how the door tells.
+ */
+export interface PassHolder {
+  name: string;
+  username?: string | null;
+  /** A path on the API server (`/media-files/profile_pics/...`, loaded with the sign-in token) or a full URL */
+  photoUrl?: string | null;
+  verification: string;
+  idChecked: boolean;
 }
 
 // ============================================================================
@@ -178,7 +195,7 @@ const EVENT_FIELDS = `
   id organizationId organizationType organizationName
   title description category venueName venueAddress
   startsAt endsAt coverImageUrl status
-  requiresSecurityClearance admissionClosesMinutesAfterStart
+  requiresSecurityClearance admissionClosesMinutesAfterStart adultsOnly
   lowestPriceKes createdAt
   ticketTypes { ${TIER_FIELDS} }
 `;
@@ -324,6 +341,7 @@ export interface CreateEventInput {
   coverImageUrl?: string;
   requiresSecurityClearance?: boolean;
   admissionClosesMinutesAfterStart?: number;
+  adultsOnly?: boolean;
 }
 
 export async function createEvent(input: CreateEventInput): Promise<EventResult> {
@@ -412,6 +430,7 @@ export async function scanTicket(qrCodeToken: string): Promise<TicketScanResult>
     `mutation($token: String!) {
        scanTicket(qrCodeToken: $token) {
          admitted message previouslyCheckedInAt ticket { ${TICKET_FIELDS} }
+         passHolder { name username photoUrl verification idChecked }
        }
      }`,
     { token: qrCodeToken }
