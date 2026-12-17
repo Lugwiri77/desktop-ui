@@ -94,6 +94,8 @@ export interface VisitorScanResult {
   idVerificationRequired?: boolean; // NEW: True if visitor has no ID on file
   /** What they're booked for today, if anything (their own QR code is the pass) */
   bookedVisit?: BookedVisit | null;
+  /** Staying with this business today (a place to stay): let in, nowhere to route them */
+  stayGuest?: { bookingCode: string; place: string; checkedIn: boolean; message: string } | null;
 }
 
 export interface VerifyOtpInput {
@@ -118,6 +120,7 @@ export async function scanVisitorEntry(input: ScanEntryInput): Promise<VisitorSc
         status
         otpVerified
         ${BOOKED_VISIT_FIELDS}
+        stayGuest { bookingCode place checkedIn message }
       }
     }
   `;

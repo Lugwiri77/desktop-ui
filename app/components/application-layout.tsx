@@ -82,6 +82,7 @@ import { isEducationInstitution, AccountType, loadUserInfo } from '@/lib/roles'
 import { useSupportAccess } from '@/lib/hooks/use-support-access'
 import { getMyVisitorAccess, isFrontDesk } from '@/lib/visitor-management'
 import { departmentManagerHome, isSecurityDepartment } from '@/lib/department-home'
+import { staysApi } from '@/lib/stays-api'
 
 interface LayoutUser {
   username: string
@@ -120,6 +121,8 @@ interface Who {
   canRoute: boolean
   supportAgent: boolean
   managerHome: string
+  /** A business that hosts places to stay, or may ask to (real estate, accommodation) */
+  stays: boolean
 }
 
 interface NavLink {
@@ -217,7 +220,7 @@ const NAV: NavGroup[] = [
   {
     // Staff check guests in, so this isn't under Money (administrators only)
     heading: 'Hosting',
-    show: (w) => w.u.accountType === 'Business',
+    show: (w) => w.stays,
     links: [{ href: '/stays', label: 'Places to stay', icon: HomeModernIcon }],
   },
   {
@@ -316,6 +319,16 @@ export function ApplicationLayout({ children, userInfo, onLogout, roleDisplayNam
     retry: false,
   })
 
+  // Same query key as the Places to stay page
+  const business = userInfo.accountType === 'Business'
+  const { data: staysStatus } = useQuery({
+    queryKey: ['stays', 'status'],
+    queryFn: staysApi.status,
+    enabled: business,
+    staleTime: 5 * 60_000,
+    retry: false,
+  })
+
   const who: Who = {
     u: userInfo,
     admin: userInfo.isAdministrator,
@@ -327,6 +340,7 @@ export function ApplicationLayout({ children, userInfo, onLogout, roleDisplayNam
     canRoute: !!visitorAccess?.canRouteVisitors,
     supportAgent: supportAccess.isAgent,
     managerHome: departmentManagerHome(userInfo.department),
+    stays: business && !!(staysStatus?.enabled || staysStatus?.eligible),
   }
 
   // A department manager's Dashboard points at their department

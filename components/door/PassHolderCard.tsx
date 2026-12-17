@@ -60,7 +60,11 @@ export function usePhoto(photoUrl?: string | null): string | null {
     const token = getAuthToken();
     let objectUrl: string | null = null;
     let cancelled = false;
-    fetch(url, { headers: token ? { Authorization: `Bearer ${token}` } : {} })
+    // The API reads a Bearer token only from apps that say what they are; without
+    // X-Client-Type it answers 401 and the photo never shows
+    fetch(url, {
+      headers: token ? { Authorization: `Bearer ${token}`, 'X-Client-Type': 'desktop' } : { 'X-Client-Type': 'desktop' },
+    })
       .then((r) => (r.ok ? r.blob() : null))
       .then((blob) => {
         if (cancelled || !blob || !blob.type.startsWith('image/')) return;

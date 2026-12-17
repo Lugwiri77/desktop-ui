@@ -2,8 +2,10 @@
 
 /**
  * Places to stay, for hosts (terms §13; backend src/stays/host.rs). Bookings and check-ins
- * for everyone at the business; listings for administrators. Kastaem switches stays on for
- * a business and reviews each listing before guests can find it.
+ * for everyone at the business; listings for administrators. Only real-estate and
+ * accommodation businesses may host: they ask Kastaem here and can prepare draft listings
+ * while they wait. Kastaem switches stays on and then reviews each listing before guests
+ * can find it.
  */
 
 import { useEffect, useRef, useState } from 'react'
@@ -15,6 +17,8 @@ import {
     type HostStatus,
     type Listing,
     type ListingInput,
+    type PlaceKind,
+    type Unit,
     kes,
     LISTING_STATUS,
     REPORT_REASON_LABELS,
@@ -45,8 +49,21 @@ export default function StaysPage() {
     )
 }
 
+/**
+ * Stays data is decided elsewhere too (Kastaem approves requests and listings, guests book
+ * and pay), so it's fetched again whenever a view opens. The app's saved cache otherwise
+ * showed "with Kastaem for approval" for minutes after approval, even across a reload.
+ */
+const FRESH = { staleTime: 0, refetchOnMount: 'always' as const }
+
 function Stays() {
-    const status = useQuery({ queryKey: ['stays', 'status'], queryFn: staysApi.status })
+    const status = useQuery({
+        queryKey: ['stays', 'status'],
+        queryFn: staysApi.status,
+        ...FRESH,
+        // While Kastaem is looking at the request, check every 30 seconds
+        refetchInterval: (q) => (q.state.data?.request?.status === 'pending' ? 30_000 : false),
+    })
     const [view, setView] = useState<View>('bookings')
     const s = status.data
     return (
@@ -57,11 +74,12 @@ function Stays() {
             />
             {status.isLoading && <LoadingRows />}
             {status.error && <Notice tone="error">{msg(status.error)}</Notice>}
-            {s && !s.enabled && (
-                <Notice tone="attention">
-                    Places to stay aren&apos;t switched on for {s.businessName} yet. Kastaem first checks that your business may rent places out. Ask Kastaem
-                    support to switch them on.
-                </Notice>
+            {s && !s.enabled && !s.eligible && <Notice>{s.notEligibleMessage}</Notice>}
+            {s && !s.enabled && s.eligible && (
+                <>
+                    <AskKastaem status={s} />
+                    <Listings status={s} />
+                </>
             )}
             {s?.enabled && (
                 <>
@@ -84,6 +102,88 @@ function Stays() {
 }
 
 // ---------------------------------------------------------------------------------
+// Asking Kastaem to switch stays on
+// ---------------------------------------------------------------------------------
+
+const PLACE_KIND_LABEL: Record<PlaceKind, string> = {
+    units: 'Units in our properties',
+    rooms: 'Hotel, B&B or hostel rooms',
+    homes: 'Whole homes (holiday rentals)',
+}
+
+function AskKastaem({ status }: { status: HostStatus }) {
+    const qc = useQueryClient()
+    const r = status.request
+    const [form, setForm] = useState({ placeKind: status.placeKind, placeCount: 1, licenceNumber: '', note: '' })
+    const [error, setError] = useState<string | null>(null)
+    const send = useMutation({
+        mutationFn: (fn: () => Promise<HostStatus>) => fn(),
+        onMutate: () => setError(null),
+        onSuccess: (next) => qc.setQueryData(['stays', 'status'], next),
+        onError: (e) => setError(msg(e)),
+    })
+    if (r?.status === 'pending') {
+        return (
+            <Panel title="Your request is with Kastaem">
+                <p className="text-sm text-zinc-600 dark:text-zinc-300">
+                    Sent {when(r.createdAt)}: {PLACE_KIND_LABEL[r.placeKind].toLowerCase()}, about {r.placeCount}
+                    {r.licenceNumber ? `, licence ${r.licenceNumber}` : ''}. Kastaem checks your business and looks at the listings you&apos;ve prepared below,
+                    usually within two working days, and emails you.
+                </p>
+                {error && <Notice tone="error">{error}</Notice>}
+                {status.canRequest && (
+                    <Button plain className="mt-3" disabled={send.isPending} onClick={() => confirm('Withdraw your request?') && send.mutate(staysApi.withdrawRequest)}>
+                        Withdraw request
+                    </Button>
+                )}
+            </Panel>
+        )
+    }
+    if (!status.canRequest) {
+        return <Notice>Places to stay aren&apos;t switched on for {status.businessName} yet. Your administrators can ask Kastaem to switch them on.</Notice>
+    }
+    return (
+        <Panel title="Ask Kastaem to switch on places to stay">
+            {r?.status === 'declined' && (
+                <Notice tone="attention">Kastaem couldn&apos;t switch them on last time: {r.decisionNote}. Sort that out, then ask again.</Notice>
+            )}
+            <p className="mb-4 text-sm text-zinc-600 dark:text-zinc-300">
+                Kastaem checks that {status.businessName} may rent places out before guests can book. Tell us what you&apos;d list. Meanwhile, prepare your
+                listings with photos below: Kastaem looks at them with your request.
+            </p>
+            {error && <Notice tone="error">{error}</Notice>}
+            <div className="grid grid-cols-2 gap-4">
+                <Field label="What you'd list">
+                    <Select value={form.placeKind} onChange={(e) => setForm({ ...form, placeKind: e.target.value as PlaceKind })}>
+                        {(Object.keys(PLACE_KIND_LABEL) as PlaceKind[]).map((k) => (
+                            <option key={k} value={k}>
+                                {PLACE_KIND_LABEL[k]}
+                            </option>
+                        ))}
+                    </Select>
+                </Field>
+                <Field label={form.placeKind === 'rooms' ? 'Roughly how many rooms' : 'Roughly how many places'}>
+                    <Input type="number" min={1} max={5000} value={form.placeCount} onChange={(e) => setForm({ ...form, placeCount: Number(e.target.value) })} />
+                </Field>
+                <Field
+                    label={form.placeKind === 'rooms' ? 'Tourism (TRA) licence number' : 'Business permit number (optional)'}
+                    hint={form.placeKind === 'rooms' ? 'Or your business permit number if you don’t need a TRA licence' : undefined}
+                    wide
+                >
+                    <Input value={form.licenceNumber} onChange={(e) => setForm({ ...form, licenceNumber: e.target.value })} />
+                </Field>
+                <Field label="Anything Kastaem should know (optional)" wide>
+                    <Textarea rows={2} value={form.note} onChange={(e) => setForm({ ...form, note: e.target.value })} />
+                </Field>
+            </div>
+            <Button color="dark/zinc" className="mt-4" disabled={send.isPending} onClick={() => send.mutate(() => staysApi.request(form))}>
+                Send request
+            </Button>
+        </Panel>
+    )
+}
+
+// ---------------------------------------------------------------------------------
 // Bookings
 // ---------------------------------------------------------------------------------
 
@@ -101,7 +201,7 @@ const BOOKING_COLOR: Record<string, 'zinc' | 'amber' | 'green' | 'red' | 'blue' 
 function Bookings({ status }: { status: HostStatus }) {
     const [view, setView] = useState<BookingView>('requests')
     const [open, setOpen] = useState<string | null>(null)
-    const list = useQuery({ queryKey: ['stays', 'bookings', view], queryFn: () => staysApi.bookings(view), refetchInterval: 30_000 })
+    const list = useQuery({ queryKey: ['stays', 'bookings', view], queryFn: () => staysApi.bookings(view), refetchInterval: 30_000, ...FRESH })
     return (
         <Panel>
             <div className="mb-4">
@@ -173,7 +273,7 @@ function GuestPhoto({ url, name }: { url: string | null; name: string }) {
 
 function BookingDialog({ id, status, onClose }: { id: string; status: HostStatus; onClose: () => void }) {
     const qc = useQueryClient()
-    const q = useQuery({ queryKey: ['stays', 'booking', id], queryFn: () => staysApi.booking(id) })
+    const q = useQuery({ queryKey: ['stays', 'booking', id], queryFn: () => staysApi.booking(id), ...FRESH })
     const [error, setError] = useState<string | null>(null)
     const [done, setDone] = useState<string | null>(null)
     const [mode, setMode] = useState<null | 'decline' | 'cancel' | 'report' | 'review'>(null)
@@ -181,10 +281,14 @@ function BookingDialog({ id, status, onClose }: { id: string; status: HostStatus
     const [reason, setReason] = useState(status.hostReportReasons[0] ?? 'other')
     const [rating, setRating] = useState(5)
     const [code, setCode] = useState('')
+    const [room, setRoom] = useState('')
     const scanRef = useRef<HTMLInputElement>(null)
 
     const act = useMutation({
         mutationFn: async (fn: () => Promise<unknown>) => fn(),
+        // Never sent twice: a pass works once, so a retry after a failed check-in answered
+        // "already scanned" and hid the real reason
+        retry: false,
         onMutate: () => {
             setError(null)
             setDone(null)
@@ -195,6 +299,7 @@ function BookingDialog({ id, status, onClose }: { id: string; status: HostStatus
             setMode(null)
             setText('')
             setCode('')
+            setRoom('')
             qc.invalidateQueries({ queryKey: ['stays'] })
         },
         onError: (e) => setError(msg(e)),
@@ -235,6 +340,12 @@ function BookingDialog({ id, status, onClose }: { id: string; status: HostStatus
                             </dd>
                             <dt className="text-zinc-500">Guests</dt>
                             <dd>{b.guests}</dd>
+                            {b.room && (
+                                <>
+                                    <dt className="text-zinc-500">Room</dt>
+                                    <dd>{b.room}</dd>
+                                </>
+                            )}
                             <dt className="text-zinc-500">Guest pays</dt>
                             <dd>{kes(b.price.totalKes)}</dd>
                             <dt className="text-zinc-500">You get</dt>
@@ -267,13 +378,16 @@ function BookingDialog({ id, status, onClose }: { id: string; status: HostStatus
                                 className="rounded-xl bg-primary-soft p-4"
                                 onSubmit={(e) => {
                                     e.preventDefault()
-                                    if (code.trim()) act.mutate(() => staysApi.checkIn(b.id, code.trim()))
+                                    if (code.trim()) act.mutate(() => staysApi.checkIn(b.id, code.trim(), room.trim()))
                                 }}
                             >
                                 <p className="mb-2 text-sm font-semibold">Check in: scan the guest&apos;s identity pass</p>
                                 <p className="mb-3 text-sm text-zinc-600 dark:text-zinc-300">
                                     Ask them to open their pass in the Kastaem app and scan it with the desk scanner. Then check their face against the photo above.
                                 </p>
+                                {b.listing.rooms > 1 && (
+                                    <Input className="mb-2" value={room} onChange={(e) => setRoom(e.target.value)} placeholder="Room number to give them (optional)" />
+                                )}
                                 <Input ref={scanRef} value={code} onChange={(e) => setCode(e.target.value)} placeholder="Scan the pass (or paste its code)" autoComplete="off" />
                             </form>
                         )}
@@ -421,7 +535,13 @@ function Cover({ url }: { url: string | null | undefined }) {
 }
 
 function Listings({ status }: { status: HostStatus }) {
-    const list = useQuery({ queryKey: ['stays', 'listings'], queryFn: staysApi.listings })
+    const list = useQuery({
+        queryKey: ['stays', 'listings'],
+        queryFn: staysApi.listings,
+        ...FRESH,
+        // While any listing is with Kastaem for review, check every 30 seconds
+        refetchInterval: (q) => (q.state.data?.some((x) => x.status === 'pending_review') ? 30_000 : false),
+    })
     const [open, setOpen] = useState<string | 'new' | null>(null)
     return (
         <Panel
@@ -434,10 +554,24 @@ function Listings({ status }: { status: HostStatus }) {
                 ) : undefined
             }
         >
-            {!status.canManageListings && <p className="mb-3 text-sm text-zinc-500">Your administrators manage listings. You can close dates on the calendar.</p>}
+            {!status.canManageListings && <p className="mb-3 text-sm text-zinc-500">Listings are managed by your administrators and staff given &quot;Manage places to stay&quot;. You can close dates on the calendar.</p>}
+            {!status.enabled && (
+                <p className="mb-3 text-sm text-zinc-500">Prepare listings now. You can send each one to Kastaem to review once places to stay are switched on.</p>
+            )}
             {list.isLoading && <LoadingRows />}
             {list.error && <Notice tone="error">{msg(list.error)}</Notice>}
-            {list.data?.length === 0 && <EmptyState title="No listings yet" text="Add a room or home, with at least 3 photos, and send it to Kastaem to review." />}
+            {list.data?.length === 0 && (
+                <EmptyState
+                    title="No listings yet"
+                    text={
+                        status.placeKind === 'units'
+                            ? 'Pick a free unit from your properties, add at least 3 photos, and send it to Kastaem to review.'
+                            : status.placeKind === 'rooms'
+                              ? 'Add each room type (say, Deluxe double) with how many such rooms you have and at least 3 photos.'
+                              : 'Add a home with at least 3 photos, and send it to Kastaem to review.'
+                    }
+                />
+            )}
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
                 {list.data?.map((l) => (
                     <button key={l.id} type="button" onClick={() => setOpen(l.id)} className="rounded-xl p-2 text-left ring-1 ring-zinc-200 hover:ring-zinc-400 dark:ring-zinc-700">
@@ -448,7 +582,9 @@ function Listings({ status }: { status: HostStatus }) {
                                 <p className="text-sm text-zinc-500">
                                     {l.area ? `${l.area}, ` : ''}
                                     {l.city} · {kes(l.nightlyPriceKes)} a night
+                                    {(l.rooms ?? 1) > 1 ? ` · ${l.rooms} rooms` : ''}
                                 </p>
+                                {l.unitName && <p className="text-xs text-zinc-500">{l.unitName}</p>}
                             </div>
                             <Badge color={LISTING_STATUS[l.status].color}>{LISTING_STATUS[l.status].label}</Badge>
                         </div>
@@ -497,32 +633,109 @@ function toInput(l: Listing): ListingInput {
         title, description, kind, address, area, city, county, latitude, longitude, maxGuests, bedrooms, beds,
         bathrooms: Number(bathrooms), amenities, houseRules, checkInFrom, checkOutBy,
         nightlyPriceKes: Number(nightlyPriceKes), cleaningFeeKes: Number(cleaningFeeKes), minNights, maxNights, instantBook, cancellation, unitId,
+        rooms: l.rooms ?? 1,
     }
 }
 
-function Field({ label, hint, children, wide }: { label: string; hint?: string; children: React.ReactNode; wide?: boolean }) {
+function Field({ label, hint, children, wide, error }: { label: string; hint?: string; children: React.ReactNode; wide?: boolean; error?: string }) {
     return (
         <label className={wide ? 'col-span-2 block text-sm' : 'block text-sm'}>
-            <span className="font-medium text-zinc-900 dark:text-white">{label}</span>
+            <span className={error ? 'font-medium text-red-600 dark:text-red-500' : 'font-medium text-zinc-900 dark:text-white'}>{label}</span>
             {hint && <span className="block text-xs text-zinc-500">{hint}</span>}
             <div className="mt-1">{children}</div>
+            {error && <span className="mt-1 block text-xs text-red-600 dark:text-red-500">{error}</span>}
         </label>
     )
 }
 
+type ListingField = keyof ListingInput | 'photos'
+
+/**
+ * What's missing or wrong, by field: the backend's rules (src/stays/host.rs `clean`, and
+ * `h_submit` for sending), checked here first so the form can point at each field instead
+ * of one message at a time. `forSend` adds what Kastaem needs to review it.
+ */
+function listingProblems(f: ListingInput, o: { realEstate: boolean; photoCount: number; forSend: boolean }) {
+    const p: Partial<Record<ListingField, string>> = {}
+    const n = (x: number | null | undefined) => (x === null || x === undefined || Number.isNaN(x) ? null : Number(x))
+    const within = (x: number | null | undefined, lo: number, hi: number) => {
+        const v = n(x)
+        return v !== null && v >= lo && v <= hi
+    }
+    if (o.realEstate && !f.unitId) p.unitId = 'Choose which of your units this is'
+    if (f.title.trim().length < 3) p.title = 'Give the listing a title'
+    if (!f.city.trim()) p.city = 'Enter the town or city'
+    if (!within(f.maxGuests, 1, 50)) p.maxGuests = 'From 1 to 50 guests'
+    if (!within(f.bedrooms, 0, 50)) p.bedrooms = 'From 0 to 50'
+    if (!within(f.beds, 0, 100)) p.beds = 'From 0 to 100'
+    if (!within(f.bathrooms, 0, 50)) p.bathrooms = 'From 0 to 50'
+    if (!within(f.minNights, 1, 90)) p.minNights = 'From 1 to 90 nights'
+    if (!within(f.maxNights, 1, 90)) p.maxNights = 'From 1 to 90 nights'
+    else if (within(f.minNights, 1, 90) && Number(f.minNights) > Number(f.maxNights)) p.maxNights = 'At least the fewest nights'
+    if (!within(f.nightlyPriceKes, 100, 1_000_000)) p.nightlyPriceKes = 'At least KES 100'
+    if (!within(f.cleaningFeeKes, 0, 100_000)) p.cleaningFeeKes = 'From KES 0 to 100,000'
+    if (n(f.latitude) !== null && Math.abs(Number(f.latitude)) > 90) p.latitude = 'Between -90 and 90'
+    if (n(f.longitude) !== null && Math.abs(Number(f.longitude)) > 180) p.longitude = 'Between -180 and 180'
+    if (f.rooms !== undefined && f.rooms !== null && !within(f.rooms, 1, 500)) p.rooms = 'From 1 to 500'
+    if (!/^\d{1,2}:\d{2}$/.test(f.checkInFrom.trim())) p.checkInFrom = 'Enter a time, e.g. 14:00'
+    if (!/^\d{1,2}:\d{2}$/.test(f.checkOutBy.trim())) p.checkOutBy = 'Enter a time, e.g. 10:00'
+    if (o.forSend) {
+        if (f.description.trim().length < 50) p.description = `At least 50 characters (${f.description.trim().length} so far)`
+        if (!f.address.trim()) p.address = 'Needed before sending: given to guests once they have paid'
+        if (!f.area.trim()) p.area = 'Needed before sending: the neighbourhood, e.g. Kilimani'
+        if (o.photoCount < 3) p.photos = `Add at least 3 photos (${o.photoCount} so far)`
+    }
+    return p
+}
+
 function ListingDialog({ id, status, onClose, onCreated }: { id: string | null; status: HostStatus; onClose: () => void; onCreated: (id: string) => void }) {
     const qc = useQueryClient()
-    const q = useQuery({ queryKey: ['stays', 'listing', id], queryFn: () => staysApi.listing(id!), enabled: !!id })
+    const q = useQuery({ queryKey: ['stays', 'listing', id], queryFn: () => staysApi.listing(id!), enabled: !!id, ...FRESH })
     const l = q.data
     const [form, setForm] = useState<ListingInput>(BLANK)
     const [error, setError] = useState<string | null>(null)
     const [notice, setNotice] = useState<string | null>(null)
+    // Fields are marked only after Save or Send was tried, then follow the edits live
+    const [tried, setTried] = useState<'save' | 'send' | null>(null)
     const [block, setBlock] = useState({ startsOn: '', endsOn: '', note: '' })
     const fileRef = useRef<HTMLInputElement>(null)
     const admin = status.canManageListings
+    const realEstate = status.placeKind === 'units'
+    // Fetched fresh each time the form opens: units are added, let and freed under Real
+    // estate, and a cached list (the app keeps answers for minutes) said "no units" after
+    // one had been added
+    const units = useQuery({ queryKey: ['stays', 'units'], queryFn: staysApi.units, enabled: realEstate, staleTime: 0, refetchOnMount: 'always' })
+    // A real-estate business lists its units, so a new listing needs a free one. Only
+    // judged on this opening's answer, never a cached one.
+    const noFreeUnits = realEstate && !form.unitId && units.isFetchedAfterMount && !!units.data && !units.data.some((u) => u.canList)
     useEffect(() => {
         if (l) setForm(toInput(l))
-    }, [l])
+        else if (!id && status.placeKind === 'rooms') setForm((f) => ({ ...f, kind: 'room' }))
+    }, [l, id, status.placeKind])
+    /** Linking a unit fills in what the property and unit already say */
+    const pickUnit = (unitId: string) => {
+        const u: Unit | undefined = units.data?.find((x) => x.id === unitId)
+        setForm((f) => ({
+            ...f,
+            unitId: unitId || null,
+            rooms: 1,
+            ...(u && {
+                title: f.title || `${u.propertyName}, unit ${u.unitNumber}`,
+                kind: ['villa', 'townhouse'].includes(u.unitType ?? '') ? 'house' : 'apartment',
+                address: f.address || [u.propertyName, `unit ${u.unitNumber}`, u.address].filter(Boolean).join(', '),
+                // A property's "city" is often its neighbourhood (Roysambu, county Nairobi):
+                // then that's the area guests see before booking, and the county is the city
+                ...(u.city && u.county && u.city.trim().toLowerCase() !== u.county.trim().toLowerCase()
+                    ? { area: f.area || u.city, city: f.city || u.county }
+                    : { city: f.city || u.city || '' }),
+                county: f.county || u.county || '',
+                latitude: f.latitude ?? u.latitude,
+                longitude: f.longitude ?? u.longitude,
+                bedrooms: u.bedrooms ?? f.bedrooms,
+                bathrooms: u.bathrooms ?? f.bathrooms,
+            }),
+        }))
+    }
     const set = <K extends keyof ListingInput>(k: K, v: ListingInput[K]) => setForm((f) => ({ ...f, [k]: v }))
     const num = (k: keyof ListingInput) => (e: React.ChangeEvent<HTMLInputElement>) => set(k, (e.target.value === '' ? null : Number(e.target.value)) as never)
 
@@ -541,7 +754,26 @@ function ListingDialog({ id, status, onClose, onCreated }: { id: string | null; 
         onError: (e) => setError(msg(e)),
     })
 
-    const save = () => run.mutate(() => (id ? staysApi.update(id, { ...form, photos: l?.photos.map((p) => p.key) }) : staysApi.create(form)))
+    const problems = tried ? listingProblems(form, { realEstate, photoCount: l?.photos.length ?? 0, forSend: tried === 'send' }) : {}
+    const bad = (k: ListingField) => (problems[k] ? { invalid: true } : {})
+    /** Checks first; if anything's wrong, marks it and moves to the first marked field */
+    const ready = (forSend: boolean) => {
+        const found = listingProblems(form, { realEstate, photoCount: l?.photos.length ?? 0, forSend })
+        setTried(forSend ? 'send' : 'save')
+        if (Object.keys(found).length === 0) return true
+        setNotice(null)
+        setError(`Fix the ${Object.keys(found).length === 1 ? 'field' : `${Object.keys(found).length} fields`} marked in red.`)
+        setTimeout(() => document.querySelector('[data-invalid], [data-photos-invalid]')?.scrollIntoView({ block: 'center', behavior: 'smooth' }), 0)
+        return false
+    }
+    const save = () => ready(false) && run.mutate(() => (id ? staysApi.update(id, { ...form, photos: l?.photos.map((p) => p.key) }) : staysApi.create(form)))
+    const send = () =>
+        l &&
+        ready(true) &&
+        run.mutate(async () => {
+            await staysApi.update(l.id, { ...form, photos: l.photos.map((p) => p.key) })
+            return staysApi.submit(l.id)
+        })
     const movePhoto = (i: number, by: number) => {
         if (!l || !id) return
         const keys = l.photos.map((p) => p.key)
@@ -571,6 +803,11 @@ function ListingDialog({ id, status, onClose, onCreated }: { id: string | null; 
                     <section>
                         <h3 className="mb-2 font-semibold">Photos</h3>
                         <p className="mb-2 text-sm text-zinc-500">At least 3. The first is the cover. Location and camera details are removed from uploads.</p>
+                        {problems.photos && (
+                            <p data-photos-invalid className="mb-2 text-sm font-medium text-red-600 dark:text-red-500">
+                                {problems.photos}
+                            </p>
+                        )}
                         <div className="grid grid-cols-3 gap-3 md:grid-cols-5">
                             {l.photos.map((p, i) => (
                                 <div key={p.key} className="space-y-1">
@@ -604,7 +841,11 @@ function ListingDialog({ id, status, onClose, onCreated }: { id: string | null; 
                                         e.target.value = ''
                                         run.mutate(async () => {
                                             let last: Listing | undefined
-                                            for (const f of files) last = await staysApi.uploadPhoto(id, f)
+                                            for (const f of files) {
+                                                last = await staysApi.uploadPhoto(id, f)
+                                                // Show each photo as soon as it's in, not after the list is fetched again
+                                                qc.setQueryData(['stays', 'listing', id], last)
+                                            }
                                             return last
                                         })
                                     }}
@@ -618,11 +859,53 @@ function ListingDialog({ id, status, onClose, onCreated }: { id: string | null; 
                 )}
 
                 <fieldset disabled={!admin} className="grid grid-cols-2 gap-4">
-                    <Field label="Title" wide>
-                        <Input value={form.title} onChange={(e) => set('title', e.target.value)} placeholder="Garden flat in Kilimani" />
+                    {realEstate && (
+                        <Field
+                            label="Unit"
+                            error={problems.unitId}
+                            hint={
+                                noFreeUnits
+                                    ? undefined
+                                    : 'Which of your units this is. Its address and rooms are filled in for you. Only free units (available in Real estate) can be listed.'
+                            }
+                            wide
+                        >
+                            {noFreeUnits ? (
+                                <div className="rounded-lg border border-zinc-200 p-3 text-sm dark:border-zinc-700">
+                                    <p className="text-zinc-600 dark:text-zinc-300">
+                                        {units.data?.length
+                                            ? 'None of your units is free to list: each has a tenant, is reserved, is under maintenance or is already listed.'
+                                            : 'You have no units yet. Places you list are your units, so add a property and its units first.'}
+                                    </p>
+                                    <div className="mt-2 flex gap-2">
+                                        <Button outline href="/dashboard/real-estate/properties">
+                                            Properties
+                                        </Button>
+                                        <Button outline href="/dashboard/real-estate/units">
+                                            Units
+                                        </Button>
+                                    </div>
+                                </div>
+                            ) : (
+                                <Select {...bad('unitId')} value={form.unitId ?? ''} onChange={(e) => pickUnit(e.target.value)}>
+                                    <option value="" disabled>
+                                        Choose a unit
+                                    </option>
+                                    {units.data?.map((u) => (
+                                        <option key={u.id} value={u.id} disabled={!u.canList && u.id !== form.unitId}>
+                                            {u.propertyName}, unit {u.unitNumber}
+                                            {u.id === form.unitId ? '' : u.listingId ? ' (already listed)' : u.busy ? ` (${u.busy})` : ''}
+                                        </option>
+                                    ))}
+                                </Select>
+                            )}
+                        </Field>
+                    )}
+                    <Field label="Title" error={problems.title} wide>
+                        <Input {...bad('title')} value={form.title} onChange={(e) => set('title', e.target.value)} placeholder="Garden flat in Kilimani" />
                     </Field>
-                    <Field label="Description" hint="What guests should know: the space, the area, getting there. At least 50 characters." wide>
-                        <Textarea rows={4} value={form.description} onChange={(e) => set('description', e.target.value)} />
+                    <Field label="Description" error={problems.description} hint="What guests should know: the space, the area, getting there. At least 50 characters." wide>
+                        <Textarea {...bad('description')} rows={4} value={form.description} onChange={(e) => set('description', e.target.value)} />
                     </Field>
                     <Field label="Kind of place">
                         <Select value={form.kind} onChange={(e) => set('kind', e.target.value as ListingInput['kind'])}>
@@ -632,53 +915,58 @@ function ListingDialog({ id, status, onClose, onCreated }: { id: string | null; 
                             <option value="other">Something else</option>
                         </Select>
                     </Field>
-                    <Field label="Sleeps (guests)">
-                        <Input type="number" min={1} max={50} value={form.maxGuests} onChange={num('maxGuests')} />
+                    {!form.unitId && (form.kind === 'room' || status.placeKind === 'rooms') && (
+                        <Field label="Rooms of this type" error={problems.rooms} hint="Identical rooms you rent at this price, e.g. 12 deluxe doubles. A night is full once they're all booked.">
+                            <Input {...bad('rooms')} type="number" min={1} max={500} value={form.rooms ?? 1} onChange={num('rooms')} />
+                        </Field>
+                    )}
+                    <Field label="Sleeps (guests)" error={problems.maxGuests}>
+                        <Input {...bad('maxGuests')} type="number" min={1} max={50} value={form.maxGuests} onChange={num('maxGuests')} />
                     </Field>
-                    <Field label="Bedrooms">
-                        <Input type="number" min={0} value={form.bedrooms} onChange={num('bedrooms')} />
+                    <Field label="Bedrooms" error={problems.bedrooms}>
+                        <Input {...bad('bedrooms')} type="number" min={0} value={form.bedrooms} onChange={num('bedrooms')} />
                     </Field>
-                    <Field label="Beds">
-                        <Input type="number" min={0} value={form.beds} onChange={num('beds')} />
+                    <Field label="Beds" error={problems.beds}>
+                        <Input {...bad('beds')} type="number" min={0} value={form.beds} onChange={num('beds')} />
                     </Field>
-                    <Field label="Bathrooms">
-                        <Input type="number" min={0} step={0.5} value={form.bathrooms} onChange={num('bathrooms')} />
+                    <Field label="Bathrooms" error={problems.bathrooms}>
+                        <Input {...bad('bathrooms')} type="number" min={0} step={0.5} value={form.bathrooms} onChange={num('bathrooms')} />
                     </Field>
-                    <Field label="Area" hint="Shown before booking, e.g. Kilimani">
-                        <Input value={form.area} onChange={(e) => set('area', e.target.value)} />
+                    <Field label="Area" error={problems.area} hint="Needed before you send it to Kastaem. The neighbourhood guests see before booking, e.g. Kilimani">
+                        <Input {...bad('area')} value={form.area} onChange={(e) => set('area', e.target.value)} />
                     </Field>
-                    <Field label="Town or city">
-                        <Input value={form.city} onChange={(e) => set('city', e.target.value)} />
+                    <Field label="Town or city" error={problems.city}>
+                        <Input {...bad('city')} value={form.city} onChange={(e) => set('city', e.target.value)} />
                     </Field>
                     <Field label="County">
                         <Input value={form.county ?? ''} onChange={(e) => set('county', e.target.value)} />
                     </Field>
-                    <Field label="Address" hint="Given to guests only once they've paid" wide>
-                        <Input value={form.address} onChange={(e) => set('address', e.target.value)} />
+                    <Field label="Address" error={problems.address} hint="Given to guests only once they've paid" wide>
+                        <Input {...bad('address')} value={form.address} onChange={(e) => set('address', e.target.value)} />
                     </Field>
-                    <Field label="Latitude" hint="For the map and search nearby (optional)">
-                        <Input type="number" step="any" value={form.latitude ?? ''} onChange={num('latitude')} />
+                    <Field label="Latitude" error={problems.latitude} hint="For the map and search nearby (optional)">
+                        <Input {...bad('latitude')} type="number" step="any" value={form.latitude ?? ''} onChange={num('latitude')} />
                     </Field>
-                    <Field label="Longitude">
-                        <Input type="number" step="any" value={form.longitude ?? ''} onChange={num('longitude')} />
+                    <Field label="Longitude" error={problems.longitude}>
+                        <Input {...bad('longitude')} type="number" step="any" value={form.longitude ?? ''} onChange={num('longitude')} />
                     </Field>
-                    <Field label="Price a night (KES)">
-                        <Input type="number" min={100} value={form.nightlyPriceKes} onChange={num('nightlyPriceKes')} />
+                    <Field label="Price a night (KES)" error={problems.nightlyPriceKes}>
+                        <Input {...bad('nightlyPriceKes')} type="number" min={100} value={form.nightlyPriceKes} onChange={num('nightlyPriceKes')} />
                     </Field>
-                    <Field label="Cleaning fee (KES, once per stay)">
-                        <Input type="number" min={0} value={form.cleaningFeeKes} onChange={num('cleaningFeeKes')} />
+                    <Field label="Cleaning fee (KES, once per stay)" error={problems.cleaningFeeKes}>
+                        <Input {...bad('cleaningFeeKes')} type="number" min={0} value={form.cleaningFeeKes} onChange={num('cleaningFeeKes')} />
                     </Field>
-                    <Field label="Fewest nights">
-                        <Input type="number" min={1} max={90} value={form.minNights} onChange={num('minNights')} />
+                    <Field label="Fewest nights" error={problems.minNights}>
+                        <Input {...bad('minNights')} type="number" min={1} max={90} value={form.minNights} onChange={num('minNights')} />
                     </Field>
-                    <Field label="Most nights">
-                        <Input type="number" min={1} max={90} value={form.maxNights} onChange={num('maxNights')} />
+                    <Field label="Most nights" error={problems.maxNights}>
+                        <Input {...bad('maxNights')} type="number" min={1} max={90} value={form.maxNights} onChange={num('maxNights')} />
                     </Field>
-                    <Field label="Check-in from">
-                        <Input type="time" value={form.checkInFrom} onChange={(e) => set('checkInFrom', e.target.value)} />
+                    <Field label="Check-in from" error={problems.checkInFrom}>
+                        <Input {...bad('checkInFrom')} type="time" value={form.checkInFrom} onChange={(e) => set('checkInFrom', e.target.value)} />
                     </Field>
-                    <Field label="Check-out by">
-                        <Input type="time" value={form.checkOutBy} onChange={(e) => set('checkOutBy', e.target.value)} />
+                    <Field label="Check-out by" error={problems.checkOutBy}>
+                        <Input {...bad('checkOutBy')} type="time" value={form.checkOutBy} onChange={(e) => set('checkOutBy', e.target.value)} />
                     </Field>
                     <Field label="Cancellation" hint={status.cancellationRules.find((r) => r.key === form.cancellation)?.rule} wide>
                         <Select value={form.cancellation} onChange={(e) => set('cancellation', e.target.value as Cancellation)}>
@@ -797,8 +1085,8 @@ function ListingDialog({ id, status, onClose, onCreated }: { id: string | null; 
                         {id ? 'Save changes' : 'Create and add photos'}
                     </Button>
                 )}
-                {admin && l && (l.status === 'draft' || l.status === 'rejected') && (
-                    <Button color="dark/zinc" disabled={run.isPending} onClick={() => run.mutate(async () => { await staysApi.update(l.id, { ...form, photos: l.photos.map((p) => p.key) }); return staysApi.submit(l.id) })}>
+                {admin && l && (l.status === 'draft' || l.status === 'rejected') && status.enabled && (
+                    <Button color="dark/zinc" disabled={run.isPending} onClick={send}>
                         Send to Kastaem
                     </Button>
                 )}
@@ -815,7 +1103,7 @@ function ListingDialog({ id, status, onClose, onCreated }: { id: string | null; 
 // ---------------------------------------------------------------------------------
 
 function EarningsView({ status }: { status: HostStatus }) {
-    const q = useQuery({ queryKey: ['stays', 'earnings'], queryFn: staysApi.earnings })
+    const q = useQuery({ queryKey: ['stays', 'earnings'], queryFn: staysApi.earnings, ...FRESH })
     const e = q.data
     return (
         <div className="space-y-6">
@@ -829,7 +1117,13 @@ function EarningsView({ status }: { status: HostStatus }) {
                 ]}
             />
             {q.error && <Notice tone="error">{msg(q.error)}</Notice>}
-            <Notice>Kastaem sends what&apos;s payable by M-Pesa or bank transfer and emails you each payment.</Notice>
+            {e && (
+                <Notice>
+                    {e.paidTo === 'wallet'
+                        ? 'What’s payable goes into your business’s Kastaem wallet by itself, and Kastaem emails you each payment.'
+                        : 'Kastaem sends what’s payable by M-Pesa or bank transfer and emails you each payment.'}
+                </Notice>
+            )}
             <Panel title="Stays">
                 {e?.items.length === 0 && <EmptyState title="Nothing yet" text="You're owed for a stay once the guest checks in." />}
                 <table className="w-full text-left text-sm">
@@ -853,7 +1147,7 @@ function EarningsView({ status }: { status: HostStatus }) {
                     <ul className="space-y-1 text-sm">
                         {e.payouts.map((p) => (
                             <li key={p.reference + p.paidAt}>
-                                {when(p.paidAt)}: {kes(p.amountKes)} by {p.method === 'mpesa' ? 'M-Pesa' : 'bank'} ({p.reference})
+                                {when(p.paidAt)}: {kes(p.amountKes)} {p.method === 'wallet' ? 'into your Kastaem wallet' : `by ${p.method === 'mpesa' ? 'M-Pesa' : 'bank'}`} ({p.reference})
                             </li>
                         ))}
                     </ul>

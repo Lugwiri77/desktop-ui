@@ -55,8 +55,11 @@ const createQueryClientInstance = () => new QueryClient({
       networkMode: 'offlineFirst',
     },
     mutations: {
-      // Retry mutations once on failure
-      retry: 1,
+      // Never sent twice on their own. A write isn't safe to repeat: an identity pass works
+      // once, so a retried check-in or gate scan answered "already scanned" and hid the real
+      // reason; a retried payment or booking could happen twice. Writes made offline are
+      // queued separately (graphqlOrQueue) and sent when the connection is back.
+      retry: false,
 
       // OFFLINE-FIRST MODE: Mutations will be queued when offline
       // The offline queue system will handle retry when connection is restored

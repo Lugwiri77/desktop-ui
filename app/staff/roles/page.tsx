@@ -169,6 +169,17 @@ const GROUPS: Group[] = [
     ],
   },
   {
+    title: 'Places to stay',
+    text: 'Everyone in the business can see bookings and check guests in. Asking Kastaem to host stays with administrators.',
+    sections: [
+      {
+        items: [
+          { key: 'can_manage_stays', label: 'Manage places to stay', text: 'Create and change listings, link them to your units, add photos, pause and list again' },
+        ],
+      },
+    ],
+  },
+  {
     title: 'System',
     sections: [
       {

@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
+import { graphql } from '../../../lib/graphql';
 import { Table, TableHead, TableBody, TableRow, TableHeader, TableCell } from '../../components/table';
 import { Badge } from '../../components/badge';
 import { Heading } from '../../components/heading';
@@ -42,11 +43,6 @@ export default function CourseEnrollmentTable({
     setError(null);
 
     try {
-      const token = localStorage.getItem('access_token');
-      if (!token) {
-        throw new Error('Not authenticated');
-      }
-
       const query = `
         query GetCourseEnrollments($studentId: String!) {
           getCourseEnrollments(studentId: $studentId) {
@@ -67,25 +63,9 @@ export default function CourseEnrollmentTable({
         }
       `;
 
-      const response = await fetch('http://localhost:8080/graphql', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({
-          query,
-          variables: { studentId },
-        }),
-      });
+      const data = await graphql<{ getCourseEnrollments: CourseEnrollment[] | null }>(query, { studentId });
 
-      const result = await response.json();
-
-      if (result.errors) {
-        throw new Error(result.errors[0].message);
-      }
-
-      setEnrollments(result.data.getCourseEnrollments || []);
+      setEnrollments(data.getCourseEnrollments || []);
     } catch (err) {
       console.error('Error fetching enrollments:', err);
       setError(err instanceof Error ? err.message : 'Failed to load course enrollments');

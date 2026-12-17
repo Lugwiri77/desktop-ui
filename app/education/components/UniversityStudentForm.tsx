@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
+import { graphql } from '../../../lib/graphql';
 import { Button } from '../../components/button';
 import { Input } from '../../components/input';
 import { Select } from '../../components/select';
@@ -158,11 +159,6 @@ export default function UniversityStudentForm({
     setSuccess(false);
 
     try {
-      const token = localStorage.getItem('access_token');
-      if (!token) {
-        throw new Error('Not authenticated');
-      }
-
       const mutation = `
         mutation AddUniversityDetails($input: AddUniversityDetailsInput!) {
           addUniversityDetails(input: $input) {
@@ -214,23 +210,7 @@ export default function UniversityStudentForm({
         },
       };
 
-      const response = await fetch('http://localhost:8080/graphql', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({
-          query: mutation,
-          variables,
-        }),
-      });
-
-      const result = await response.json();
-
-      if (result.errors) {
-        throw new Error(result.errors[0].message);
-      }
+      await graphql(mutation, variables);
 
       setSuccess(true);
       if (onSuccess) {

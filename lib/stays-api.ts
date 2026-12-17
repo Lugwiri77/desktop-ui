@@ -10,10 +10,35 @@ export type ListingStatus = 'draft' | 'pending_review' | 'listed' | 'paused' | '
 export type BookingStatus = 'requested' | 'awaiting_payment' | 'confirmed' | 'checked_in' | 'completed' | 'declined' | 'expired' | 'cancelled'
 export type Cancellation = 'flexible' | 'moderate' | 'strict'
 
+export type PlaceKind = 'units' | 'rooms' | 'homes'
+
+export interface HostRequest {
+    id: string
+    placeKind: PlaceKind
+    placeCount: number
+    licenceNumber: string | null
+    note: string | null
+    status: 'pending' | 'approved' | 'declined' | 'withdrawn'
+    decisionNote: string | null
+    decidedAt: string | null
+    createdAt: string
+}
+
 export interface HostStatus {
     enabled: boolean
+    /** A kind of business that may host: real estate, or accommodation (hotels, B&Bs…) */
+    eligible: boolean
+    notEligibleMessage: string | null
+    category: string | null
+    /** What it would list: units (real estate), rooms (hotels), homes (holiday rentals) */
+    placeKind: PlaceKind
+    /** The latest request to Kastaem to switch stays on */
+    request: HostRequest | null
     businessName: string
+    /** Administrators, and staff given "Manage places to stay" */
     canManageListings: boolean
+    /** Only administrators ask Kastaem to switch stays on */
+    canRequest: boolean
     amenities: { key: string; label: string }[]
     cancellationRules: { key: Cancellation; rule: string }[]
     guestFeePercent: number
@@ -49,6 +74,8 @@ export interface ListingInput {
     instantBook: boolean
     cancellation: Cancellation
     unitId?: string | null
+    /** How many identical rooms (a hotel's room type); 1 for a home or a unit */
+    rooms?: number
     /** Keys to keep, in order; left out = unchanged */
     photos?: string[]
 }
@@ -56,6 +83,7 @@ export interface ListingInput {
 export interface Listing extends Omit<ListingInput, 'photos'> {
     id: string
     propertyId: string | null
+    unitName: string | null
     photos: { key: string; url: string }[]
     status: ListingStatus
     reviewNote: string | null
@@ -95,9 +123,11 @@ export interface Booking {
     cancelledBy: 'guest' | 'host' | 'kastaem' | null
     cancelReason: string | null
     declineReason: string | null
+    /** The room given at check-in (hotels) */
+    room: string | null
     cancellationRule: string
     createdAt: string
-    listing: { id: string; title: string; coverPhotoUrl: string | null }
+    listing: { id: string; title: string; coverPhotoUrl: string | null; rooms: number }
     guest: { id: string; name: string; username: string; photoUrl: string | null; idChecked: boolean; phone: string | null }
     // On one booking's page
     guestReport?: Report | null
@@ -134,7 +164,30 @@ export interface CheckIn {
     message: string
 }
 
+export interface Unit {
+    id: string
+    unitNumber: string
+    unitType: string | null
+    status: string
+    bedrooms: number | null
+    bathrooms: number | null
+    propertyId: string
+    propertyName: string
+    address: string | null
+    city: string | null
+    county: string | null
+    latitude: number | null
+    longitude: number | null
+    listingId: string | null
+    /** Free (available in Real estate) and not already listed */
+    canList: boolean
+    /** Why it isn't free: "has a tenant", "is reserved", "is under maintenance" */
+    busy: string | null
+}
+
 export interface Earnings {
+    /** wallet: paid into the business's Kastaem wallet by itself; manual: by M-Pesa or bank */
+    paidTo: 'wallet' | 'manual'
     payableNowKes: number
     comingKes: number
     onHoldKes: number
@@ -147,6 +200,9 @@ const B = '/api/stays/host'
 
 export const staysApi = {
     status: () => get<HostStatus>(`${B}/status`),
+    request: (body: { placeKind: PlaceKind; placeCount: number; licenceNumber?: string; note?: string }) => post<HostStatus>(`${B}/request`, body),
+    withdrawRequest: () => post<HostStatus>(`${B}/request/withdraw`),
+    units: () => get<{ units: Unit[] }>(`${B}/units`).then((r) => r.units),
     listings: () => get<{ listings: Listing[] }>(`${B}/listings`).then((r) => r.listings),
     listing: (id: string) => get<Listing>(`${B}/listings/${id}`),
     create: (input: ListingInput) => post<Listing>(`${B}/listings`, input),
@@ -162,7 +218,7 @@ export const staysApi = {
     accept: (id: string) => post<Booking>(`${B}/bookings/${id}/accept`),
     decline: (id: string, reason?: string) => post<Booking>(`${B}/bookings/${id}/decline`, { reason }),
     cancel: (id: string, reason: string) => post<Booking>(`${B}/bookings/${id}/cancel`, { reason }),
-    checkIn: (id: string, code: string) => post<CheckIn>(`${B}/bookings/${id}/check-in`, { code }),
+    checkIn: (id: string, code: string, room?: string) => post<CheckIn>(`${B}/bookings/${id}/check-in`, { code, room: room || undefined }),
     noShow: (id: string) => post<Booking>(`${B}/bookings/${id}/no-show`),
     report: (id: string, reason: string, details?: string) => post<Booking>(`${B}/bookings/${id}/report`, { reason, details }),
     review: (id: string, rating: number, comment?: string) => post<Booking>(`${B}/bookings/${id}/review`, { rating, comment }),

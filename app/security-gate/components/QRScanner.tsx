@@ -131,8 +131,10 @@ export default function QRScanner({ onScanSuccess }: QRScannerProps) {
         const visit = bookedVisitOf(data);
         setLastScanResult({
           success: true,
-          message:
-              visit?.state === 'cleared'
+          message: data.stayGuest
+              // "Stay guest: staying at …": going to their own place, no one to send them to
+              ? data.stayGuest.message
+              : visit?.state === 'cleared'
                   ? `Booked visit — entry recorded, sent to ${visit.departmentName ?? visit.hostName ?? 'reception'}`
                   : 'Entry recorded successfully - Visitor verified',
           visitorName: data.visitorFullName,
@@ -141,8 +143,8 @@ export default function QRScanner({ onScanSuccess }: QRScannerProps) {
         setQrData('');
         onScanSuccess?.();
 
-        // Auto-clear result after 3 seconds
-        setTimeout(() => setLastScanResult(null), 3000);
+        // Auto-clear the result: a stay guest's line is longer, so it stays a little longer
+        setTimeout(() => setLastScanResult(null), data.stayGuest ? 8000 : 3000);
       }
     },
     onError: (error: any) => {
