@@ -186,14 +186,14 @@ export interface Unit {
 }
 
 export interface Earnings {
-    /** wallet: paid into the business's Kastaem wallet by itself; manual: by M-Pesa or bank */
-    paidTo: 'wallet' | 'manual'
+    /** Where the business chose to be paid (Payouts); null: not chosen, so nothing is paid out yet */
+    paidTo: string | null
     payableNowKes: number
     comingKes: number
     onHoldKes: number
     paidOutKes: number
     items: { bookingId: string; code: string; title: string; amountKes: number; remainingKes: number; availableAt: string; onHold: boolean; holdReason: string | null }[]
-    payouts: { amountKes: number; method: string; reference: string; paidAt: string }[]
+    payouts: { amountKes: number; method: string; reference: string | null; paidAt: string; status: string; to: string | null }[]
 }
 
 const B = '/api/stays/host'

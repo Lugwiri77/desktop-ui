@@ -1119,9 +1119,21 @@ function EarningsView({ status }: { status: HostStatus }) {
             {q.error && <Notice tone="error">{msg(q.error)}</Notice>}
             {e && (
                 <Notice>
-                    {e.paidTo === 'wallet'
-                        ? 'What’s payable goes into your business’s Kastaem wallet by itself, and Kastaem emails you each payment.'
-                        : 'Kastaem sends what’s payable by M-Pesa or bank transfer and emails you each payment.'}
+                    {e.paidTo ? (
+                        <>
+                            Kastaem pays what’s payable to {e.paidTo} once a day and emails you each payment.{' '}
+                            <a href="/payouts" className="underline">
+                                Change where you’re paid
+                            </a>
+                        </>
+                    ) : (
+                        <>
+                            Choose where Kastaem should pay you: nothing is paid out until you do.{' '}
+                            <a href="/payouts" className="underline">
+                                Choose in Payouts
+                            </a>
+                        </>
+                    )}
                 </Notice>
             )}
             <Panel title="Stays">
@@ -1146,8 +1158,9 @@ function EarningsView({ status }: { status: HostStatus }) {
                 <Panel title="Payments from Kastaem">
                     <ul className="space-y-1 text-sm">
                         {e.payouts.map((p) => (
-                            <li key={p.reference + p.paidAt}>
-                                {when(p.paidAt)}: {kes(p.amountKes)} {p.method === 'wallet' ? 'into your Kastaem wallet' : `by ${p.method === 'mpesa' ? 'M-Pesa' : 'bank'}`} ({p.reference})
+                            <li key={p.paidAt + p.amountKes}>
+                                {when(p.paidAt)}: {kes(p.amountKes)} {p.to ? `to ${p.to}` : p.method === 'wallet' ? 'into your Kastaem wallet' : `by ${p.method === 'mpesa' ? 'M-Pesa' : p.method}`}
+                                {p.reference ? ` (${p.reference})` : p.status === 'sending' ? ' (sending)' : p.status === 'due' ? ' (being sent by bank)' : ''}
                             </li>
                         ))}
                     </ul>

@@ -1,8 +1,9 @@
 /**
  * Work trips → Billing: for organisations Kastaem gives credit to (postpaid). Trips billed
  * to the organisation go on its account and come on one bill each month, with one KRA
- * eTIMS invoice. Pay by M-Pesa here, by the paybill with the bill number as the account,
- * or by bank transfer. New billed trips stop at the credit limit, or when a bill is
+ * eTIMS invoice. Pay here by M-Pesa or by card, Airtel Money or PesaLink (a Paystack page
+ * in the system browser), by the paybill with the bill number as the account, or by bank
+ * transfer. New billed trips stop at the credit limit, or when a bill is
  * overdue.
  *
  * Lives in app/work-trips/billing-tab.tsx (not a page: a page must have a default export, which is
@@ -15,9 +16,10 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Text } from '@/app/components/text';
 import { Badge } from '@/app/components/badge';
 import {
-    day, getBill, getBilling, kes, monthName, payBillMpesa, when, workError,
+    day, getBill, getBilling, kes, monthName, payBillCard, payBillMpesa, paymentMethodLabel, when, workError,
     BillTrip, HowToPay, OrgBill,
 } from '@/lib/work-trips-api';
+import { openCheckout } from '@/lib/pay-options';
 
 const card = 'card p-6';
 const input = 'w-full rounded-lg border border-line bg-surface px-3 py-2 text-sm shadow-sm focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20';
@@ -210,10 +212,28 @@ function TripsTable({ trips }: { trips: BillTrip[] }) {
 
 function BillDialog({ id, canPay, onClose, onDone, onError }: { id: string; canPay: boolean; onClose: () => void } & Handlers) {
     const qc = useQueryClient();
-    const { data, isLoading, error } = useQuery({ queryKey: ['workBill', id], queryFn: () => getBill(id), refetchInterval: 15_000 });
+    // While a card page is open, check more often: the bill shows paid once Paystack confirms
+    const [cardPage, setCardPage] = useState<string | null>(null);
+    const { data, isLoading, error } = useQuery({ queryKey: ['workBill', id], queryFn: () => getBill(id), refetchInterval: cardPage ? 5_000 : 15_000 });
     const [phone, setPhone] = useState('');
+    const [payWith, setPayWith] = useState<'mpesa' | 'card'>('mpesa');
     const [sending, setSending] = useState(false);
     const b = data?.bill;
+
+    const payByCard = async () => {
+        if (!b) return;
+        setSending(true);
+        try {
+            const r = await payBillCard(b.id);
+            setCardPage(r.checkout_url);
+            await openCheckout(r.checkout_url);
+            qc.invalidateQueries({ queryKey: ['workBill', id] });
+        } catch (e) {
+            onError(e);
+        } finally {
+            setSending(false);
+        }
+    };
 
     const pay = async () => {
         if (!b) return;
@@ -264,15 +284,54 @@ function BillDialog({ id, canPay, onClose, onDone, onError }: { id: string; canP
                             <div className="rounded-md bg-canvas p-4 print:hidden">
                                 {b.mpesa_pending ? (
                                     <Text className="text-sm">An M-Pesa request is waiting on a phone. Enter the PIN there, or wait a minute for it to expire.</Text>
-                                ) : (
-                                    <div className="flex flex-wrap items-end gap-3">
-                                        <div className="min-w-[14rem] flex-1">
-                                            <label className="mb-1 block text-sm font-medium">Pay {kes(Math.ceil(b.balance))} by M-Pesa from</label>
-                                            <input className={input} value={phone} placeholder="0712 345 678" onChange={(e) => setPhone(e.target.value)} />
+                                ) : b.card_pending || cardPage ? (
+                                    <div className="space-y-2">
+                                        <Text className="text-sm font-medium">
+                                            {cardPage ? 'Finish paying on the card page.' : 'A card payment was started and isn’t paid yet.'} This bill shows it once Paystack confirms the payment.
+                                        </Text>
+                                        <div className="flex flex-wrap gap-3">
+                                            {cardPage && (
+                                                <button className={secondary} onClick={() => openCheckout(cardPage)}>Open the card page again</button>
+                                            )}
+                                            <button className={secondary} disabled={sending} onClick={payByCard}>
+                                                {sending ? 'Opening…' : 'Start a new card payment'}
+                                            </button>
+                                            <button className={secondary} onClick={() => { setCardPage(null); setPayWith('mpesa'); }} hidden={!cardPage}>
+                                                Pay by M-Pesa instead
+                                            </button>
                                         </div>
-                                        <button className={primary} disabled={sending || phone.trim().length < 9} onClick={pay}>
-                                            {sending ? 'Sending…' : 'Send payment request'}
-                                        </button>
+                                    </div>
+                                ) : (
+                                    <div className="space-y-3">
+                                        <div className="flex flex-wrap gap-4 text-sm" role="radiogroup" aria-label="Pay with">
+                                            <span className="font-medium">Pay with</span>
+                                            <label className="flex items-center gap-2">
+                                                <input type="radio" name="bill-pay-with" checked={payWith === 'mpesa'} onChange={() => setPayWith('mpesa')} /> M-Pesa
+                                            </label>
+                                            <label className="flex items-center gap-2">
+                                                <input type="radio" name="bill-pay-with" checked={payWith === 'card'} onChange={() => setPayWith('card')} /> Card, Airtel Money or PesaLink
+                                            </label>
+                                        </div>
+                                        {payWith === 'mpesa' ? (
+                                            <div className="flex flex-wrap items-end gap-3">
+                                                <div className="min-w-[14rem] flex-1">
+                                                    <label className="mb-1 block text-sm font-medium">Pay {kes(Math.ceil(b.balance))} by M-Pesa from</label>
+                                                    <input className={input} value={phone} placeholder="0712 345 678" onChange={(e) => setPhone(e.target.value)} />
+                                                </div>
+                                                <button className={primary} disabled={sending || phone.trim().length < 9} onClick={pay}>
+                                                    {sending ? 'Sending…' : 'Send payment request'}
+                                                </button>
+                                            </div>
+                                        ) : (
+                                            <div className="flex flex-wrap items-center gap-3">
+                                                <Text className="min-w-[14rem] flex-1 text-sm">
+                                                    Pay {kes(b.balance)} on Paystack’s page in your browser. The receipt goes to your billing email.
+                                                </Text>
+                                                <button className={primary} disabled={sending} onClick={payByCard}>
+                                                    {sending ? 'Opening…' : `Pay ${kes(b.balance)} by card`}
+                                                </button>
+                                            </div>
+                                        )}
                                     </div>
                                 )}
                             </div>
@@ -286,7 +345,7 @@ function BillDialog({ id, canPay, onClose, onDone, onError }: { id: string; canP
                                 <ul className="space-y-1 text-sm">
                                     {data.payments.map((p) => (
                                         <li key={p.id}>
-                                            {day(p.received_on)} · {p.method === 'credit' ? 'Credit' : p.method === 'mpesa' ? 'M-Pesa' : 'Bank'} · {kes(p.amount)} · {p.reference}
+                                            {day(p.received_on)} · {paymentMethodLabel(p.method)} · {kes(p.amount)} · {p.reference}
                                         </li>
                                     ))}
                                 </ul>

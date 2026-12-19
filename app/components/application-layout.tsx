@@ -206,6 +206,7 @@ const NAV: NavGroup[] = [
     links: [
       { href: '/payments', label: 'Payments', icon: BanknotesIcon, match: exact('/payments') },
       { href: '/wallet', label: 'Wallet', icon: WalletIcon },
+      { href: '/payouts', label: 'Payouts', icon: BanknotesIcon },
       { href: '/payments/accounts', label: 'Payment accounts', icon: CreditCardIcon },
       { href: '/payments/invoices', label: 'Invoices', icon: DocumentDuplicateIcon },
       { href: '/payments/transactions', label: 'Transactions', icon: ClipboardDocumentListIcon },
@@ -234,7 +235,8 @@ const NAV: NavGroup[] = [
   },
   {
     heading: 'Security department',
-    show: (w) => !w.admin && w.manager && isSecurityDepartment(w.u.department),
+    // Its manager, and the administrator (who answers for it and may have no manager)
+    show: (w) => w.admin || (w.manager && isSecurityDepartment(w.u.department)),
     links: [
       { href: '/dashboard/department/security', label: 'Overview', icon: ChartBarIcon, match: (p) => p === '/dashboard/department/security' },
       { href: '/dashboard/department/security/gates', label: 'Gates and shifts', icon: ShieldCheckIcon },

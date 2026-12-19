@@ -14,6 +14,9 @@ The **Money** group in the sidebar, for administrators only. The rules behind it
 | Invoices | `app/payments/invoices/` | Every invoice sent, by status, with search; create and view |
 | Transactions | `app/payments/transactions/` | Placeholder: the server has no "all payments received" query yet |
 | Arrears | `app/payments/arrears/` | Invoices past due with money owed, oldest first |
+| Payouts | `app/payouts/` | Where Kastaem pays the organisation's (or person's) earnings from stays, tickets, paid chats and driving; what's owed and the payouts made. Also open to personal accounts. A change of destination waits a day (`lib/payouts-api.ts`) |
+| Pay with (tickets) | `app/events/components/BuyTicketsDialog.tsx`, `app/components/pay-method-picker.tsx` | The buyer chooses wallet, M-Pesa or card from `GET /api/pay-options` (`lib/pay-options.ts`); ways that can't be used are greyed out with the reason. Card opens Paystack's page in the system browser and the dialog waits for it like M-Pesa |
+| Work-trip bills | `app/work-trips/billing-tab.tsx` | An organisation on credit pays its monthly transport bill: M-Pesa (a request to a phone) or card, Airtel Money or PesaLink (Paystack's page in the system browser; the bill checks every 5 seconds until it shows paid, with "Open the card page again"). Also shows the paybill and bank details (`lib/work-trips-api.ts`) |
 | Reconciliation | `app/payments/reconciliation/` | Statement upload, automatic and manual matching |
 | School fees | `app/school-fees/` | Fee structures and bulk fee invoices (schools) |
 | Giving | `app/church-giving/` | Gifts by fund; funds and their giving QR codes (churches) |

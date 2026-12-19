@@ -1,29 +1,28 @@
 /**
  * Buying tickets (§19).
  *
- * ---------------------------------------------------------------------------
- * Paid from the wallet, in one transaction
- * ---------------------------------------------------------------------------
+ * Free tickets are issued at once. Otherwise the buyer chooses how to pay (wallet, M-Pesa
+ * or card: lib/pay-options.ts), with the server's choice already made. For M-Pesa the
+ * order waits while the buyer approves the request on their phone; for card while they pay
+ * on the Paystack page. This dialog asks the server every few seconds and shows the
+ * tickets once it's paid.
  *
- * `buyTickets` claims the stock, debits the buyer, credits the organiser, writes both
- * ledger entries and issues the codes inside a single database transaction. There is no
- * "reserved" state to hold and no basket to time out: either the whole thing happened or
- * none of it did.
- *
- * Which is why a refusal here is ordinary rather than exceptional — "somebody has just
- * taken the last two" is a normal answer, and the dialog shows the server's own sentence
- * instead of inventing one.
+ * A refusal here is ordinary — "somebody has just taken the last two" is a normal answer,
+ * and the dialog shows the server's own sentence instead of inventing one.
  */
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Loader2, Wallet } from 'lucide-react';
+import { Loader2, Smartphone } from 'lucide-react';
 import { Dialog, DialogActions, DialogBody, DialogTitle } from '../../components/dialog';
 import { Button } from '../../components/button';
 import { Input } from '../../components/input';
 import { Field, Label, Description } from '../../components/fieldset';
+import { PayMethodPicker } from '../../components/pay-method-picker';
+import { getPayOptions, openCheckout, PayMethod } from '@/lib/pay-options';
 import {
   buyTickets,
+  getTicketOrder,
   formatEventWhen,
   formatKes,
   getPriceBreakdown,
@@ -43,7 +42,40 @@ export default function BuyTicketsDialog({
   const [tierId, setTierId] = useState<string | null>(null);
   const [quantity, setQuantity] = useState(1);
   const [holderNames, setHolderNames] = useState<string[]>([]);
+  const [phone, setPhone] = useState('');
   const [result, setResult] = useState<{ ok: boolean; message: string } | null>(null);
+  /** An order waiting for the buyer to pay (M-Pesa on their phone, or the card page) */
+  const [waitingFor, setWaitingFor] = useState<string | null>(null);
+  const [payMethod, setPayMethod] = useState<PayMethod | null>(null);
+  /** The card page, to open again if it was closed */
+  const [checkoutUrl, setCheckoutUrl] = useState<string | null>(null);
+
+  // Ask the server how the payment went until it's paid or the order has expired
+  const order = useQuery({
+    queryKey: ['ticket-order', waitingFor],
+    queryFn: () => getTicketOrder(waitingFor!),
+    enabled: !!waitingFor,
+    refetchInterval: 3_000,
+  });
+  useEffect(() => {
+    const o = order.data;
+    if (!o || !waitingFor) return;
+    if (o.status === 'paid') {
+      setWaitingFor(null);
+      setResult({ ok: true, message: `Paid. ${o.quantity} ticket${o.quantity === 1 ? '' : 's'} for ${o.eventTitle}.` });
+      qc.invalidateQueries({ queryKey: ['events'] });
+      qc.invalidateQueries({ queryKey: ['my-tickets'] });
+    } else if (o.status === 'expired') {
+      setWaitingFor(null);
+      setResult({
+        ok: false,
+        message: o.paymentMessage
+          ? `The payment didn't go through: ${o.paymentMessage}. Try again.`
+          : 'The payment wasn\'t made in time, so the tickets went back on sale. Try again.',
+      });
+      qc.invalidateQueries({ queryKey: ['events'] });
+    }
+  }, [order.data, waitingFor, qc]);
 
   const tiers = event?.ticketTypes ?? [];
   const selected: TicketType | null =
@@ -67,14 +99,40 @@ export default function BuyTicketsDialog({
     staleTime: 60_000,
   });
 
+  const total = breakdown ? parseFloat(breakdown.buyerPaysKes) : 0;
+  const { data: payOptions } = useQuery({
+    queryKey: ['pay-options', 'ticket', total],
+    queryFn: () => getPayOptions('ticket', total),
+    enabled: total > 0,
+    staleTime: 30_000,
+  });
+  // The server's choice until the buyer picks; again if theirs stops being open
+  useEffect(() => {
+    if (!payOptions) return;
+    const open = payOptions.methods.find((m) => m.method === payMethod && m.available);
+    if (!open) setPayMethod(payOptions.default);
+  }, [payOptions, payMethod]);
+  const method: PayMethod | null = total > 0 ? payMethod : null;
+
   const purchase = useMutation({
     mutationFn: () =>
         buyTickets({
           ticketTypeId: selected!.id,
           quantity,
           holderNames: holderNames.filter((n) => n.trim().length > 0),
+          phoneNumber: method === 'mpesa' ? phone.trim() || undefined : undefined,
+          payMethod: method ?? undefined,
         }),
     onSuccess: (outcome) => {
+      if (outcome.success && outcome.order?.status === 'awaiting_payment') {
+        setResult(null);
+        setWaitingFor(outcome.order.id);
+        if (outcome.checkoutUrl) {
+          setCheckoutUrl(outcome.checkoutUrl);
+          openCheckout(outcome.checkoutUrl);
+        }
+        return;
+      }
       setResult({ ok: outcome.success, message: outcome.message });
       if (outcome.success) {
         qc.invalidateQueries({ queryKey: ['events'] });
@@ -93,7 +151,11 @@ export default function BuyTicketsDialog({
     setTierId(null);
     setQuantity(1);
     setHolderNames([]);
+    setPhone('');
     setResult(null);
+    setWaitingFor(null);
+    setCheckoutUrl(null);
+    setPayMethod(null);
     onClose();
   };
 
@@ -124,7 +186,29 @@ export default function BuyTicketsDialog({
               </div>
           )}
 
-          {result?.ok ? (
+          {waitingFor ? (
+              <div className="flex items-start gap-3 rounded-md border border-zinc-200 p-4 text-sm dark:border-zinc-700">
+                <Loader2 className="mt-0.5 size-4 shrink-0 animate-spin text-zinc-500" />
+                {checkoutUrl ? (
+                    <div>
+                      <p className="font-medium text-zinc-900 dark:text-white">Finish paying on the card page</p>
+                      <p className="text-zinc-600 dark:text-zinc-300">
+                        Pay {formatKes(order.data?.totalKes ?? breakdown?.buyerPaysKes ?? '0')} on the Paystack page that opened in
+                        your browser. The seats are held for you, and your tickets show here once it&apos;s paid.
+                      </p>
+                      <Button plain className="mt-2" onClick={() => openCheckout(checkoutUrl)}>Open the card page again</Button>
+                    </div>
+                ) : (
+                    <div>
+                      <p className="font-medium text-zinc-900 dark:text-white">Check your phone</p>
+                      <p className="text-zinc-600 dark:text-zinc-300">
+                        Enter your M-Pesa PIN to pay {formatKes(order.data?.totalKes ?? breakdown?.buyerPaysKes ?? '0')}. The seats
+                        are held for you for a few minutes, and your tickets show here once it&apos;s paid.
+                      </p>
+                    </div>
+                )}
+              </div>
+          ) : result?.ok ? (
               <p className="text-sm text-zinc-600 dark:text-zinc-300">
                 Your tickets are under <span className="font-medium">My tickets</span>, each with
                 its own code for the door.
@@ -238,12 +322,28 @@ export default function BuyTicketsDialog({
                               {formatKes(breakdown.commissionKes)}.
                             </p>
                         )}
-                        <p className="mt-2 flex items-center gap-1.5 text-xs text-zinc-500">
-                          <Wallet className="size-3.5" />
-                          Paid from your Kastaem wallet. Top it up under Wallet if the balance is
-                          short.
-                        </p>
                       </div>
+                      {total > 0 && payOptions && (
+                          <PayMethodPicker methods={payOptions.methods} value={payMethod} onChange={setPayMethod} />
+                      )}
+                      {total > 0 && method === 'mpesa' && (
+                          <Field>
+                            <Label>M-Pesa number</Label>
+                            <Description>
+                              <span className="inline-flex items-center gap-1">
+                                <Smartphone className="size-3.5" />
+                                A payment request goes to this phone. Leave blank to use your account&apos;s number.
+                              </span>
+                            </Description>
+                            <Input
+                                type="tel"
+                                inputMode="tel"
+                                placeholder="07XX XXX XXX"
+                                value={phone}
+                                onChange={(e) => setPhone(e.target.value)}
+                            />
+                          </Field>
+                      )}
                     </>
                 )}
               </div>
@@ -252,11 +352,11 @@ export default function BuyTicketsDialog({
 
         <DialogActions>
           <Button plain onClick={close}>
-            {result?.ok ? 'Done' : 'Cancel'}
+            {result?.ok ? 'Done' : waitingFor ? 'Close' : 'Cancel'}
           </Button>
-          {!result?.ok && !nothingOnSale && (
+          {!result?.ok && !nothingOnSale && !waitingFor && (
               <Button
-                  disabled={!selected || purchase.isPending}
+                  disabled={!selected || purchase.isPending || (total > 0 && !method)}
                   onClick={() => purchase.mutate()}
               >
                 {purchase.isPending && <Loader2 className="size-4 animate-spin" />}

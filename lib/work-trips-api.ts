@@ -484,6 +484,8 @@ export interface OrgBill {
     etims_invoice_no: number | null;
     /** An M-Pesa request is waiting on a phone */
     mpesa_pending: boolean;
+    /** A card checkout was opened and isn't paid yet */
+    card_pending: boolean;
 }
 
 export interface BillTrip {
@@ -501,7 +503,7 @@ export interface BillTrip {
 
 export interface BillPayment {
     id: string;
-    method: 'mpesa' | 'bank' | 'credit';
+    method: 'mpesa' | 'card' | 'bank' | 'credit';
     amount: number;
     reference: string;
     received_on: string;
@@ -525,6 +527,13 @@ export const getBill = (id: string) =>
 /** An M-Pesa request on that phone for what's left on the bill */
 export const payBillMpesa = (id: string, phone_number: string) =>
     post<{ ok: boolean; amount: number; message: string }>(`${BASE}/billing/bills/${id}/mpesa`, { phone_number });
+
+/** A Paystack page (card, Airtel Money, PesaLink) for what's left on the bill */
+export const payBillCard = (id: string) =>
+    post<{ ok: boolean; amount: number; checkout_url: string }>(`${BASE}/billing/bills/${id}/card`, {});
+
+export const paymentMethodLabel = (m: string) =>
+    m === 'credit' ? 'Credit' : m === 'mpesa' ? 'M-Pesa' : m === 'card' ? 'Card / Airtel Money / PesaLink' : 'Bank';
 
 export const day = (iso: string | null | undefined) =>
     iso ? new Date(iso.length === 10 ? `${iso}T00:00:00` : iso).toLocaleDateString('en-KE', { day: 'numeric', month: 'short', year: 'numeric' }) : '—';

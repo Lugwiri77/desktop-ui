@@ -1,14 +1,27 @@
 /**
- * Shared by the Security department screens. These are for the department's manager: the
- * server lets only them see the department's guards, shifts and figures.
+ * Shared by the Security department screens. These are for the department's manager and
+ * the organisation's administrator: the server lets only them see the department's guards,
+ * shifts and figures.
  */
 
 import { useQuery } from '@tanstack/react-query'
 import { getExternalSecurityStaff, getInternalSecurityStaff, type IncidentSeverity, type Shift } from '@/lib/security-department-api'
-import { isSecurityDepartmentManager, type UserInfo } from '@/lib/roles'
+import { isAdministrator, isSecurityDepartmentManager, type UserInfo } from '@/lib/roles'
 import { Badge } from '../../../components/badge'
 
-export const isSecurityManager = (u: UserInfo) => isSecurityDepartmentManager(u)
+/** The Security department's manager, or the organisation's administrator */
+export const isSecurityManager = (u: UserInfo) => isAdministrator(u.userRole) || isSecurityDepartmentManager(u)
+
+/** Who made a report or closed it, when the id isn't one of the department's people */
+export const BY_KIND: Record<string, string> = {
+    administrator: 'the administrator',
+    manager: 'the Security manager',
+    staff: 'department staff',
+    guard: 'a guard',
+}
+
+/** "the administrator" → "The administrator" */
+export const firstUp = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
 
 export const SEVERITY: Record<IncidentSeverity, { label: string; color: 'zinc' | 'amber' | 'orange' | 'red' }> = {
     LOW: { label: 'Low', color: 'zinc' },

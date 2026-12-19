@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * Security incidents for the department's manager: what guards reported, and closing them
+ * Security incidents for the department's manager and the administrator: what guards reported, and closing them
  * with a note of what was done. The manager can report one too.
  *
  * Fixed here: severity and status filters used lowercase values the server rejects, the
@@ -25,7 +25,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '.
 import { DesktopPage } from '../../../../components/desktop-page'
 import { EmptyState, LoadingRows, Notice, PageHeader, Panel, StatGrid, Tabs } from '../../../../components/kastaem-kit'
 import { addDays, localDate, message } from '../../../../payments/payments-ui'
-import { ago, dayAndTime, isSecurityManager, SEVERITY, SeverityBadge, useStaffNames } from '../security-ui'
+import { ago, BY_KIND, dayAndTime, firstUp, isSecurityManager, SEVERITY, SeverityBadge, useStaffNames } from '../security-ui'
 
 export default function IncidentsPage() {
     return <DesktopPage allow={isSecurityManager}>{() => <Incidents />}</DesktopPage>
@@ -138,7 +138,7 @@ function Incidents() {
                                         <TableCell className="max-w-md">
                                             <p className="font-medium text-ink">{i.incidentType}</p>
                                             <p className="line-clamp-2 whitespace-normal text-sm text-ink-muted">{i.description}</p>
-                                            <p className="text-xs text-ink-faint">Reported by {names.get(i.reportedByStaffId) ?? 'a guard'}</p>
+                                            <p className="text-xs text-ink-faint">Reported by {names.get(i.reportedByStaffId) ?? BY_KIND[i.reportedByKind] ?? 'a guard'}</p>
                                         </TableCell>
                                         <TableCell className="text-ink-muted">{gateLabel(i.location) || 'Not given'}</TableCell>
                                         <TableCell className="text-ink-muted" title={dayAndTime(i.incidentTime)}>
@@ -156,7 +156,7 @@ function Incidents() {
                                                 <>
                                                     <p className="line-clamp-2 whitespace-normal text-sm text-ink">{i.resolutionNotes}</p>
                                                     <p className="text-xs text-ink-faint">
-                                                        {i.resolvedByStaffId && `${names.get(i.resolvedByStaffId) ?? 'Someone'} · `}
+                                                        {i.resolvedByStaffId && `${names.get(i.resolvedByStaffId) ?? firstUp(BY_KIND[i.resolvedByKind ?? ''] ?? 'someone')} · `}
                                                         {i.resolvedAt && dayAndTime(i.resolvedAt)}
                                                     </p>
                                                 </>

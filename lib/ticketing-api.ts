@@ -112,6 +112,12 @@ export interface TicketOrder {
   refundedKes: string;
   tickets: Ticket[];
   createdAt: string;
+  /** wallet | mpesa | free */
+  paidBy: string;
+  /** An M-Pesa order: pay before this, or it expires and the seats go back on sale */
+  payBy?: string | null;
+  /** Why an M-Pesa payment didn't go through */
+  paymentMessage?: string | null;
 }
 
 export interface EventSales {
@@ -152,6 +158,8 @@ export interface PurchaseResult {
   order?: TicketOrder | null;
   /** What is left in the wallet, so the balance on screen need not be asked for again. */
   walletBalanceKes?: string | null;
+  /** Paying by card: the Paystack page to open; the order then waits like an M-Pesa one */
+  checkoutUrl?: string | null;
 }
 
 export interface TicketScanResult {
@@ -206,7 +214,7 @@ const TICKET_FIELDS = `
 `;
 
 const ORDER_FIELDS = `
-  id eventId eventTitle quantity totalKes status refundedKes createdAt
+  id eventId eventTitle quantity totalKes status refundedKes createdAt paidBy payBy paymentMessage
   tickets { ${TICKET_FIELDS} }
 `;
 
@@ -404,13 +412,37 @@ export interface BuyTicketsInput {
    * asked for yet is normal, and a gate can take a name at the door.
    */
   holderNames?: string[];
+  /** The M-Pesa number to pay from; default the account's phone */
+  phoneNumber?: string;
+  /** wallet | mpesa | card (lib/pay-options.ts); left out, the server's default */
+  payMethod?: 'wallet' | 'mpesa' | 'card';
+}
+
+/** One of my orders; checks M-Pesa first, so a payment just made shows at once */
+export async function getTicketOrder(id: string): Promise<TicketOrder | null> {
+  const data = await graphql<{ ticketOrder: TicketOrder | null }>(
+    `query($id: String!) { ticketOrder(id: $id) { ${ORDER_FIELDS} } }`,
+    { id }
+  );
+  return data.ticketOrder ?? null;
+}
+
+/** Calls an event off before it starts: every buyer is refunded in full, the way they paid */
+export async function cancelEvent(eventId: string, reason: string): Promise<EventResult> {
+  const data = await graphql<{ cancelEvent: EventResult }>(
+    `mutation($eventId: String!, $reason: String!) {
+       cancelEvent(eventId: $eventId, reason: $reason) { success message event { ${EVENT_FIELDS} } }
+     }`,
+    { eventId, reason }
+  );
+  return data.cancelEvent;
 }
 
 export async function buyTickets(input: BuyTicketsInput): Promise<PurchaseResult> {
   const data = await graphql<{ buyTickets: PurchaseResult }>(
     `mutation($input: BuyTicketsInput!) {
        buyTickets(input: $input) {
-         success message walletBalanceKes order { ${ORDER_FIELDS} }
+         success message walletBalanceKes checkoutUrl order { ${ORDER_FIELDS} }
        }
      }`,
     { input }

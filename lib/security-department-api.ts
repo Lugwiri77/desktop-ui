@@ -241,10 +241,13 @@ export interface SecurityIncident {
   description: string
   location: string
   reportedByStaffId: string
+  /** guard, manager, staff or administrator */
+  reportedByKind: string
   incidentTime: string
   resolved: boolean
   resolvedAt?: string | null
   resolvedByStaffId?: string | null
+  resolvedByKind?: string | null
   resolutionNotes?: string | null
   alertSent: boolean
 }
@@ -254,7 +257,7 @@ export async function getIncidents(params: { severity?: IncidentSeverity; resolv
   const data = await graphql<{ getIncidents: SecurityIncident[] }>(
     `query SecurityIncidents($severity: IncidentSeverity, $resolved: Boolean, $startDate: NaiveDate, $endDate: NaiveDate, $limit: Int) {
       getIncidents(severity: $severity, resolved: $resolved, startDate: $startDate, endDate: $endDate, limit: $limit) {
-        id incidentType severity description location reportedByStaffId incidentTime resolved resolvedAt resolvedByStaffId resolutionNotes alertSent
+        id incidentType severity description location reportedByStaffId reportedByKind incidentTime resolved resolvedAt resolvedByStaffId resolvedByKind resolutionNotes alertSent
       }
     }`,
     { limit: 100, ...params },

@@ -30,12 +30,15 @@ import {
   listEvents,
   listMyTickets,
   setEventPublished,
+  cancelEvent,
   tierUnavailableReason,
   TicketingEvent,
 } from '@/lib/ticketing-api'
 import { Badge } from '../components/badge'
 import { Button } from '../components/button'
 import { Input, InputGroup } from '../components/input'
+import { Dialog, DialogActions, DialogBody, DialogDescription, DialogTitle } from '../components/dialog'
+import { toast } from 'sonner'
 import { DesktopPage } from '../components/desktop-page'
 import { EmptyState, LoadingRows, Notice, PageHeader, Tabs } from '../components/kastaem-kit'
 import CreateEventDialog from './components/CreateEventDialog'
@@ -88,8 +91,13 @@ function Events({ isPersonal, isAdmin }: { isPersonal: boolean; isAdmin: boolean
 
   const publish = useMutation({
     mutationFn: ({ id, published }: { id: string; published: boolean }) => setEventPublished(id, published),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['events'] }),
+    onSuccess: (r) => {
+      if (!r.success) toast.error(r.message)
+      qc.invalidateQueries({ queryKey: ['events'] })
+    },
+    onError: (e: Error) => toast.error(e.message),
   })
+  const [cancelling, setCancelling] = useState<TicketingEvent | null>(null)
 
   const ticketingOff = isStaff && features && !features.enableEventTicketing
 
@@ -224,12 +232,14 @@ function Events({ isPersonal, isAdmin }: { isPersonal: boolean; isAdmin: boolean
                           onManageDoor={isAdmin ? () => setStaffing(event) : undefined}
                           onManageTiers={() => setPricing(event)}
                           onTogglePublished={() => publish.mutate({ id: event.id, published: event.status !== 'published' })}
+                          onCancel={isAdmin && event.status !== 'cancelled' && new Date(event.startsAt) > new Date() ? () => setCancelling(event) : undefined}
                       />
                   ))}
                 </ul>
             ))}
 
         {tab === 'door' && isStaff && <DoorScanner />}
+        {cancelling && <CancelEventDialog event={cancelling} onClose={() => setCancelling(null)} />}
 
         <CreateEventDialog open={creating} onClose={() => setCreating(false)} />
         <BuyTicketsDialog event={buying} onClose={() => setBuying(null)} />
@@ -279,6 +289,7 @@ function OurEventCard({
                         onTogglePublished,
                         onManageDoor,
                         onManageTiers,
+                        onCancel,
                       }: {
   event: TicketingEvent
   canPublish: boolean
@@ -290,6 +301,8 @@ function OurEventCard({
   onManageDoor?: () => void
   /** Any staff member: pricing is day-to-day work, like createTicketType on the server */
   onManageTiers: () => void
+  /** Administrators, before the event starts */
+  onCancel?: () => void
 }) {
   const [showSales, setShowSales] = useState(false)
   const { data: sales } = useQuery({
@@ -340,6 +353,11 @@ function OurEventCard({
                   {event.status === 'published' ? 'Unpublish' : 'Publish'}
                 </Button>
             )}
+            {onCancel && (
+                <Button plain onClick={onCancel}>
+                  Cancel event
+                </Button>
+            )}
           </div>
         </div>
 
@@ -387,4 +405,41 @@ function Stat({ label, value, strong }: { label: string; value: string; strong?:
   )
 }
 
-
+/** Calling an event off: every buyer gets all their money back the way they paid, and is told */
+function CancelEventDialog({ event, onClose }: { event: TicketingEvent; onClose: () => void }) {
+  const qc = useQueryClient()
+  const [reason, setReason] = useState('')
+  const cancel = useMutation({
+    mutationFn: () => cancelEvent(event.id, reason.trim()),
+    onSuccess: (r) => {
+      if (!r.success) {
+        toast.error(r.message)
+        return
+      }
+      toast.success(r.message)
+      qc.invalidateQueries({ queryKey: ['events'] })
+      onClose()
+    },
+    onError: (e: Error) => toast.error(e.message),
+  })
+  return (
+      <Dialog open onClose={onClose}>
+        <DialogTitle>Cancel {event.title}?</DialogTitle>
+        <DialogDescription>
+          Every buyer gets all their money back the way they paid (to their wallet, or by M-Pesa), their tickets stop working,
+          and they&apos;re told why. This can&apos;t be undone.
+        </DialogDescription>
+        <DialogBody>
+          <Input value={reason} placeholder="Why, e.g. the venue is no longer available" onChange={(e) => setReason(e.target.value)} />
+        </DialogBody>
+        <DialogActions>
+          <Button plain onClick={onClose}>
+            Keep it
+          </Button>
+          <Button color="red" disabled={reason.trim().length < 5 || cancel.isPending} onClick={() => cancel.mutate()}>
+            Cancel event and refund everyone
+          </Button>
+        </DialogActions>
+      </Dialog>
+  )
+}
