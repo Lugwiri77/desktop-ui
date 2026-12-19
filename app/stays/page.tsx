@@ -33,8 +33,9 @@ import { Textarea } from '../components/textarea'
 import { Select } from '../components/select'
 import { Badge } from '../components/badge'
 import { Dialog, DialogActions, DialogBody, DialogTitle } from '../components/dialog'
+import { PromoCodesPanel } from '../components/promo-codes'
 
-type View = 'bookings' | 'listings' | 'earnings'
+type View = 'bookings' | 'listings' | 'earnings' | 'codes'
 type BookingView = 'requests' | 'upcoming' | 'current' | 'past'
 
 const msg = (e: unknown) => (e instanceof Error ? e.message : String(e)).replace(/^Request failed \(\d+[^)]*\):\s*/, '').replace(/^\{"error":"(.*)"\}$/, '$1')
@@ -88,6 +89,7 @@ function Stays() {
                             { id: 'bookings', label: 'Bookings' },
                             { id: 'listings', label: 'Listings' },
                             { id: 'earnings', label: 'Earnings' },
+                            ...(s.canManageListings ? [{ id: 'codes' as const, label: 'Promo codes' }] : []),
                         ]}
                         value={view}
                         onChange={setView}
@@ -95,10 +97,18 @@ function Stays() {
                     {view === 'bookings' && <Bookings status={s} />}
                     {view === 'listings' && <Listings status={s} />}
                     {view === 'earnings' && <EarningsView status={s} />}
+                    {view === 'codes' && s.canManageListings && <StayCodes />}
                 </>
             )}
         </div>
     )
+}
+
+/** The host's own codes, optionally for one listed place */
+function StayCodes() {
+    const listings = useQuery({ queryKey: ['stays', 'listings'], queryFn: staysApi.listings })
+    const targets = (listings.data ?? []).filter((l) => l.status === 'listed' || l.status === 'paused').map((l) => ({ id: l.id, title: l.title }))
+    return <PromoCodesPanel service="stay" targetLabel="place" targets={targets} />
 }
 
 // ---------------------------------------------------------------------------------

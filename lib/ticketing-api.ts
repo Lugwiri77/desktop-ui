@@ -108,6 +108,9 @@ export interface TicketOrder {
   eventTitle: string;
   quantity: number;
   totalKes: string;
+  /** Taken off by a promo code */
+  discountKes?: string;
+  promoCode?: string | null;
   status: string;
   refundedKes: string;
   tickets: Ticket[];
@@ -214,7 +217,7 @@ const TICKET_FIELDS = `
 `;
 
 const ORDER_FIELDS = `
-  id eventId eventTitle quantity totalKes status refundedKes createdAt paidBy payBy paymentMessage
+  id eventId eventTitle quantity totalKes discountKes promoCode status refundedKes createdAt paidBy payBy paymentMessage
   tickets { ${TICKET_FIELDS} }
 `;
 
@@ -416,6 +419,26 @@ export interface BuyTicketsInput {
   phoneNumber?: string;
   /** wallet | mpesa | card (lib/pay-options.ts); left out, the server's default */
   payMethod?: 'wallet' | 'mpesa' | 'card';
+  /** One promo code; the server checks it again and prices the order */
+  promoCode?: string;
+}
+
+/** What the buyer pays with a promo code: `promoCode` set when it applies, otherwise
+ *  `promoMessage` says why not. The same discount whichever way they pay. */
+export interface TicketPrice {
+  subtotalKes: string;
+  discountKes: string;
+  totalKes: string;
+  promoCode: string | null;
+  promoMessage: string | null;
+}
+
+export async function getTicketPrice(ticketTypeId: string, quantity: number, promoCode: string): Promise<TicketPrice | null> {
+  const data = await graphql<{ ticketPrice: TicketPrice | null }>(
+    `query($t: String!, $q: Int!, $c: String) { ticketPrice(ticketTypeId: $t, quantity: $q, promoCode: $c) { subtotalKes discountKes totalKes promoCode promoMessage } }`,
+    { t: ticketTypeId, q: quantity, c: promoCode }
+  );
+  return data.ticketPrice ?? null;
 }
 
 /** One of my orders; checks M-Pesa first, so a payment just made shows at once */

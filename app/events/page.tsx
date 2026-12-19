@@ -46,8 +46,9 @@ import BuyTicketsDialog from './components/BuyTicketsDialog'
 import DoorScanner from './components/DoorScanner'
 import DoorStaffDialog from './components/DoorStaffDialog'
 import ManageTiersDialog from './components/ManageTiersDialog'
+import { PromoCodesPanel } from '../components/promo-codes'
 
-type Tab = 'whats-on' | 'my-tickets' | 'ours' | 'door'
+type Tab = 'whats-on' | 'my-tickets' | 'ours' | 'door' | 'codes'
 
 /**
  * Read fresh on every mount: a restored "12 left" for a tier that sold out an hour ago is
@@ -77,7 +78,7 @@ function Events({ isPersonal, isAdmin }: { isPersonal: boolean; isAdmin: boolean
   const { data: ours = [], isLoading: loadingOurs } = useQuery({
     queryKey: ['events', 'ours'],
     queryFn: () => listEvents({ includeDrafts: true, includePast: true }),
-    enabled: isStaff && tab === 'ours',
+    enabled: isStaff && (tab === 'ours' || tab === 'codes'),
     ...LIVE,
   })
   const { data: myTickets = [], isLoading: loadingTickets } = useQuery({
@@ -124,10 +125,11 @@ function Events({ isPersonal, isAdmin }: { isPersonal: boolean; isAdmin: boolean
               { id: 'whats-on', label: 'What’s on' },
               { id: 'my-tickets', label: 'My tickets' },
               ...(isStaff ? ([{ id: 'ours', label: 'Our events' }, { id: 'door', label: 'Door' }] as const) : []),
+              ...(isAdmin ? ([{ id: 'codes', label: 'Promo codes' }] as const) : []),
             ]}
         />
 
-        {ticketingOff && (tab === 'ours' || tab === 'door') && (
+        {ticketingOff && (tab === 'ours' || tab === 'door' || tab === 'codes') && (
             <Notice tone="attention">
               Ticketing is switched off for your organisation.{' '}
               {isAdmin ? (
@@ -142,6 +144,10 @@ function Events({ isPersonal, isAdmin }: { isPersonal: boolean; isAdmin: boolean
                   'An administrator can turn it on in Settings.'
               )}
             </Notice>
+        )}
+
+        {tab === 'codes' && isAdmin && !ticketingOff && (
+            <PromoCodesPanel service="event_ticket" targetLabel="event" targets={ours.map((e) => ({ id: e.id, title: e.title }))} />
         )}
 
         {tab === 'whats-on' && (

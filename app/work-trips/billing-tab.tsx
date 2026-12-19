@@ -11,7 +11,7 @@
  * is only rendered from that page.
  */
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Text } from '@/app/components/text';
 import { Badge } from '@/app/components/badge';
@@ -219,6 +219,13 @@ function BillDialog({ id, canPay, onClose, onDone, onError }: { id: string; canP
     const [payWith, setPayWith] = useState<'mpesa' | 'card'>('mpesa');
     const [sending, setSending] = useState(false);
     const b = data?.bill;
+
+    // A payment that lands while the bill is open changes the list and the totals behind it
+    // too, so refresh them then rather than at their next 30-second check
+    const settled = b ? `${b.status}:${b.balance}` : null;
+    useEffect(() => {
+        if (settled) qc.invalidateQueries({ queryKey: ['workBilling'] });
+    }, [settled, qc]);
 
     const payByCard = async () => {
         if (!b) return;

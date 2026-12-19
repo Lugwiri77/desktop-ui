@@ -26,6 +26,7 @@ import {
   formatEventWhen,
   formatKes,
   getPriceBreakdown,
+  getTicketPrice,
   tierUnavailableReason,
   TicketingEvent,
   TicketType,
@@ -99,7 +100,18 @@ export default function BuyTicketsDialog({
     staleTime: 60_000,
   });
 
-  const total = breakdown ? parseFloat(breakdown.buyerPaysKes) : 0;
+  // A promo code, once applied: priced by the server, which checks it again on paying
+  const [codeInput, setCodeInput] = useState('');
+  const [code, setCode] = useState<string | null>(null);
+  const { data: codePriced, isFetching: checkingCode } = useQuery({
+    queryKey: ['ticket-price-code', selected?.id, quantity, code],
+    queryFn: () => getTicketPrice(selected!.id, quantity, code!),
+    enabled: !!selected && !!code,
+  });
+  const promo = code && codePriced?.promoCode ? codePriced : null;
+  const codeProblem = code && !checkingCode ? codePriced?.promoMessage ?? null : null;
+  const toPay = promo ? promo.totalKes : breakdown?.buyerPaysKes;
+  const total = toPay ? parseFloat(toPay) : 0;
   const { data: payOptions } = useQuery({
     queryKey: ['pay-options', 'ticket', total],
     queryFn: () => getPayOptions('ticket', total),
@@ -122,6 +134,7 @@ export default function BuyTicketsDialog({
           holderNames: holderNames.filter((n) => n.trim().length > 0),
           phoneNumber: method === 'mpesa' ? phone.trim() || undefined : undefined,
           payMethod: method ?? undefined,
+          promoCode: promo?.promoCode ?? undefined,
         }),
     onSuccess: (outcome) => {
       if (outcome.success && outcome.order?.status === 'awaiting_payment') {
@@ -193,7 +206,7 @@ export default function BuyTicketsDialog({
                     <div>
                       <p className="font-medium text-zinc-900 dark:text-white">Finish paying on the card page</p>
                       <p className="text-zinc-600 dark:text-zinc-300">
-                        Pay {formatKes(order.data?.totalKes ?? breakdown?.buyerPaysKes ?? '0')} on the Paystack page that opened in
+                        Pay {formatKes(order.data?.totalKes ?? toPay ?? '0')} on the Paystack page that opened in
                         your browser. The seats are held for you, and your tickets show here once it&apos;s paid.
                       </p>
                       <Button plain className="mt-2" onClick={() => openCheckout(checkoutUrl)}>Open the card page again</Button>
@@ -202,7 +215,7 @@ export default function BuyTicketsDialog({
                     <div>
                       <p className="font-medium text-zinc-900 dark:text-white">Check your phone</p>
                       <p className="text-zinc-600 dark:text-zinc-300">
-                        Enter your M-Pesa PIN to pay {formatKes(order.data?.totalKes ?? breakdown?.buyerPaysKes ?? '0')}. The seats
+                        Enter your M-Pesa PIN to pay {formatKes(order.data?.totalKes ?? toPay ?? '0')}. The seats
                         are held for you for a few minutes, and your tickets show here once it&apos;s paid.
                       </p>
                     </div>
@@ -313,9 +326,21 @@ export default function BuyTicketsDialog({
                       {quantity} × {selected.name}
                     </span>
                           <span className="font-semibold text-zinc-900 dark:text-white">
-                      {breakdown ? formatKes(breakdown.buyerPaysKes) : '…'}
+                      {promo ? formatKes(promo.subtotalKes) : breakdown ? formatKes(breakdown.buyerPaysKes) : '…'}
                     </span>
                         </div>
+                        {promo && (
+                            <>
+                              <div className="mt-1 flex items-center justify-between text-green-700 dark:text-green-400">
+                                <span>Code {promo.promoCode}</span>
+                                <span>−{formatKes(promo.discountKes)}</span>
+                              </div>
+                              <div className="mt-1 flex items-center justify-between border-t border-zinc-200 pt-1 font-semibold dark:border-zinc-700">
+                                <span>To pay</span>
+                                <span>{formatKes(promo.totalKes)}</span>
+                              </div>
+                            </>
+                        )}
                         {breakdown && breakdown.commissionBorneBy === 'buyer' && (
                             <p className="mt-1 text-xs text-zinc-500">
                               Includes a {parseFloat(breakdown.commissionPercent)}% service fee of{' '}
@@ -323,6 +348,28 @@ export default function BuyTicketsDialog({
                             </p>
                         )}
                       </div>
+                      <Field>
+                        <Label>Promo code</Label>
+                        {promo ? (
+                            <div className="mt-2 flex items-center justify-between rounded-md bg-green-50 px-3 py-1.5 text-sm dark:bg-green-500/10">
+                              <span className="font-mono font-semibold">{promo.promoCode}</span>
+                              <Button plain onClick={() => { setCode(null); setCodeInput(''); }}>Remove</Button>
+                            </div>
+                        ) : (
+                            <div className="mt-2 flex gap-2">
+                              <Input
+                                  value={codeInput}
+                                  onChange={(e) => setCodeInput(e.target.value)}
+                                  onKeyDown={(e) => e.key === 'Enter' && codeInput.trim() && setCode(codeInput.trim())}
+                                  placeholder="If you have one"
+                              />
+                              <Button outline disabled={!codeInput.trim() || checkingCode} onClick={() => setCode(codeInput.trim())}>
+                                {checkingCode ? 'Checking…' : 'Apply'}
+                              </Button>
+                            </div>
+                        )}
+                        {codeProblem && <p className="mt-1 text-xs text-red-600">{codeProblem}</p>}
+                      </Field>
                       {total > 0 && payOptions && (
                           <PayMethodPicker methods={payOptions.methods} value={payMethod} onChange={setPayMethod} />
                       )}
@@ -360,7 +407,7 @@ export default function BuyTicketsDialog({
                   onClick={() => purchase.mutate()}
               >
                 {purchase.isPending && <Loader2 className="size-4 animate-spin" />}
-                Pay {breakdown ? formatKes(breakdown.buyerPaysKes) : ''}
+                {toPay && total === 0 ? 'Get tickets' : `Pay ${toPay ? formatKes(toPay) : ''}`}
               </Button>
           )}
         </DialogActions>

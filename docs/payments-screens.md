@@ -79,3 +79,22 @@ Matches what Kastaem recorded against what actually reached the bank or M-Pesa.
 3. **Match by hand:** the page lists payments still unmatched
    (`getUnreconciledTransactions`); pick one and confirm
    (`reconcilePaymentTransaction`).
+
+## Promo codes
+
+`app/components/promo-codes.tsx` (`PromoCodesPanel`), on two pages:
+
+- **Events → Promo codes**, for administrators (they run events; staff don't see the tab).
+- **Places to stay → Promo codes**, for those who manage listings.
+
+The organisation pays for its own codes: the discount comes off what it receives, and
+Kastaem's commission is on what the buyer actually paid. A code can be a percentage (with
+an optional most-off) or an amount, and can have a minimum spend, start and end days
+(Kenya time), a total use limit, a per-person limit (default once each), and one event or
+place. The list shows uses (an unpaid order holds one until its payment fails or runs out),
+the discount given on paid orders, and whether the code is live, not started, ended, used
+up or switched off. Codes are switched off, never deleted. API: `lib/promo-codes-api.ts`
+→ `/api/promo-codes`; rules in `backend/docs/payments.md` (Discounts and promo codes).
+
+Personal accounts buying tickets on the desktop type a code in the purchase dialog; the
+server prices it (`getTicketPrice`) and checks it again on paying.
