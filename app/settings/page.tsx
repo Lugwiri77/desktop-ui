@@ -28,6 +28,7 @@ import { LoadingRows, Notice, PageHeader, Panel } from '../components/kastaem-ki
 import OwnFileStorageSettings from '../components/OwnFileStorageSettings'
 import OrganizationFeaturesSettings from '../components/OrganizationFeaturesSettings'
 import OrganizationTimezoneSetting from './org/OrganizationTimezoneSetting'
+import { PaymentMethodsPanel } from './payment-methods'
 
 // Client-only: it uses browser-only components
 const InstitutionSettingsSection = dynamic(() => import('../components/institution/InstitutionSettingsSection'), { ssr: false })
@@ -93,6 +94,7 @@ function Settings({ user }: { user: UserInfo }) {
         <OrganizationTimezoneSetting />
         <OrganizationFeaturesSettings />
         <OtpSettingsPanel />
+        <PaymentMethodsPanel />
         {isEducationInstitution(user.accountType, user.organizationType) && (
             <InstitutionSettingsSection
                 institutionId={user.organizationId || ''}

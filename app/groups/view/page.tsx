@@ -20,16 +20,13 @@ import { useMemo, useState, Suspense } from 'react'
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { CheckIcon, UserPlusIcon, XMarkIcon } from '@heroicons/react/16/solid'
-import { BanknotesIcon, UserGroupIcon } from '@heroicons/react/24/outline'
+import { UserGroupIcon } from '@heroicons/react/24/outline'
 import { formatCurrency } from '@/lib/formatting-utils'
 import {
     approveMembership,
     getGroup,
-    getGroupContributions,
-    getGroupLoans,
     getGroupMembers,
     getGroupStats,
-    getGroupWithdrawals,
     GroupMemberRole,
     inviteMember,
     updateMemberRole,
@@ -46,6 +43,7 @@ import { Select } from '../../components/select'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../../components/table'
 import { DesktopPage } from '../../components/desktop-page'
 import { EmptyState, LoadingRows, Notice, PageHeader, Panel, StatGrid, Tabs } from '../../components/kastaem-kit'
+import { ChamaMoney } from '../chama-money'
 import { GroupStatusBadge, groupTypeLabel } from '../group-ui'
 
 type Tab = 'overview' | 'members' | 'money'
@@ -59,7 +57,6 @@ const ROLE_LABEL: Record<string, string> = {
 }
 const message = (e: unknown, fallback: string) => (e instanceof Error && e.message) || fallback
 const day = (iso?: string | null) => (iso ? new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : '—')
-const label = (s: string) => s.charAt(0).toUpperCase() + s.slice(1).replace(/_/g, ' ')
 
 type Staff = { id: string; first_name: string; middle_name?: string; last_name: string; staff_type?: string; designation?: string }
 const staffName = (s: Staff) => [s.first_name, s.last_name].filter(Boolean).join(' ')
@@ -284,7 +281,7 @@ function Group({ user }: { user: UserInfo }) {
                 </div>
             )}
 
-            {tab === 'money' && <Money groupId={id} nameOf={(memberId) => (memberId === user.userId ? 'You' : names.get(memberId) ?? 'A member')} />}
+            {tab === 'money' && <ChamaMoney id={id} />}
 
             {inviting && (
                 <InviteDialog
@@ -303,115 +300,6 @@ function Group({ user }: { user: UserInfo }) {
     )
 }
 
-function Money({ groupId, nameOf }: { groupId: string; nameOf: (memberId: string) => string }) {
-    const contributions = useQuery({ queryKey: ['group', groupId, 'contributions'], queryFn: () => getGroupContributions(groupId, { limit: 50 }) })
-    const withdrawals = useQuery({ queryKey: ['group', groupId, 'withdrawals'], queryFn: () => getGroupWithdrawals(groupId, { limit: 50 }) })
-    const loans = useQuery({ queryKey: ['group', groupId, 'loans'], queryFn: () => getGroupLoans(groupId, { limit: 50 }) })
-
-    const empty = (q: { isLoading: boolean; error: unknown; data?: unknown[] }, what: string) =>
-        q.error ? <Notice tone="error">{message(q.error, `Couldn’t load ${what}.`)}</Notice> : q.isLoading ? <LoadingRows rows={3} /> : !q.data?.length ? <p className="text-sm text-ink-muted">No {what} yet.</p> : null
-
-    return (
-        <div className="space-y-6">
-            <Notice tone="info">Members contribute, withdraw and borrow from the Kastaem app. Everything they do shows here.</Notice>
-
-            <Panel title="Contributions">
-                {empty(contributions, 'contributions') ?? (
-                    <Table bleed className="[--gutter:--spacing(6)]">
-                        <TableHead>
-                            <TableRow>
-                                <TableHeader>Member</TableHeader>
-                                <TableHeader>Kind</TableHeader>
-                                <TableHeader>Date</TableHeader>
-                                <TableHeader>Status</TableHeader>
-                                <TableHeader className="text-right">Amount</TableHeader>
-                            </TableRow>
-                        </TableHead>
-                        <TableBody>
-                            {contributions.data!.map((c) => (
-                                <TableRow key={c.id}>
-                                    <TableCell className="font-medium text-ink">{nameOf(c.memberId)}</TableCell>
-                                    <TableCell>
-                                        {label(c.contributionType)}
-                                        {c.contributionPeriod && <span className="block text-xs text-ink-faint">{c.contributionPeriod}</span>}
-                                    </TableCell>
-                                    <TableCell>{day(c.contributedAt)}</TableCell>
-                                    <TableCell>
-                                        <StatusBadge status={c.status} />
-                                    </TableCell>
-                                    <TableCell className="text-right font-semibold tabular-nums">{formatCurrency(c.amount, 'KES')}</TableCell>
-                                </TableRow>
-                            ))}
-                        </TableBody>
-                    </Table>
-                )}
-            </Panel>
-
-            <div className="grid gap-6 xl:grid-cols-2">
-                <Panel title="Withdrawals">
-                    {empty(withdrawals, 'withdrawals') ?? (
-                        <ul className="divide-y divide-line-soft">
-                            {withdrawals.data!.map((w) => (
-                                <li key={w.id} className="flex items-start justify-between gap-4 py-3 first:pt-0 last:pb-0">
-                                    <div className="min-w-0">
-                                        <p className="text-sm font-medium text-ink">
-                                            {label(w.withdrawalType)}
-                                            {w.memberId && <span className="font-normal text-ink-muted"> · {nameOf(w.memberId)}</span>}
-                                        </p>
-                                        <p className="truncate text-xs text-ink-faint">
-                                            {day(w.requestedAt)} · {w.reason}
-                                        </p>
-                                    </div>
-                                    <div className="shrink-0 text-right">
-                                        <p className="font-semibold text-ink tabular-nums">{formatCurrency(w.amount, 'KES')}</p>
-                                        <StatusBadge status={w.status} />
-                                    </div>
-                                </li>
-                            ))}
-                        </ul>
-                    )}
-                </Panel>
-
-                <Panel title="Loans">
-                    {empty(loans, 'loans') ?? (
-                        <ul className="divide-y divide-line-soft">
-                            {loans.data!.map((l) => (
-                                <li key={l.id} className="flex items-start justify-between gap-4 py-3 first:pt-0 last:pb-0">
-                                    <div className="min-w-0">
-                                        <p className="text-sm font-medium text-ink">{nameOf(l.borrowerMemberId)}</p>
-                                        <p className="text-xs text-ink-faint">
-                                            {formatCurrency(l.loanAmount, 'KES')} at {l.interestRate}% over {l.loanTermMonths} months · due {day(l.dueDate)}
-                                        </p>
-                                    </div>
-                                    <div className="shrink-0 text-right">
-                                        <p className="font-semibold text-ink tabular-nums">{formatCurrency(l.outstandingBalance, 'KES')}</p>
-                                        <p className="text-xs text-ink-faint">left to pay</p>
-                                        <StatusBadge status={l.status} />
-                                    </div>
-                                </li>
-                            ))}
-                        </ul>
-                    )}
-                </Panel>
-            </div>
-
-            {!contributions.isLoading && !withdrawals.isLoading && !loans.isLoading && !contributions.data?.length && !withdrawals.data?.length && !loans.data?.length && (
-                <EmptyState icon={BanknotesIcon} title="No money has moved yet" text="Contributions, withdrawals and loans appear here once members start using the group." />
-            )}
-        </div>
-    )
-}
-
-function StatusBadge({ status }: { status: string }) {
-    const color = ({ completed: 'green', paid: 'green', approved: 'blue', disbursed: 'blue', active: 'blue', pending: 'amber', failed: 'red', rejected: 'red', defaulted: 'red', reversed: 'zinc', written_off: 'zinc' } as const)[status] ?? 'zinc'
-    return <Badge color={color}>{label(status)}</Badge>
-}
-
-/**
- * Add one of the organisation's staff to the group. The server takes the member's type
- * (business or institution, staff or administrator) with the id, so it comes from the
- * staff record and the signed-in account.
- */
 function InviteDialog({
                           groupId,
                           user,

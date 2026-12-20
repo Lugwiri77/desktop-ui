@@ -18,8 +18,8 @@ import { Dialog, DialogActions, DialogBody, DialogTitle } from '../../components
 import { Button } from '../../components/button';
 import { Input } from '../../components/input';
 import { Field, Label, Description } from '../../components/fieldset';
-import { PayMethodPicker } from '../../components/pay-method-picker';
-import { getPayOptions, openCheckout, PayMethod } from '@/lib/pay-options';
+import { PayMethodPicker, SavedNumbers } from '../../components/pay-method-picker';
+import { cardChoiceReady, getPayOptions, openCheckout, PayMethod } from '@/lib/pay-options';
 import {
   buyTickets,
   getTicketOrder,
@@ -127,15 +127,17 @@ export default function BuyTicketsDialog({
   const method: PayMethod | null = total > 0 ? payMethod : null;
 
   const purchase = useMutation({
-    mutationFn: () =>
-        buyTickets({
+    mutationFn: async () => {
+      if (method === 'card') await cardChoiceReady();
+      return buyTickets({
           ticketTypeId: selected!.id,
           quantity,
           holderNames: holderNames.filter((n) => n.trim().length > 0),
           phoneNumber: method === 'mpesa' ? phone.trim() || undefined : undefined,
           payMethod: method ?? undefined,
           promoCode: promo?.promoCode ?? undefined,
-        }),
+        });
+    },
     onSuccess: (outcome) => {
       if (outcome.success && outcome.order?.status === 'awaiting_payment') {
         setResult(null);
@@ -371,7 +373,7 @@ export default function BuyTicketsDialog({
                         {codeProblem && <p className="mt-1 text-xs text-red-600">{codeProblem}</p>}
                       </Field>
                       {total > 0 && payOptions && (
-                          <PayMethodPicker methods={payOptions.methods} value={payMethod} onChange={setPayMethod} />
+                          <PayMethodPicker methods={payOptions.methods} value={payMethod} onChange={setPayMethod} savedCards={payOptions.saved_cards} />
                       )}
                       {total > 0 && method === 'mpesa' && (
                           <Field>
@@ -389,6 +391,7 @@ export default function BuyTicketsDialog({
                                 value={phone}
                                 onChange={(e) => setPhone(e.target.value)}
                             />
+                            <SavedNumbers numbers={payOptions?.mpesa_numbers} onPick={setPhone} />
                           </Field>
                       )}
                     </>
