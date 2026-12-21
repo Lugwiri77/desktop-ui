@@ -83,6 +83,7 @@ import { useSupportAccess } from '@/lib/hooks/use-support-access'
 import { getMyVisitorAccess, isFrontDesk } from '@/lib/visitor-management'
 import { departmentManagerHome, isSecurityDepartment } from '@/lib/department-home'
 import { staysApi } from '@/lib/stays-api'
+import { transportApi } from '@/lib/transport-api'
 
 interface LayoutUser {
   username: string
@@ -123,6 +124,8 @@ interface Who {
   managerHome: string
   /** A business that hosts places to stay, or may ask to (real estate, accommodation) */
   stays: boolean
+  /** A public transport operator, or a Transportation → Public transit business that may ask */
+  transport: boolean
 }
 
 interface NavLink {
@@ -223,6 +226,12 @@ const NAV: NavGroup[] = [
     heading: 'Hosting',
     show: (w) => w.stays,
     links: [{ href: '/stays', label: 'Places to stay', icon: HomeModernIcon }],
+  },
+  {
+    // Matatus, buses, shuttles: dispatch and parcel staff work here too
+    heading: 'Public transport',
+    show: (w) => w.transport,
+    links: [{ href: '/transport', label: 'Public transport', icon: TruckIcon }],
   },
   {
     heading: 'Groups',
@@ -331,6 +340,15 @@ export function ApplicationLayout({ children, userInfo, onLogout, roleDisplayNam
     retry: false,
   })
 
+  // Same query key as the Public transport page
+  const { data: transportStatus } = useQuery({
+    queryKey: ['transport', 'status'],
+    queryFn: transportApi.status,
+    enabled: business,
+    staleTime: 5 * 60_000,
+    retry: false,
+  })
+
   const who: Who = {
     u: userInfo,
     admin: userInfo.isAdministrator,
@@ -343,6 +361,7 @@ export function ApplicationLayout({ children, userInfo, onLogout, roleDisplayNam
     supportAgent: supportAccess.isAgent,
     managerHome: departmentManagerHome(userInfo.department),
     stays: business && !!(staysStatus?.enabled || staysStatus?.eligible),
+    transport: business && !!(transportStatus?.enabled || transportStatus?.eligible),
   }
 
   // A department manager's Dashboard points at their department

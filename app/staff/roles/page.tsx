@@ -180,6 +180,20 @@ const GROUPS: Group[] = [
     ],
   },
   {
+    title: 'Public transport',
+    text: 'Everyone in the business can see the fleet, shifts and fares taken. Asking Kastaem to switch public transport on stays with administrators.',
+    sections: [
+      {
+        items: [
+          { key: 'can_manage_transport', label: 'Manage public transport', text: 'Vehicles and their QR codes, routes and fares, crew, refunds, confirming cash and the reports' },
+          { key: 'can_dispatch_vehicles', label: 'Dispatch vehicles', text: 'Start and close shifts and record the cash each shift took' },
+          { key: 'can_handle_parcels', label: 'Handle parcels', text: 'Take parcels in, load them on vehicles and hand them over' },
+          { key: 'can_manage_settlements', label: 'Owner settlements', text: "The sacco's levy, crew pay and deductions, each vehicle's daily statement, and owner shares the sacco pays itself" },
+        ],
+      },
+    ],
+  },
+  {
     title: 'System',
     sections: [
       {
