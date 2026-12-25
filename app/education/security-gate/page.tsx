@@ -1,115 +1,119 @@
 'use client'
 
 /**
- * Student check-in at the gate: find a student, check their guardians and medical notes,
- * and record them in or out.
+ * Student check-in at the gate (backend src/education/gate.rs, docs/education.md).
  *
- * Fixed here:
- *   - The screen was a mock. Search always came back empty, and "check in" and "check
- *     out" waited a second and then said they'd worked without telling the server. Staff
- *     could believe a child was recorded when nothing was. It now uses the real search
- *     and check-in / check-out.
- *   - Only people whose organisation type was literally "education" or "institution"
- *     could open it; real schools are "EducationalInstitution" and the like, so nobody
- *     could. It's now any school's security staff and administrators.
- *   - QR scanning was a button that only showed "will be implemented"; it's gone until
- *     the camera is wired up.
+ * Scan or type a code (a pickup pass's QR or 6-digit code, a student card, someone's Kastaem
+ * pass, an admission number) or search by name. The card shows the child's photo and
+ * everyone allowed to take them out now, with their photos; the guard picks who is
+ * collecting. The server decides who is allowed, the same rule as the guard app: a guardian
+ * the school lets collect, an authorised pickup person at an allowed time, a pickup pass for
+ * today, someone a guardian approved with the approval code, or for a boarder only an
+ * approved leave-out. Guardians are told by push. Fees never show here.
  */
 
 import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowLeftEndOnRectangleIcon, ArrowRightStartOnRectangleIcon, ExclamationTriangleIcon, MagnifyingGlassIcon } from '@heroicons/react/16/solid'
+import { ArrowLeftEndOnRectangleIcon, ArrowRightStartOnRectangleIcon, ExclamationTriangleIcon, MagnifyingGlassIcon, QrCodeIcon } from '@heroicons/react/16/solid'
 import { UserIcon } from '@heroicons/react/24/outline'
-import { graphql } from '@/lib/graphql'
-import { isAdministrator, isEducationInstitution, type UserInfo } from '@/lib/roles'
-import { Alert, AlertActions, AlertDescription, AlertTitle } from '../../components/alert'
+import { COLLECTOR_LABEL, gateApi, type Collector, type GateCard, type ScanResult } from '@/lib/gate-api'
+import { isEducationInstitution } from '@/lib/roles'
 import { Avatar } from '../../components/avatar'
 import { Badge } from '../../components/badge'
 import { Button } from '../../components/button'
+import { Checkbox } from '../../components/checkbox'
 import { DesktopPage } from '../../components/desktop-page'
 import { Input, InputGroup } from '../../components/input'
 import { EmptyState, LoadingRows, Notice, PageHeader, Panel } from '../../components/kastaem-kit'
 
-type Guardian = { guardianName?: string; guardianPhone?: string; relationshipType?: string; canPickup?: boolean }
-type Student = {
-    id: string
-    firstName: string
-    lastName: string
-    photoUrl?: string
-    studentIdNumber: string
-    gradeLevel?: string
-    classSection?: string
-    currentStatus: string
-    isCheckedIn?: boolean
-    lastCheckIn?: string
-    hasAllergies: boolean
-    hasMedicalConditions: boolean
-    medicalEmergencyNotes?: string
-    homeroomTeacherName?: string
-    homeroomTeacherPhone?: string
-    guardians: Guardian[]
-}
-
-const FIELDS = `id firstName lastName photoUrl studentIdNumber gradeLevel classSection currentStatus isCheckedIn lastCheckIn hasAllergies hasMedicalConditions medicalEmergencyNotes homeroomTeacherName homeroomTeacherPhone guardians { guardianName guardianPhone relationshipType canPickup }`
 const message = (e: unknown, fallback: string) => (e instanceof Error && e.message) || fallback
-const when = (iso: string) => new Date(iso).toLocaleString('en-GB', { weekday: 'short', hour: 'numeric', minute: '2-digit', hour12: true })
-const inSchool = (s: Student) => s.isCheckedIn ?? s.currentStatus === 'CheckedIn'
+const initials = (name: string) =>
+    name
+        .split(' ')
+        .filter(Boolean)
+        .slice(0, 2)
+        .map((p) => p[0])
+        .join('')
+const looksLikeCode = (t: string) => /^\d{6}$/.test(t) || /^KS[PC]-/i.test(t) || t.length > 24
 
 export default function SecurityGatePage() {
-    return (
-        <DesktopPage
-            allow={(u) => isEducationInstitution(u.accountType, u.organizationType) && (isAdministrator(u.userRole) || u.staffRole === 'Security' || /security/i.test(u.department ?? ''))}
-        >
-            {(user) => <Gate user={user} />}
-        </DesktopPage>
-    )
+    // Any school sign-in: the server checks the Student gate permission and says so
+    return <DesktopPage allow={(u) => isEducationInstitution(u.accountType, u.organizationType)}>{() => <Gate />}</DesktopPage>
 }
 
-function Gate({ user }: { user: UserInfo }) {
+function Gate() {
     const qc = useQueryClient()
     const [text, setText] = useState('')
     const [term, setTerm] = useState('')
-    const [picked, setPicked] = useState<Student | null>(null)
-    const [action, setAction] = useState<'in' | 'out' | null>(null)
+    const [scan, setScan] = useState<ScanResult | null>(null)
     const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null)
+    const [idChecked, setIdChecked] = useState(false)
 
     useEffect(() => {
-        const t = setTimeout(() => setTerm(text.trim()), 350)
+        const t = setTimeout(() => setTerm(looksLikeCode(text.trim()) ? '' : text.trim()), 350)
         return () => clearTimeout(t)
     }, [text])
 
-    const results = useQuery({
-        queryKey: ['gate-search', term],
-        enabled: term.length >= 2,
-        queryFn: () =>
-            graphql<{ searchStudentForCheckin: Student[] }>(`query GateSearch($institutionId: String!, $searchQuery: String!) { searchStudentForCheckin(institutionId: $institutionId, searchQuery: $searchQuery) { ${FIELDS} } }`, {
-                institutionId: user.organizationId,
-                searchQuery: term,
-            }).then((d) => d.searchStudentForCheckin),
+    const results = useQuery({ queryKey: ['gate-search', term], enabled: term.length >= 2, queryFn: () => gateApi.search(term) })
+
+    const lookUp = useMutation({
+        mutationFn: (code: string) => gateApi.scan(code),
+        onSuccess: (r) => {
+            setScan(r)
+            setNotice(null)
+            setIdChecked(false)
+            setText('')
+        },
+        onError: (e) => setNotice({ ok: false, text: message(e, 'That code could not be checked.') }),
+    })
+    const open = useMutation({
+        mutationFn: (studentId: string) => gateApi.card(studentId),
+        onSuccess: (card) => {
+            setScan({ kind: 'student', card })
+            setIdChecked(false)
+        },
+        onError: (e) => setNotice({ ok: false, text: message(e, 'Couldn’t open that student.') }),
     })
 
-    const record = useMutation({
-        mutationFn: async ({ student, dir }: { student: Student; dir: 'in' | 'out' }) => {
-            const field = dir === 'in' ? 'checkInStudent' : 'checkOutStudent'
-            const d = await graphql<Record<string, { success: boolean; message: string }>>(`mutation Gate($studentId: String!) { ${field}(studentId: $studentId) { success message } }`, { studentId: student.id })
-            if (!d[field].success) throw new Error(d[field].message)
-        },
-        onSuccess: (_, { student, dir }) => {
-            const name = `${student.firstName} ${student.lastName}`
-            setNotice({ ok: true, text: dir === 'in' ? `${name} is checked in.` : `${name} is checked out.` })
-            setPicked({ ...student, isCheckedIn: dir === 'in', currentStatus: dir === 'in' ? 'CheckedIn' : 'CheckedOut', lastCheckIn: dir === 'in' ? new Date().toISOString() : student.lastCheckIn })
+    // The card the server sends back replaces the one on screen
+    const replace = (card: GateCard) =>
+        setScan((s) =>
+            !s
+                ? s
+                : s.card?.studentId === card.studentId
+                  ? { ...s, card }
+                  : { ...s, children: s.children?.map((c) => (c.card.studentId === card.studentId ? { ...c, card } : c)) },
+        )
+
+    const checkIn = useMutation({
+        mutationFn: (studentId: string) => gateApi.checkIn(studentId),
+        onSuccess: (r) => {
+            replace(r.card)
+            setNotice({ ok: true, text: r.message })
             qc.invalidateQueries({ queryKey: ['gate-search'] })
         },
         onError: (e) => setNotice({ ok: false, text: message(e, 'It wasn’t recorded. Try again, or write it in the gate book.') }),
-        onSettled: () => setAction(null),
     })
+    const checkOut = useMutation({
+        mutationFn: ({ studentId, kind, id }: { studentId: string; kind: Collector['kind'] | 'self'; id?: string | null }) =>
+            gateApi.checkOut(studentId, { kind, id, idChecked }),
+        onSuccess: (r) => {
+            replace(r.card)
+            setNotice({ ok: true, text: r.message })
+            qc.invalidateQueries({ queryKey: ['gate-search'] })
+        },
+        onError: (e) => setNotice({ ok: false, text: message(e, 'It wasn’t recorded. Try again, or write it in the gate book.') }),
+    })
+    const busy = checkIn.isPending || checkOut.isPending
 
-    const s = picked
-    const collectors = s?.guardians.filter((g) => g.canPickup) ?? []
+    const submit = () => {
+        const t = text.trim()
+        if (t) lookUp.mutate(t)
+    }
 
     return (
         <div className="space-y-6">
-            <PageHeader title="Student check-in" description="Record students arriving and leaving at the gate." />
+            <PageHeader title="Student check-in" description="Scan a student card or pickup pass, or find a student, and record them arriving and leaving." />
 
             {notice && (
                 <Notice tone={notice.ok ? 'success' : 'error'} onDismiss={() => setNotice(null)}>
@@ -119,39 +123,55 @@ function Gate({ user }: { user: UserInfo }) {
 
             <div className="grid gap-6 lg:grid-cols-5">
                 <Panel className="lg:col-span-2">
-                    <InputGroup>
-                        <MagnifyingGlassIcon data-slot="icon" className="size-4" />
-                        <Input autoFocus type="search" placeholder="Name or student number" value={text} onChange={(e) => setText(e.target.value)} aria-label="Find a student" />
-                    </InputGroup>
+                    <form
+                        onSubmit={(e) => {
+                            e.preventDefault()
+                            submit()
+                        }}
+                    >
+                        <InputGroup>
+                            <MagnifyingGlassIcon data-slot="icon" className="size-4" />
+                            <Input
+                                autoFocus
+                                type="search"
+                                placeholder="Name, admission no., pickup code or card scan"
+                                value={text}
+                                onChange={(e) => setText(e.target.value)}
+                                aria-label="Find a student or scan a code"
+                            />
+                        </InputGroup>
+                        <p className="mt-2 text-xs text-ink-faint">A USB scanner types the code here; Enter looks it up.</p>
+                    </form>
                     <div className="mt-4">
-                        {term.length < 2 ? (
-                            <p className="text-sm text-ink-muted">Type at least two letters or digits.</p>
+                        {lookUp.isPending ? (
+                            <LoadingRows rows={2} />
+                        ) : term.length < 2 ? (
+                            <p className="text-sm text-ink-muted">Type at least two letters, or scan.</p>
                         ) : results.error ? (
                             <Notice tone="error">{message(results.error, 'Search didn’t work.')}</Notice>
                         ) : results.isLoading ? (
                             <LoadingRows rows={3} />
                         ) : !results.data?.length ? (
-                            <p className="text-sm text-ink-muted">No student matches “{term}”.</p>
+                            <p className="text-sm text-ink-muted">No student matches “{term}”. Press Enter to look it up as a code.</p>
                         ) : (
                             <ul className="-mx-2 space-y-1">
                                 {results.data.map((r) => (
-                                    <li key={r.id}>
+                                    <li key={r.studentId}>
                                         <button
                                             type="button"
-                                            onClick={() => setPicked(r)}
-                                            className={`flex w-full items-center gap-3 rounded-lg px-2 py-2 text-left hover:bg-canvas ${picked?.id === r.id ? 'bg-primary-soft' : ''}`}
+                                            onClick={() => open.mutate(r.studentId)}
+                                            className={`flex w-full items-center gap-3 rounded-lg px-2 py-2 text-left hover:bg-canvas ${scan?.card?.studentId === r.studentId ? 'bg-primary-soft' : ''}`}
                                         >
-                                            <Avatar src={r.photoUrl} initials={`${r.firstName[0]}${r.lastName[0]}`} className="size-9 bg-primary-soft text-primary" />
+                                            <Avatar src={r.photoUrl} initials={initials(r.name)} className="size-9 bg-primary-soft text-primary" />
                                             <span className="min-w-0 flex-1">
-                                                <span className="block truncate font-medium text-ink">
-                                                    {r.firstName} {r.lastName}
-                                                </span>
+                                                <span className="block truncate font-medium text-ink">{r.name}</span>
                                                 <span className="block text-xs text-ink-faint">
-                                                    {r.studentIdNumber}
-                                                    {r.gradeLevel && ` · ${r.gradeLevel}${r.classSection ? ` ${r.classSection}` : ''}`}
+                                                    {r.admissionNo}
+                                                    {r.class && ` · ${r.class}`}
+                                                    {r.isBoarder && ' · Boarder'}
                                                 </span>
                                             </span>
-                                            {inSchool(r) ? <Badge color="green">In</Badge> : <Badge color="zinc">Out</Badge>}
+                                            <StatusBadge status={r.status} />
                                         </button>
                                     </li>
                                 ))}
@@ -160,113 +180,164 @@ function Gate({ user }: { user: UserInfo }) {
                     </div>
                 </Panel>
 
-                <div className="lg:col-span-3">
-                    {!s ? (
+                <div className="space-y-6 lg:col-span-3">
+                    {!scan ? (
                         <Panel>
-                            <EmptyState icon={UserIcon} title="Find a student" text="Their guardians, medical notes and whether they’re in school show here." />
+                            <EmptyState icon={UserIcon} title="Scan or find a student" text="Their photo, who may collect them, and whether they’re in school show here." />
                         </Panel>
                     ) : (
-                        <div className="space-y-6">
-                            <Panel>
-                                <div className="flex items-start gap-4">
-                                    <Avatar src={s.photoUrl} initials={`${s.firstName[0]}${s.lastName[0]}`} className="size-20 bg-primary-soft text-2xl text-primary" />
-                                    <div className="min-w-0 flex-1">
-                                        <h2 className="font-display text-xl font-semibold text-ink">
-                                            {s.firstName} {s.lastName}
-                                        </h2>
-                                        <p className="text-sm text-ink-muted">
-                                            {s.studentIdNumber}
-                                            {s.gradeLevel && ` · ${s.gradeLevel}${s.classSection ? ` ${s.classSection}` : ''}`}
-                                        </p>
-                                        <p className="mt-2 text-sm">
-                                            {inSchool(s) ? <Badge color="green">In school</Badge> : <Badge color="zinc">Not in school</Badge>}
-                                            {s.lastCheckIn && <span className="ml-2 text-ink-faint">Last arrived {when(s.lastCheckIn)}</span>}
-                                        </p>
-                                    </div>
-                                </div>
-                                <div className="mt-6 flex gap-3">
-                                    <Button className="btn-primary flex-1" disabled={inSchool(s) || record.isPending} onClick={() => setAction('in')}>
-                                        <ArrowRightStartOnRectangleIcon data-slot="icon" className="size-4" />
-                                        Check in
-                                    </Button>
-                                    <Button outline className="flex-1" disabled={!inSchool(s) || record.isPending} onClick={() => setAction('out')}>
-                                        <ArrowLeftEndOnRectangleIcon data-slot="icon" className="size-4" />
-                                        Check out
-                                    </Button>
-                                </div>
-                            </Panel>
-
-                            {(s.hasAllergies || s.hasMedicalConditions) && (
-                                <Notice tone="attention">
-                                    <span className="flex items-start gap-2">
-                                        <ExclamationTriangleIcon className="mt-0.5 size-4 shrink-0" />
-                                        <span>
-                                            {[s.hasAllergies && 'Has allergies', s.hasMedicalConditions && 'Has a medical condition'].filter(Boolean).join('. ')}.
-                                            {s.medicalEmergencyNotes && <span className="mt-1 block">{s.medicalEmergencyNotes}</span>}
-                                        </span>
+                        <>
+                            {scan.kind === 'pass' && (
+                                <Notice tone={scan.passProblem ? 'error' : 'success'}>
+                                    <span className="flex items-center gap-2">
+                                        <QrCodeIcon className="size-4" />
+                                        {scan.passProblem ?? 'A pickup pass for today. Check the holder’s ID, then let the child out with the pass.'}
                                     </span>
                                 </Notice>
                             )}
-
-                            <Panel title="Who may collect them">
-                                {collectors.length ? (
-                                    <ul className="divide-y divide-line-soft">
-                                        {collectors.map((g, i) => (
-                                            <li key={i} className="flex justify-between gap-4 py-2.5 text-sm first:pt-0 last:pb-0">
-                                                <span>
-                                                    <span className="font-medium text-ink">{g.guardianName ?? 'Guardian'}</span>
-                                                    {g.relationshipType && <span className="text-ink-muted">, {g.relationshipType}</span>}
-                                                </span>
-                                                {g.guardianPhone && (
-                                                    <a href={`tel:${g.guardianPhone}`} className="text-primary hover:underline">
-                                                        {g.guardianPhone}
-                                                    </a>
-                                                )}
-                                            </li>
-                                        ))}
-                                    </ul>
-                                ) : (
-                                    <p className="text-sm text-danger">Nobody is listed as allowed to collect this student. Call the class teacher before letting them leave.</p>
-                                )}
-                                {s.homeroomTeacherName && (
-                                    <p className="mt-4 border-t border-line-soft pt-4 text-sm text-ink-muted">
-                                        Class teacher: <span className="text-ink">{s.homeroomTeacherName}</span>
-                                        {s.homeroomTeacherPhone && (
-                                            <>
-                                                {' · '}
-                                                <a href={`tel:${s.homeroomTeacherPhone}`} className="text-primary hover:underline">
-                                                    {s.homeroomTeacherPhone}
-                                                </a>
-                                            </>
-                                        )}
-                                    </p>
-                                )}
-                            </Panel>
-                        </div>
+                            {scan.person && (
+                                <Panel>
+                                    <div className="flex items-center gap-4">
+                                        <Avatar src={scan.person.photoUrl} initials={initials(scan.person.name)} className="size-20 bg-primary-soft text-2xl text-primary" />
+                                        <div>
+                                            <h2 className="font-display text-xl font-semibold text-ink">{scan.person.name}</h2>
+                                            <p className="text-sm text-ink-muted">Check their face matches the photo. They may collect:</p>
+                                        </div>
+                                    </div>
+                                </Panel>
+                            )}
+                            {scan.children?.map((c) => (
+                                <Panel key={c.card.studentId}>
+                                    <CardHead card={c.card} />
+                                    {c.card.blocked && <p className="mt-3 text-sm text-danger">{c.card.blocked}</p>}
+                                    <Button
+                                        className="btn-primary mt-4 w-full"
+                                        disabled={busy || !c.card.canLeave || c.card.status === 'left'}
+                                        onClick={() => checkOut.mutate({ studentId: c.card.studentId, kind: c.collector.kind, id: c.collector.id })}
+                                    >
+                                        Let {c.card.firstName} out with {scan.person?.name.split(' ')[0]}
+                                    </Button>
+                                </Panel>
+                            ))}
+                            {scan.card && (
+                                <StudentCard
+                                    card={scan.card}
+                                    passId={scan.passId}
+                                    busy={busy}
+                                    idChecked={idChecked}
+                                    setIdChecked={setIdChecked}
+                                    onIn={() => checkIn.mutate(scan.card!.studentId)}
+                                    onOut={(kind, id) => checkOut.mutate({ studentId: scan.card!.studentId, kind, id })}
+                                />
+                            )}
+                        </>
                     )}
                 </div>
             </div>
-
-            <Alert open={!!action} onClose={() => setAction(null)}>
-                <AlertTitle>
-                    {action === 'in' ? 'Check in' : 'Check out'} {s?.firstName} {s?.lastName}?
-                </AlertTitle>
-                <AlertDescription>
-                    {action === 'out'
-                        ? collectors.length
-                            ? `Check the person collecting them is one of: ${collectors.map((g) => g.guardianName ?? 'a listed guardian').join(', ')}. Ask for ID if you don’t know them.`
-                            : 'Nobody is listed to collect this student. Confirm with the class teacher first.'
-                        : 'Records that they arrived now.'}
-                </AlertDescription>
-                <AlertActions>
-                    <Button plain onClick={() => setAction(null)}>
-                        Cancel
-                    </Button>
-                    <Button className="btn-primary" disabled={record.isPending} onClick={() => s && action && record.mutate({ student: s, dir: action })}>
-                        {record.isPending ? 'Recording…' : action === 'in' ? 'Check in' : 'Check out'}
-                    </Button>
-                </AlertActions>
-            </Alert>
         </div>
+    )
+}
+
+function StatusBadge({ status }: { status: GateCard['status'] }) {
+    return status === 'in' ? <Badge color="green">In</Badge> : status === 'left' ? <Badge color="amber">Left</Badge> : <Badge color="zinc">Not in</Badge>
+}
+
+function CardHead({ card: s }: { card: GateCard }) {
+    return (
+        <div className="flex items-start gap-4">
+            <Avatar src={s.photoUrl} initials={initials(s.name)} className="size-20 bg-primary-soft text-2xl text-primary" />
+            <div className="min-w-0 flex-1">
+                <h2 className="font-display text-xl font-semibold text-ink">{s.name}</h2>
+                <p className="text-sm text-ink-muted">
+                    {s.admissionNo}
+                    {s.class && ` · ${s.class}`}
+                    {s.isBoarder && ' · Boarder'}
+                </p>
+                <p className="mt-2 text-sm">
+                    <StatusBadge status={s.status} />
+                    <span className="ml-2 text-ink-faint">
+                        {s.status === 'in' ? `Arrived ${s.inAt}` : s.status === 'left' ? `Left at ${s.outAt}${s.collectedBy ? ` with ${s.collectedBy}` : ''}` : 'Hasn’t come through the gate today'}
+                    </span>
+                </p>
+            </div>
+        </div>
+    )
+}
+
+function StudentCard({
+    card: s,
+    passId,
+    busy,
+    idChecked,
+    setIdChecked,
+    onIn,
+    onOut,
+}: {
+    card: GateCard
+    passId?: string
+    busy: boolean
+    idChecked: boolean
+    setIdChecked: (v: boolean) => void
+    onIn: () => void
+    onOut: (kind: Collector['kind'] | 'self', id?: string | null) => void
+}) {
+    // The scanned pass first
+    const collectors = [...s.collectors].sort((a, b) => Number(b.kind === 'pass' && b.id === passId) - Number(a.kind === 'pass' && a.id === passId))
+    return (
+        <>
+            <Panel>
+                <CardHead card={s} />
+                {s.status !== 'in' && s.status !== 'left' && (
+                    <Button className="btn-primary mt-6 w-full" disabled={busy} onClick={onIn}>
+                        <ArrowRightStartOnRectangleIcon data-slot="icon" className="size-4" />
+                        Check {s.firstName} in
+                    </Button>
+                )}
+            </Panel>
+
+            {s.medical && (
+                <Notice tone="attention">
+                    <span className="flex items-start gap-2">
+                        <ExclamationTriangleIcon className="mt-0.5 size-4 shrink-0" />
+                        <span>{[s.medical.allergies && `Allergies: ${s.medical.allergies}`, s.medical.emergencyNotes].filter(Boolean).join('. ') || 'Has medical notes.'}</span>
+                    </span>
+                </Notice>
+            )}
+
+            {s.status !== 'left' && (
+                <Panel title={s.mustBeCollected ? `Who may take ${s.firstName} out` : `${s.firstName} may leave alone, or with`}>
+                    {s.blocked && <p className="mb-4 rounded-lg bg-danger/10 p-3 text-sm text-danger">{s.blocked}</p>}
+                    {collectors.length ? (
+                        <ul className="divide-y divide-line-soft">
+                            {collectors.map((c) => (
+                                <li key={`${c.kind}-${c.id}`} className={`flex items-center gap-4 py-3 first:pt-0 last:pb-0 ${c.kind === 'pass' && c.id === passId ? 'rounded-lg bg-primary-soft px-2' : ''}`}>
+                                    <Avatar src={c.photoUrl} initials={initials(c.name)} className="size-14 bg-canvas text-ink-muted" />
+                                    <div className="min-w-0 flex-1 text-sm">
+                                        <p className="font-medium text-ink">{c.name}</p>
+                                        <p className="text-ink-muted">{[COLLECTOR_LABEL[c.kind], c.relationship, c.phone].filter(Boolean).join(' · ')}</p>
+                                        {(c.idNumber || c.vehicle) && <p className="text-ink-faint">{[c.idNumber && `ID ${c.idNumber}`, c.vehicle && `Vehicle ${c.vehicle}`].filter(Boolean).join(' · ')}</p>}
+                                        {c.note && <p className={c.allowedNow ? 'text-ink-faint' : 'text-danger'}>{c.note}</p>}
+                                    </div>
+                                    <Button outline disabled={busy || !s.canLeave || !c.allowedNow} onClick={() => onOut(c.kind, c.id)}>
+                                        <ArrowLeftEndOnRectangleIcon data-slot="icon" className="size-4" />
+                                        Let out
+                                    </Button>
+                                </li>
+                            ))}
+                        </ul>
+                    ) : (
+                        <p className="text-sm text-ink-muted">Nobody is on {s.firstName}’s list. A guardian can send a pickup pass from the app.</p>
+                    )}
+                    <label className="mt-4 flex items-center gap-2 text-sm text-ink">
+                        <Checkbox checked={idChecked} onChange={setIdChecked} />I checked their ID
+                    </label>
+                    {!s.mustBeCollected && s.canLeave && (
+                        <Button plain className="mt-3" disabled={busy} onClick={() => onOut('self')}>
+                            {s.firstName} is leaving alone
+                        </Button>
+                    )}
+                </Panel>
+            )}
+        </>
     )
 }

@@ -7,18 +7,24 @@
  * figures were for a term already over). The overdue figure is the server's own; it used
  * to be hard-coded to 0.
  *
- * Staff of the institution can look; only administrators can add fees, retire them or
- * invoice a class, because the server only accepts those from administrators.
+ * Staff of the institution can look; administrators and staff with the School fees
+ * permission (the bursar) add fees, bill the term and work the fee accounts.
+ *
+ * Billing a term puts each student's fees on their fee account (one running balance,
+ * src/education/fees.rs); parents then pay in the Spreang app or by Kastaem's paybill with
+ * the account number.
  */
 
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { DocumentTextIcon, PlusIcon, TrashIcon } from '@heroicons/react/16/solid'
+import { DocumentTextIcon, PlusIcon, ReceiptPercentIcon, TrashIcon } from '@heroicons/react/16/solid'
 import { AcademicCapIcon } from '@heroicons/react/24/outline'
 import { graphql } from '@/lib/graphql'
 import { deleteFeeStructure } from '@/lib/education-api'
 import { formatCurrency } from '@/lib/formatting-utils'
 import { isAdministrator, isEducationInstitution, type UserInfo } from '@/lib/roles'
+import { schoolApi } from '@/lib/school-api'
+import { FEES_KEY, FeeAccounts, RefundsToSend } from './accounts'
 import { Alert, AlertActions, AlertDescription, AlertTitle } from '../components/alert'
 import { Badge } from '../components/badge'
 import { Button } from '../components/button'
@@ -74,7 +80,9 @@ export default function SchoolFeesPage() {
 function SchoolFees({ user }: { user: UserInfo }) {
     const qc = useQueryClient()
     const institutionId = user.organizationId ?? ''
-    const admin = isAdministrator(user.userRole)
+    const status = useQuery({ queryKey: [...FEES_KEY, 'status'], queryFn: schoolApi.status, enabled: !!institutionId })
+    const admin = isAdministrator(user.userRole) || !!status.data?.permissions.fees
+    const [billing, setBilling] = useState(false)
     const [period, setPeriod] = useState(() => currentPeriod(user))
     const [retiring, setRetiring] = useState<FeeStructure | null>(null)
     const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null)
@@ -103,7 +111,29 @@ function SchoolFees({ user }: { user: UserInfo }) {
         onSettled: () => setRetiring(null),
     })
 
+    const overview = useQuery({
+        queryKey: [...FEES_KEY, 'overview', period],
+        queryFn: () => schoolApi.overview(period.academicYear, period.term.toLowerCase()),
+        enabled: admin,
+    })
+    const bill = useMutation({
+        mutationFn: () => schoolApi.bill(period.academicYear, period.term),
+        onSuccess: (r) => {
+            qc.invalidateQueries({ queryKey: FEES_KEY })
+            qc.invalidateQueries({ queryKey: ['fee-statistics'] })
+            setNotice({
+                ok: true,
+                text: r.charges
+                    ? `Billed ${formatCurrency(r.totalKes)} to ${r.students} student${r.students === 1 ? '' : 's'}. Guardians who pay in the app have been told.`
+                    : 'Nothing new to bill: every fee assigned for this term is already on the accounts.',
+            })
+        },
+        onError: (e) => setNotice({ ok: false, text: message(e, 'Couldn’t bill the term.') }),
+        onSettled: () => setBilling(false),
+    })
+
     const s = stats.data
+    const o = overview.data
     const fees = structures.data ?? []
 
     return (
@@ -117,7 +147,11 @@ function SchoolFees({ user }: { user: UserInfo }) {
                         <>
                             <Button outline href="/school-fees/bulk-invoice">
                                 <DocumentTextIcon data-slot="icon" className="size-4" />
-                                Invoice a class
+                                Assign fees to a class
+                            </Button>
+                            <Button outline onClick={() => setBilling(true)}>
+                                <ReceiptPercentIcon data-slot="icon" className="size-4" />
+                                Bill {termLabel(period.term)}
                             </Button>
                             <Button className="btn-primary" href="/school-fees/structure/create">
                                 <PlusIcon data-slot="icon" className="size-4" />
@@ -165,6 +199,24 @@ function SchoolFees({ user }: { user: UserInfo }) {
                     ]}
                 />
             )}
+
+            {admin && o && (
+                <StatGrid
+                    items={[
+                        { label: 'Owed on fee accounts', value: formatCurrency(o.owedKes), hint: `${o.studentsOwing} of ${o.students} students`, tone: o.owedKes ? 'warning' : 'default' },
+                        { label: 'Billed this term', value: formatCurrency(o.billedKes), hint: o.unbilledAssignments ? `${o.unbilledAssignments} fees not billed yet` : 'All assigned fees billed', tone: o.unbilledAssignments ? 'primary' : 'default' },
+                        { label: 'Paid through Kastaem', value: formatCurrency(o.last30Days.throughKastaemKes), hint: 'Last 30 days; paid out to you daily', tone: 'success' },
+                        { label: 'Recorded by the school', value: formatCurrency(o.last30Days.recordedKes), hint: 'Cash, bank and cheques, last 30 days' },
+                    ]}
+                />
+            )}
+            {admin && o?.paybill && (
+                <Notice tone="info">
+                    Parents can pay in the Spreang app, or by M-Pesa paybill <strong>{o.paybill}</strong> with the student&apos;s fee account number as the account. Either way it lands on the account by itself.
+                </Notice>
+            )}
+            {admin && o && <RefundsToSend refunds={o.refundsDue} />}
+            {admin && <FeeAccounts />}
 
             <Panel title={`Fees for ${termLabel(period.term)} ${period.academicYear}`}>
                 {structures.error ? (
@@ -223,6 +275,24 @@ function SchoolFees({ user }: { user: UserInfo }) {
                     </Table>
                 )}
             </Panel>
+
+            <Alert open={billing} onClose={() => setBilling(false)}>
+                <AlertTitle>
+                    Bill {termLabel(period.term)} {period.academicYear}?
+                </AlertTitle>
+                <AlertDescription>
+                    Every fee assigned to a student for this term goes on their fee account as owed{o?.unbilledAssignments ? ` (${o.unbilledAssignments} not billed yet)` : ''}. Fees already billed aren’t billed again. After billing, change a student’s fees with a credit or
+                    debit on their account.
+                </AlertDescription>
+                <AlertActions>
+                    <Button plain onClick={() => setBilling(false)}>
+                        Not now
+                    </Button>
+                    <Button className="btn-primary" disabled={bill.isPending} onClick={() => bill.mutate()}>
+                        {bill.isPending ? 'Billing…' : 'Bill the term'}
+                    </Button>
+                </AlertActions>
+            </Alert>
 
             <Alert open={!!retiring} onClose={() => setRetiring(null)}>
                 <AlertTitle>Retire {retiring?.feeName}?</AlertTitle>

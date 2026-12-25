@@ -185,10 +185,51 @@ const GROUPS: Group[] = [
     sections: [
       {
         items: [
-          { key: 'can_manage_transport', label: 'Manage public transport', text: 'Vehicles and their QR codes, routes and fares, crew, refunds, confirming cash and the reports' },
-          { key: 'can_dispatch_vehicles', label: 'Dispatch vehicles', text: 'Start and close shifts and record the cash each shift took' },
+          { key: 'can_manage_transport', label: 'Manage public transport', text: 'Vehicles and their QR codes, routes and fares, crew, refunds, confirming cash, booking rules, departures and seat maps, and the reports' },
+          { key: 'can_dispatch_vehicles', label: 'Dispatch vehicles', text: 'Start and close shifts and record the cash each shift took; give booked trips their vehicle and crew' },
+          { key: 'can_sell_tickets', label: 'Sell tickets', text: 'Sell booked seats at the counter, find and cancel bookings, and board passengers' },
           { key: 'can_handle_parcels', label: 'Handle parcels', text: 'Take parcels in, load them on vehicles and hand them over' },
           { key: 'can_manage_settlements', label: 'Owner settlements', text: "The sacco's levy, crew pay and deductions, each vehicle's daily statement, and owner shares the sacco pays itself" },
+        ],
+      },
+    ],
+  },
+  {
+    title: 'Food orders',
+    text: 'For restaurants, cafés and fast food selling on Kastaem. Asking Kastaem to switch food ordering on stays with administrators.',
+    sections: [
+      {
+        items: [
+          { key: 'can_manage_food', label: 'Manage food', text: 'The menu, prices and photos, the restaurant’s hours and delivery, and the reports; also works orders' },
+          { key: 'can_handle_food_orders', label: 'Handle food orders', text: 'Accept, prepare, send and hand over orders, reject or cancel them (the customer is refunded), and mark dishes sold out' },
+        ],
+      },
+    ],
+  },
+  {
+    title: 'Deliveries',
+    text: 'For courier firms delivering with Kastaem. Asking Kastaem to switch deliveries on stays with administrators.',
+    sections: [
+      {
+        items: [
+          { key: 'can_manage_deliveries', label: 'Manage deliveries', text: 'Add, pause and remove the firm’s riders, and see their deliveries and what Kastaem owes the firm' },
+        ],
+      },
+    ],
+  },
+  {
+    title: 'Schools',
+    text: 'For schools, colleges and universities. Teachers see their own classes without these.',
+    sections: [
+      {
+        items: [
+          { key: 'can_manage_students', label: 'Manage students', text: 'Admit and update students, their guardians and app invitations, and who may collect each child' },
+          { key: 'can_manage_fees', label: 'School fees', text: 'The bursar: fee structures, billing the term, fee accounts, recording cash and bank payments, credits and refunds' },
+          { key: 'can_work_student_gate', label: 'Student gate', text: 'Check students in and out and hand them over to whoever collects them (the Security department can already)' },
+          { key: 'can_manage_pickups', label: 'Approve pickups', text: "Approve someone collecting a child who isn't on the child's list" },
+          { key: 'can_manage_grades', label: 'Grades and diary', text: 'Enter and finalise grades and the class diary for any class' },
+          { key: 'can_manage_curriculum', label: 'Classes and timetable', text: 'Classes, subjects, terms and the timetable' },
+          { key: 'can_manage_facilities', label: 'Rooms and library', text: 'Rooms and the library' },
         ],
       },
     ],

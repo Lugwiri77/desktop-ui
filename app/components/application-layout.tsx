@@ -18,6 +18,7 @@ import {
   BanknotesIcon,
   BookOpenIcon,
   BuildingOffice2Icon,
+  CakeIcon,
   BuildingOfficeIcon,
   CalendarIcon,
   ChartBarIcon,
@@ -84,6 +85,8 @@ import { getMyVisitorAccess, isFrontDesk } from '@/lib/visitor-management'
 import { departmentManagerHome, isSecurityDepartment } from '@/lib/department-home'
 import { staysApi } from '@/lib/stays-api'
 import { transportApi } from '@/lib/transport-api'
+import { foodApi } from '@/lib/food-api'
+import { deliveryApi } from '@/lib/delivery-api'
 
 interface LayoutUser {
   username: string
@@ -126,6 +129,10 @@ interface Who {
   stays: boolean
   /** A public transport operator, or a Transportation → Public transit business that may ask */
   transport: boolean
+  /** A restaurant selling on Kastaem, or a Food & beverage business that may ask */
+  food: boolean
+  /** A courier firm (Transportation → Courier or Trucking), approved or not yet */
+  deliveries: boolean
 }
 
 interface NavLink {
@@ -173,7 +180,9 @@ const NAV: NavGroup[] = [
     show: (w) => w.education,
     links: [
       { href: '/student-management', label: 'Students', icon: UsersIcon, show: (w) => w.admin },
-      { href: '/education/security-gate', label: 'Student check-in', icon: ShieldCheckIcon, show: (w) => w.security },
+      { href: '/education/security-gate', label: 'Student check-in', icon: ShieldCheckIcon, show: (w) => w.security || w.admin },
+      { href: '/education/attendance', label: 'Attendance', icon: ClipboardDocumentCheckIcon },
+      { href: '/education/transport', label: 'School transport', icon: TruckIcon },
       { href: '/education/classes', label: 'Classes', icon: UserGroupIcon, show: (w) => w.admin },
       {
         href: '/education/timetable',
@@ -232,6 +241,18 @@ const NAV: NavGroup[] = [
     heading: 'Public transport',
     show: (w) => w.transport,
     links: [{ href: '/transport', label: 'Public transport', icon: TruckIcon }],
+  },
+  {
+    // Restaurants, cafés, fast food: kitchen staff take orders here too
+    heading: 'Food',
+    show: (w) => w.food,
+    links: [{ href: '/food', label: 'Food orders', icon: CakeIcon }],
+  },
+  {
+    // Courier firms: riders, deliveries, earnings
+    heading: 'Deliveries',
+    show: (w) => w.deliveries,
+    links: [{ href: '/deliveries', label: 'Deliveries', icon: TruckIcon }],
   },
   {
     heading: 'Groups',
@@ -349,6 +370,24 @@ export function ApplicationLayout({ children, userInfo, onLogout, roleDisplayNam
     retry: false,
   })
 
+  // Same query key as the Food orders page
+  const { data: foodStatus } = useQuery({
+    queryKey: ['food', 'status'],
+    queryFn: foodApi.status,
+    enabled: business,
+    staleTime: 5 * 60_000,
+    retry: false,
+  })
+
+  // Same query key as the Deliveries page
+  const { data: firmStatus } = useQuery({
+    queryKey: ['deliveries', 'status'],
+    queryFn: deliveryApi.status,
+    enabled: business,
+    staleTime: 5 * 60_000,
+    retry: false,
+  })
+
   const who: Who = {
     u: userInfo,
     admin: userInfo.isAdministrator,
@@ -362,6 +401,8 @@ export function ApplicationLayout({ children, userInfo, onLogout, roleDisplayNam
     managerHome: departmentManagerHome(userInfo.department),
     stays: business && !!(staysStatus?.enabled || staysStatus?.eligible),
     transport: business && !!(transportStatus?.enabled || transportStatus?.eligible),
+    food: business && !!(foodStatus?.enabled || foodStatus?.eligible),
+    deliveries: business && !!firmStatus?.eligible,
   }
 
   // A department manager's Dashboard points at their department

@@ -2,7 +2,9 @@
 
 /**
  * Invoice a class: charge every active student in a grade the fees their term carries,
- * and send each of them one invoice. Administrators only.
+ * and send each of them one invoice; the same fees go on each student's fee account
+ * (src/education/fees.rs), where parents see and pay them. Administrators and staff with
+ * the School fees permission.
  *
  * How the server does it, which this screen now follows:
  *   1. bulkAssignFeesByGrade gives each active student in the grade every active fee for
@@ -24,7 +26,8 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { CheckCircleIcon, DocumentTextIcon } from '@heroicons/react/24/outline'
 import { bulkAssignFeesByGrade, generateFeeInvoices, getFeeStructures, getGradeLevels } from '@/lib/education-api'
 import { formatCurrency } from '@/lib/formatting-utils'
-import { isAdministrator, isEducationInstitution, type UserInfo } from '@/lib/roles'
+import { isEducationInstitution, type UserInfo } from '@/lib/roles'
+import { schoolApi } from '@/lib/school-api'
 import { Alert, AlertActions, AlertBody, AlertDescription, AlertTitle } from '../../components/alert'
 import { BackButton } from '../../components/back-button'
 import { Button } from '../../components/button'
@@ -69,7 +72,7 @@ function today() {
 
 export default function BulkInvoicePage() {
     return (
-        <DesktopPage allow={(u) => isEducationInstitution(u.accountType, u.organizationType) && isAdministrator(u.userRole)} elsewhere="/school-fees">
+        <DesktopPage allow={(u) => isEducationInstitution(u.accountType, u.organizationType)} elsewhere="/school-fees">
             {(user) => <BulkInvoice user={user} />}
         </DesktopPage>
     )
@@ -124,6 +127,9 @@ function BulkInvoice({ user }: { user: UserInfo }) {
                 dueDate: dueDate || null,
                 paymentInstructions: notes.trim() || null,
             })
+            // On to the fee accounts, where guardians see it in the app
+            await schoolApi.bill(period.academicYear, period.term, grade)
+            qc.invalidateQueries({ queryKey: ['school-fees-rest'] })
             qc.invalidateQueries({ queryKey: ['fee-statistics'] })
             setResult(r)
         } catch (e) {

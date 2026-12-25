@@ -38,6 +38,7 @@ import {
 } from '@/lib/transport-api'
 import { DesktopPage } from '../components/desktop-page'
 import { Settlements } from './settlements'
+import { Bookings } from './bookings'
 import { EmptyState, LoadingRows, Notice, PageHeader, Panel, StatGrid, Tabs } from '../components/kastaem-kit'
 import { Button } from '../components/button'
 import { Input } from '../components/input'
@@ -45,8 +46,11 @@ import { Textarea } from '../components/textarea'
 import { Select } from '../components/select'
 import { Badge } from '../components/badge'
 import { Dialog, DialogActions, DialogBody, DialogTitle } from '../components/dialog'
+import { LiveVehicles } from '../components/live-vehicles'
+import { GpsTrackers } from '../components/gps-trackers'
+import { psvTrackers } from '@/lib/trackers-api'
 
-type View = 'today' | 'fleet' | 'routes' | 'crew' | 'shifts' | 'payments' | 'parcels' | 'settlements' | 'reports' | 'settings'
+type View = 'today' | 'live' | 'fleet' | 'routes' | 'crew' | 'shifts' | 'payments' | 'bookings' | 'parcels' | 'settlements' | 'reports' | 'settings'
 
 const msg = (e: unknown) => (e instanceof Error ? e.message : String(e)).replace(/^Request failed \(\d+[^)]*\):\s*/, '').replace(/^\{"error":"(.*)"\}$/, '$1')
 const when = (d: string | null | undefined) =>
@@ -78,9 +82,10 @@ function Transport() {
         if (!s) return []
         const p = s.permissions
         const t: { id: View; label: string; count?: number }[] = []
-        if (s.enabled && (p.dispatch || p.manage)) t.push({ id: 'today', label: 'Today' })
+        if (s.enabled && (p.dispatch || p.manage)) t.push({ id: 'today', label: 'Today' }, { id: 'live', label: 'On the road' })
         t.push({ id: 'fleet', label: 'Fleet' }, { id: 'routes', label: 'Routes and fares' }, { id: 'crew', label: 'Crew' })
         if (s.enabled && (p.dispatch || p.manage)) t.push({ id: 'shifts', label: 'Shifts', count: s.counts.toConfirm || undefined }, { id: 'payments', label: 'Payments' })
+        if (s.enabled && (p.manage || p.dispatch || p.tickets)) t.push({ id: 'bookings', label: 'Bookings' })
         if (s.enabled && s.operator?.parcelsEnabled && (p.parcels || p.manage)) t.push({ id: 'parcels', label: 'Parcels' })
         if (s.enabled && p.settlements) t.push({ id: 'settlements', label: 'Owner settlements' })
         if (s.enabled && p.manage) t.push({ id: 'reports', label: 'Reports' })
@@ -104,11 +109,13 @@ function Transport() {
                 <>
                     <Tabs<View> tabs={tabs} value={current} onChange={setView} />
                     {current === 'today' && <Today status={s} go={setView} />}
+                    {current === 'live' && <OnTheRoad />}
                     {current === 'fleet' && <Fleet status={s} />}
                     {current === 'routes' && <Routes status={s} />}
                     {current === 'crew' && <Crew status={s} />}
                     {current === 'shifts' && <Shifts status={s} />}
                     {current === 'payments' && <Payments status={s} />}
+                    {current === 'bookings' && <Bookings />}
                     {current === 'parcels' && <Parcels />}
                     {current === 'settlements' && <Settlements />}
                     {current === 'reports' && <Reports />}
@@ -116,6 +123,40 @@ function Transport() {
                 </>
             )}
         </div>
+    )
+}
+
+// ---------------------------------------------------------------------------------
+// On the road: the fleet from the crew's phones (backend src/tracking.rs)
+// ---------------------------------------------------------------------------------
+
+function OnTheRoad() {
+    const live = useQuery({ queryKey: ['transport', 'live'], queryFn: transportApi.live, refetchInterval: 15_000 })
+    const d = live.data
+    return (
+        <Panel title="On the road now">
+            {live.error && <Notice tone="error">{(live.error as Error).message || 'Couldn’t load where the vehicles are.'}</Notice>}
+            {live.isLoading && <LoadingRows />}
+            {d && (
+                <LiveVehicles
+                    empty="No vehicle is on a shift right now."
+                    items={d.vehicles.map((v) => ({
+                        id: v.shiftId,
+                        title: v.plateShown + (v.nickname ? ` “${v.nickname}”` : ''),
+                        subtitle: [v.routeName, v.driver && `Driver ${v.driver}`, v.conductor && `Conductor ${v.conductor}`].filter(Boolean).join(' · '),
+                        position: v.position,
+                        warning: v.speeding
+                            ? `Speeding now: ${v.position?.speedKmh} km/h`
+                            : v.overLimit > 0
+                              ? `${v.overLimit} readings over ${d.speedLimitKmh} km/h this shift (top ${v.topSpeedKmh} km/h)`
+                              : null,
+                    }))}
+                />
+            )}
+            <p className="mt-2 text-xs text-ink-muted">
+                From the driver’s or conductor’s phone while their shift is open. Vehicle owners see their own vehicle in the app. Positions are kept 60 days.
+            </p>
+        </Panel>
     )
 }
 
@@ -416,6 +457,16 @@ function Fleet({ status }: { status: TransportStatus }) {
             )}
             {editing && <VehicleDialog vehicle={editing === 'new' ? null : editing} routes={routes.data ?? []} onClose={() => setEditing(null)} />}
             {qr && <QrDialog vehicle={qr} canReplace={canManage} onClose={() => setQr(null)} />}
+            {(vehicles.data ?? []).some((v) => v.status !== 'retired') && (
+                <div className="mt-6">
+                    <GpsTrackers
+                        api={psvTrackers}
+                        queryKey={['transport']}
+                        canManage={canManage}
+                        vehicles={(vehicles.data ?? []).filter((v) => v.status !== 'retired').map((v) => ({ id: v.id, name: v.plateShown + (v.nickname ? ` “${v.nickname}”` : '') }))}
+                    />
+                </div>
+            )}
         </Panel>
     )
 }
@@ -733,7 +784,11 @@ function RouteForm({ route, canManage, onSaved }: { route: Route | null; canMana
     const [code, setCode] = useState(route?.code ?? '')
     const [name, setName] = useState(route?.name ?? '')
     const [active, setActive] = useState(route?.active ?? true)
-    const [stages, setStages] = useState<{ id?: string; name: string }[]>(route?.stages.map((s) => ({ id: s.id, name: s.name })) ?? [{ name: '' }, { name: '' }])
+    // minutes: how long after leaving the first stage the vehicle reaches this one, for booked
+    // trips' times (blank: not timed)
+    const [stages, setStages] = useState<{ id?: string; name: string; minutes?: string }[]>(
+        route?.stages.map((s) => ({ id: s.id, name: s.name, minutes: s.minutesFromStart == null ? '' : String(s.minutesFromStart) })) ?? [{ name: '' }, { name: '' }],
+    )
     const [peaks, setPeaks] = useState<PeakWindow[]>(route?.peakWindows ?? [])
     const [defaultFare, setDefaultFare] = useState('')
     const [error, setError] = useState<string | null>(null)
@@ -744,7 +799,9 @@ function RouteForm({ route, canManage, onSaved }: { route: Route | null; canMana
                 name,
                 active,
                 peakWindows: peaks,
-                stages: stages.filter((s) => s.name.trim()).map((s) => ({ id: s.id, name: s.name.trim() })),
+                stages: stages
+                    .filter((s) => s.name.trim())
+                    .map((s, i) => ({ id: s.id, name: s.name.trim(), minutesFromStart: i === 0 ? 0 : s.minutes?.trim() ? Number(s.minutes) : null })),
                 defaultFareKes: defaultFare ? Number(defaultFare) : null,
             }
             return route ? transportApi.editRoute(route.id, body) : transportApi.addRoute(body)
@@ -775,6 +832,7 @@ function RouteForm({ route, canManage, onSaved }: { route: Route | null; canMana
             </div>
             <div>
                 <p className={label}>Stages, in order from one end</p>
+                <p className="mb-2 text-xs text-ink-faint">For booked trips, give each stop's time from the start in minutes (e.g. Voi 330 = 5h 30m): passengers see when they board and arrive.</p>
                 <ol className="space-y-2">
                     {stages.map((s, i) => (
                         <li key={s.id ?? `new-${i}`} className="flex items-center gap-2">
@@ -785,6 +843,25 @@ function RouteForm({ route, canManage, onSaved }: { route: Route | null; canMana
                                 onChange={(e) => setStages(stages.map((x, k) => (k === i ? { ...x, name: e.target.value } : x)))}
                                 placeholder={i === 0 ? 'Where it starts' : i === stages.length - 1 ? 'Where it ends' : 'Stage'}
                             />
+                            {i > 0 && (
+                                <span className="flex shrink-0 items-center gap-1">
+                                    <Input
+                                        className="w-24"
+                                        type="number"
+                                        min={0}
+                                        max={4320}
+                                        aria-label="Minutes from the start"
+                                        title="Minutes after leaving the first stage, for booked trips"
+                                        value={s.minutes ?? ''}
+                                        disabled={!canManage}
+                                        onChange={(e) => setStages(stages.map((x, k) => (k === i ? { ...x, minutes: e.target.value } : x)))}
+                                        placeholder="min"
+                                    />
+                                    <span className="w-14 text-xs text-ink-faint">
+                                        {s.minutes?.trim() ? `${Math.floor(Number(s.minutes) / 60)}h ${Number(s.minutes) % 60}m` : ''}
+                                    </span>
+                                </span>
+                            )}
                             {canManage && (
                                 <>
                                     <Button plain aria-label="Up" onClick={() => move(i, -1)} disabled={i === 0}>

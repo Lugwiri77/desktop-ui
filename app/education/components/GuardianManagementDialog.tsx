@@ -1,27 +1,33 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
-import { Button } from '../../components/button';
-import { Input } from '../../components/input';
-import { Dialog, DialogActions, DialogBody, DialogDescription, DialogTitle } from '../../components/dialog';
-import { Field, Label } from '../../components/fieldset';
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../../components/table';
-import { Heading } from '../../components/heading';
-import { Text } from '../../components/text';
+/**
+ * A student's parents and guardians, and who of them uses the Spreang app.
+ *
+ * Adding a guardian by phone number invites them if they're on Kastaem: they accept in
+ * the app before they see anything about the child (src/education/guardians.rs). Each
+ * guardian has their own switches: pays fees in the app, may collect the child at the
+ * gate, gets the school's notices, main contact.
+ *
+ * Editing names and removing a guardian still go through GraphQL (updateGuardian,
+ * deleteGuardian).
+ */
+
+import React, { useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { PencilIcon, TrashIcon, UserPlusIcon } from '@heroicons/react/20/solid';
 import { graphql } from '@/lib/graphql';
-
-interface Guardian {
-  id: string;
-  guardianFullName: string;
-  guardianPhone: string;
-  guardianEmail?: string;
-  relationshipType: string;
-  isPrimaryGuardian: boolean;
-  canPickup: boolean;
-  canAuthorizeOthers: boolean;
-  isActive: boolean;
-}
+import { schoolApi, RELATIONSHIPS, relationshipLabel, type Guardian } from '@/lib/school-api';
+import { Badge } from '../../components/badge';
+import { Button } from '../../components/button';
+import { Dialog, DialogActions, DialogBody, DialogDescription, DialogTitle } from '../../components/dialog';
+import { Field, Label, Description } from '../../components/fieldset';
+import { Input } from '../../components/input';
+import { Select } from '../../components/select';
+import { Switch } from '../../components/switch';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../../components/table';
+import { LoadingRows, Notice } from '../../components/kastaem-kit';
+import StudentGatePanel from './StudentGatePanel';
+import StudentTransportPanel from './StudentTransportPanel';
 
 interface GuardianManagementDialogProps {
   open: boolean;
@@ -31,318 +37,167 @@ interface GuardianManagementDialogProps {
   institutionId: string;
 }
 
-export default function GuardianManagementDialog({
-  open,
-  onClose,
-  studentId,
-  studentName,
-  institutionId,
-}: GuardianManagementDialogProps) {
-  const [guardians, setGuardians] = useState<Guardian[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [success, setSuccess] = useState<string | null>(null);
+const msg = (e: unknown, fallback = 'Something went wrong. Try again.') => (e instanceof Error && e.message) || fallback;
 
-  // Add guardian dialog
-  const [addDialogOpen, setAddDialogOpen] = useState(false);
-  const [newGuardian, setNewGuardian] = useState({
-    guardianFullName: '',
-    guardianPhone: '',
-    guardianEmail: '',
-    relationshipType: '',
-    isPrimaryGuardian: false,
-    canPickup: true,
-    canAuthorizeOthers: true,
+function AppStatus({ g, onInvite, busy }: { g: Guardian; onInvite: () => void; busy: boolean }) {
+  switch (g.inviteStatus) {
+    case 'accepted':
+      return <Badge color="green">In the app{g.account ? ` · @${g.account}` : ''}</Badge>;
+    case 'invited':
+      return <Badge color="amber">Invited</Badge>;
+    default:
+      return (
+        <div className="flex items-center gap-2">
+          {g.inviteStatus === 'declined' && <Badge color="zinc">Declined</Badge>}
+          <Button plain disabled={busy} onClick={onInvite}>
+            {g.inviteStatus === 'declined' ? 'Invite again' : 'Invite to the app'}
+          </Button>
+        </div>
+      );
+  }
+}
+
+export default function GuardianManagementDialog({ open, onClose, studentId, studentName }: GuardianManagementDialogProps) {
+  const qc = useQueryClient();
+  const key = ['school-guardians', studentId];
+  const list = useQuery({ queryKey: key, queryFn: () => schoolApi.guardians(studentId), enabled: open && !!studentId });
+  const set = (g: Guardian[]) => {
+    qc.setQueryData(key, g);
+    qc.invalidateQueries({ queryKey: ['school-fees-rest'] });
+  };
+  const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
+
+  const invite = useMutation({
+    mutationFn: (id: string) => schoolApi.inviteGuardian(id),
+    onSuccess: (g) => {
+      set(g);
+      setNotice({ ok: true, text: 'Invited. They’ll see the invitation in the Spreang app.' });
+    },
+    onError: (e) => setNotice({ ok: false, text: msg(e) }),
+  });
+  const toggle = useMutation({
+    mutationFn: ({ id, field, value }: { id: string; field: 'canPayFees' | 'canPickup' | 'receivesNotices' | 'isPrimary'; value: boolean }) =>
+      schoolApi.guardianSwitches(id, { [field]: value }),
+    onSuccess: set,
+    onError: (e) => setNotice({ ok: false, text: msg(e) }),
   });
 
-  // Edit guardian dialog
-  const [editDialogOpen, setEditDialogOpen] = useState(false);
-  const [guardianToEdit, setGuardianToEdit] = useState<Guardian | null>(null);
-
-  // Delete confirmation
-  const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
-  const [guardianToDelete, setGuardianToDelete] = useState<{ id: string; name: string } | null>(null);
-  const [deleting, setDeleting] = useState(false);
-
-  // Load guardians when dialog opens
-  useEffect(() => {
-    if (open && studentId) {
-      loadGuardians();
-    }
-  }, [open, studentId]);
-
-  const loadGuardians = async () => {
-    setLoading(true);
-    setError(null);
-
-    try {
-      const query = `
-        query GetStudentGuardians($studentId: String!) {
-          getStudentGuardians(studentId: $studentId) {
-            id
-            guardianFullName
-            guardianPhone
-            guardianEmail
-            relationshipType
-            isPrimaryGuardian
-            canPickup
-            canAuthorizeOthers
-            isActive
-          }
-        }
-      `;
-
-      const result = await graphql<{ getStudentGuardians: Guardian[] }>(query, { studentId });
-      setGuardians(result.getStudentGuardians || []);
-    } catch (err: any) {
-      setError(err.message || 'Failed to load guardians');
-      console.error('Error loading guardians:', err);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleAddGuardian = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setLoading(true);
-    setError(null);
-
-    try {
-      const mutation = `
-        mutation AddGuardianRelationship($input: AddGuardianRelationshipInput!) {
-          addGuardianRelationship(input: $input) {
-            success
-            message
-          }
-        }
-      `;
-
-      const input = {
-        studentId,
-        ...newGuardian,
-        guardianEmail: newGuardian.guardianEmail || null,
-        guardianPersonalAccountId: null,
-        guardianIdPassportNumber: null,
-      };
-
-      const result = await graphql<{ addGuardianRelationship: { success: boolean; message: string } }>(
-        mutation,
-        { input }
-      );
-
-      if (result.addGuardianRelationship.success) {
-        setSuccess('Guardian added successfully!');
-        setTimeout(() => setSuccess(null), 3000);
-        setAddDialogOpen(false);
-        setNewGuardian({
-          guardianFullName: '',
-          guardianPhone: '',
-          guardianEmail: '',
-          relationshipType: '',
-          isPrimaryGuardian: false,
-          canPickup: true,
-          canAuthorizeOthers: true,
-        });
-        await loadGuardians();
-      }
-    } catch (err: any) {
-      setError(err.message || 'Failed to add guardian');
-      console.error('Error adding guardian:', err);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleOpenEditDialog = (guardian: Guardian) => {
-    setGuardianToEdit(guardian);
-    setEditDialogOpen(true);
-  };
-
-  const handleUpdateGuardian = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!guardianToEdit) return;
-
-    setLoading(true);
-    setError(null);
-
-    try {
-      const mutation = `
-        mutation UpdateGuardian($input: UpdateGuardianInput!) {
-          updateGuardian(input: $input) {
-            id
-            guardianFullName
-            guardianPhone
-            guardianEmail
-            relationshipType
-            isPrimaryGuardian
-            canPickup
-            canAuthorizeOthers
-          }
-        }
-      `;
-
-      const input = {
-        guardianId: guardianToEdit.id,
-        guardianFullName: guardianToEdit.guardianFullName,
-        guardianPhone: guardianToEdit.guardianPhone,
-        guardianEmail: guardianToEdit.guardianEmail || null,
-        relationshipType: guardianToEdit.relationshipType,
-        isPrimaryGuardian: guardianToEdit.isPrimaryGuardian,
-        canPickup: guardianToEdit.canPickup,
-        canAuthorizeOthers: guardianToEdit.canAuthorizeOthers,
-      };
-
-      await graphql<{ updateGuardian: Guardian }>(mutation, { input });
-
-      setSuccess('Guardian updated successfully!');
-      setTimeout(() => setSuccess(null), 3000);
-      setEditDialogOpen(false);
-      setGuardianToEdit(null);
-      await loadGuardians();
-    } catch (err: any) {
-      setError(err.message || 'Failed to update guardian');
-      console.error('Error updating guardian:', err);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleOpenDeleteDialog = (guardian: Guardian) => {
-    setGuardianToDelete({
-      id: guardian.id,
-      name: guardian.guardianFullName,
-    });
-    setDeleteDialogOpen(true);
-  };
-
-  const handleDeleteGuardian = async () => {
-    if (!guardianToDelete) return;
-
-    setDeleting(true);
-    setError(null);
-
-    try {
-      const mutation = `
-        mutation DeleteGuardian($guardianId: String!) {
-          deleteGuardian(guardianId: $guardianId) {
-            success
-            message
-          }
-        }
-      `;
-
-      const result = await graphql<{ deleteGuardian: { success: boolean; message: string } }>(mutation, {
-        guardianId: guardianToDelete.id,
+  // Adding
+  const blank = { phoneOrUsername: '', fullName: '', relationship: 'mother', isPrimary: false, canPayFees: true, canPickup: true, receivesNotices: true };
+  const [adding, setAdding] = useState<typeof blank | null>(null);
+  const add = useMutation({
+    mutationFn: () => schoolApi.addGuardian(studentId, { ...adding!, fullName: adding!.fullName.trim() || undefined }),
+    onSuccess: (g) => {
+      set(g);
+      setAdding(null);
+      const added = g.find((x) => x.phone.replace(/\D/g, '').endsWith(adding!.phoneOrUsername.replace(/\D/g, '').slice(-9)));
+      setNotice({
+        ok: true,
+        text: added?.inviteStatus === 'invited' ? 'Guardian added and invited to the app.' : 'Guardian added. They aren’t on Kastaem yet: invite them once they join with this number.',
       });
+    },
+  });
 
-      if (result.deleteGuardian.success) {
-        setSuccess('Guardian deleted successfully!');
-        setTimeout(() => setSuccess(null), 3000);
-        setDeleteDialogOpen(false);
-        setGuardianToDelete(null);
-        await loadGuardians();
-      }
-    } catch (err: any) {
-      setError(err.message || 'Failed to delete guardian');
-      console.error('Error deleting guardian:', err);
-    } finally {
-      setDeleting(false);
-    }
-  };
+  // Editing name, phone, email (GraphQL)
+  const [editing, setEditing] = useState<Guardian | null>(null);
+  const save = useMutation({
+    mutationFn: (g: Guardian) =>
+      graphql(
+        `mutation UpdateGuardian($input: UpdateGuardianInput!) { updateGuardian(input: $input) { id } }`,
+        {
+          input: {
+            guardianId: g.id,
+            guardianFullName: g.fullName,
+            guardianPhone: g.phone,
+            guardianEmail: g.email || null,
+            relationshipType: g.relationship,
+            isPrimaryGuardian: g.isPrimary,
+            canPickup: g.canPickup,
+          },
+        },
+      ),
+    onSuccess: () => {
+      setEditing(null);
+      qc.invalidateQueries({ queryKey: key });
+    },
+  });
+
+  const [removing, setRemoving] = useState<Guardian | null>(null);
+  const remove = useMutation({
+    mutationFn: (id: string) => graphql(`mutation DeleteGuardian($guardianId: String!) { deleteGuardian(guardianId: $guardianId) { success } }`, { guardianId: id }),
+    onSuccess: () => {
+      setRemoving(null);
+      qc.invalidateQueries({ queryKey: key });
+    },
+  });
+
+  const guardians = list.data ?? [];
+  const busy = invite.isPending || toggle.isPending;
 
   return (
     <>
-      <Dialog open={open} onClose={onClose} size="4xl">
-        <DialogTitle>Manage Guardians for {studentName}</DialogTitle>
+      <Dialog open={open} onClose={onClose} size="5xl">
+        <DialogTitle>Guardians of {studentName}</DialogTitle>
         <DialogDescription>
-          View, add, edit, or delete guardians. <strong>Guardians receive automatic app access</strong> when their email matches a personal account.
+          Guardians on Kastaem are invited to the Spreang app and see {studentName.split(' ')[0]} there only once they accept: the gate, the diary and fees. The switches apply to each guardian separately.
         </DialogDescription>
-        <DialogBody>
-          {/* Important Notice - Auto-linking */}
-          <div className="mb-4 rounded-lg border border-blue-200 bg-blue-50 p-4 dark:border-blue-800 dark:bg-blue-950/20">
-            <div className="flex items-start">
-              <svg
-                className="mr-3 mt-0.5 size-5 flex-shrink-0 text-blue-600 dark:text-blue-400"
-                fill="currentColor"
-                viewBox="0 0 20 20"
-              >
-                <path
-                  fillRule="evenodd"
-                  d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7-4a1 1 0 11-2 0 1 1 0 012 0zM9 9a1 1 0 000 2v3a1 1 0 001 1h1a1 1 0 100-2v-3a1 1 0 00-1-1H9z"
-                  clipRule="evenodd"
-                />
-              </svg>
-              <div className="text-sm text-blue-800 dark:text-blue-200">
-                <p className="font-semibold">Automatic App Access for Guardians</p>
-                <p className="mt-1">
-                  When a guardian's email matches their personal account, they automatically receive:
-                </p>
-                <ul className="mt-2 list-inside list-disc space-y-1 pl-2">
-                  <li>App access to view student data (grades, attendance, location)</li>
-                  <li>Real-time check-in/check-out notifications</li>
-                  <li>Ability to authorize pickup persons</li>
-                  <li>Pickup approval requests</li>
-                </ul>
-              </div>
-            </div>
-          </div>
-
-          {/* Success/Error Messages */}
-          {success && (
-            <div className="mb-4 rounded-lg border border-green-200 bg-green-50 p-3 text-sm text-green-800 dark:border-green-800 dark:bg-green-950/20 dark:text-green-200">
-              {success}
-            </div>
+        <DialogBody className="space-y-4">
+          {notice && (
+            <Notice tone={notice.ok ? 'success' : 'error'} onDismiss={() => setNotice(null)}>
+              {notice.text}
+            </Notice>
           )}
-          {error && (
-            <div className="mb-4 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800 dark:border-red-800 dark:bg-red-950/20 dark:text-red-200">
-              {error}
-            </div>
-          )}
-
-          {/* Add Guardian Button */}
-          <div className="mb-4">
-            <Button onClick={() => setAddDialogOpen(true)}>
-              <UserPlusIcon className="mr-2 h-4 w-4" />
-              Add Guardian
-            </Button>
-          </div>
-
-          {/* Guardians List */}
-          {loading && guardians.length === 0 ? (
-            <div className="py-8 text-center text-zinc-500">Loading guardians...</div>
+          {list.error && <Notice tone="error">{msg(list.error, 'Couldn’t load the guardians.')}</Notice>}
+          <Button onClick={() => setAdding(blank)}>
+            <UserPlusIcon data-slot="icon" />
+            Add guardian
+          </Button>
+          {list.isLoading ? (
+            <LoadingRows />
           ) : guardians.length === 0 ? (
-            <div className="py-8 text-center text-zinc-500">
-              No guardians added yet. Click "Add Guardian" to add one.
-            </div>
+            <p className="py-6 text-center text-sm text-ink-muted">No guardians yet.</p>
           ) : (
-            <Table>
+            <Table dense>
               <TableHead>
                 <TableRow>
-                  <TableHeader>Name</TableHeader>
-                  <TableHeader>Relationship</TableHeader>
-                  <TableHeader>Phone</TableHeader>
-                  <TableHeader>Email</TableHeader>
-                  <TableHeader>Primary</TableHeader>
-                  <TableHeader>Can Pickup</TableHeader>
-                  <TableHeader>Actions</TableHeader>
+                  <TableHeader>Guardian</TableHeader>
+                  <TableHeader>App</TableHeader>
+                  <TableHeader>Main contact</TableHeader>
+                  <TableHeader>Pays fees</TableHeader>
+                  <TableHeader>Can collect</TableHeader>
+                  <TableHeader>Notices</TableHeader>
+                  <TableHeader />
                 </TableRow>
               </TableHead>
               <TableBody>
-                {guardians.map((guardian) => (
-                  <TableRow key={guardian.id}>
-                    <TableCell className="font-medium">{guardian.guardianFullName}</TableCell>
-                    <TableCell>{guardian.relationshipType}</TableCell>
-                    <TableCell>{guardian.guardianPhone}</TableCell>
-                    <TableCell>{guardian.guardianEmail || '-'}</TableCell>
-                    <TableCell>{guardian.isPrimaryGuardian ? 'Yes' : 'No'}</TableCell>
-                    <TableCell>{guardian.canPickup ? 'Yes' : 'No'}</TableCell>
+                {guardians.map((g) => (
+                  <TableRow key={g.id}>
                     <TableCell>
-                      <div className="flex gap-2">
-                        <Button type="button" plain onClick={() => handleOpenEditDialog(guardian)}>
-                          <PencilIcon className="h-4 w-4" />
+                      <p className="font-medium text-ink">{g.fullName}</p>
+                      <p className="text-xs text-ink-faint">
+                        {relationshipLabel(g.relationship)} · {g.phone}
+                      </p>
+                    </TableCell>
+                    <TableCell>
+                      <AppStatus g={g} busy={busy} onInvite={() => invite.mutate(g.id)} />
+                    </TableCell>
+                    {(['isPrimary', 'canPayFees', 'canPickup', 'receivesNotices'] as const).map((f) => (
+                      <TableCell key={f}>
+                        <Switch
+                          checked={g[f]}
+                          disabled={busy}
+                          onChange={(v: boolean) => toggle.mutate({ id: g.id, field: f, value: v })}
+                          aria-label={`${f} for ${g.fullName}`}
+                        />
+                      </TableCell>
+                    ))}
+                    <TableCell>
+                      <div className="flex gap-1">
+                        <Button plain onClick={() => setEditing(g)} aria-label={`Edit ${g.fullName}`}>
+                          <PencilIcon data-slot="icon" />
                         </Button>
-                        <Button type="button" plain onClick={() => handleOpenDeleteDialog(guardian)}>
-                          <TrashIcon className="h-4 w-4" />
+                        <Button plain onClick={() => setRemoving(g)} aria-label={`Remove ${g.fullName}`}>
+                          <TrashIcon data-slot="icon" />
                         </Button>
                       </div>
                     </TableCell>
@@ -351,6 +206,11 @@ export default function GuardianManagementDialog({
               </TableBody>
             </Table>
           )}
+          <p className="text-xs text-ink-faint">
+            Pays fees: sees the fee account and pays in the app. Can collect: may take the child home at the gate. Notices: gets the school&apos;s messages and fee receipts.
+          </p>
+          <StudentGatePanel studentId={studentId} />
+          <StudentTransportPanel studentId={studentId} />
         </DialogBody>
         <DialogActions>
           <Button plain onClick={onClose}>
@@ -359,143 +219,111 @@ export default function GuardianManagementDialog({
         </DialogActions>
       </Dialog>
 
-      {/* Add Guardian Dialog */}
-      <Dialog open={addDialogOpen} onClose={() => setAddDialogOpen(false)}>
-        <DialogTitle>Add Guardian</DialogTitle>
-        <DialogDescription>Add a new guardian for {studentName}</DialogDescription>
-        <form onSubmit={handleAddGuardian}>
-          <DialogBody>
-            <div className="space-y-4">
-              <Field>
-                <Label>Full Name *</Label>
-                <Input
-                  type="text"
-                  value={newGuardian.guardianFullName}
-                  onChange={(e) => setNewGuardian({ ...newGuardian, guardianFullName: e.target.value })}
-                  required
-                  disabled={loading}
-                />
-              </Field>
-              <Field>
-                <Label>Phone Number *</Label>
-                <Input
-                  type="tel"
-                  value={newGuardian.guardianPhone}
-                  onChange={(e) => setNewGuardian({ ...newGuardian, guardianPhone: e.target.value })}
-                  required
-                  disabled={loading}
-                />
-              </Field>
-              <Field>
-                <Label>Email</Label>
-                <Input
-                  type="email"
-                  value={newGuardian.guardianEmail}
-                  onChange={(e) => setNewGuardian({ ...newGuardian, guardianEmail: e.target.value })}
-                  disabled={loading}
-                />
-              </Field>
-              <Field>
-                <Label>Relationship *</Label>
-                <Input
-                  type="text"
-                  value={newGuardian.relationshipType}
-                  onChange={(e) => setNewGuardian({ ...newGuardian, relationshipType: e.target.value })}
-                  placeholder="e.g., mother, father, legal guardian"
-                  required
-                  disabled={loading}
-                />
-              </Field>
+      <Dialog open={!!adding} onClose={() => setAdding(null)}>
+        <DialogTitle>Add a guardian</DialogTitle>
+        <DialogDescription>If they&apos;re on Kastaem with this number (or username), they&apos;re invited to the app straight away.</DialogDescription>
+        {adding && (
+          <DialogBody className="space-y-4">
+            <Field>
+              <Label>Phone number or Kastaem username</Label>
+              <Input value={adding.phoneOrUsername} onChange={(e) => setAdding({ ...adding, phoneOrUsername: e.target.value })} placeholder="0712 345 678" />
+            </Field>
+            <Field>
+              <Label>Full name</Label>
+              <Description>Needed if they aren&apos;t on Kastaem yet.</Description>
+              <Input value={adding.fullName} onChange={(e) => setAdding({ ...adding, fullName: e.target.value })} />
+            </Field>
+            <Field>
+              <Label>Relationship</Label>
+              <Select value={adding.relationship} onChange={(e) => setAdding({ ...adding, relationship: e.target.value })}>
+                {RELATIONSHIPS.map((r) => (
+                  <option key={r} value={r}>
+                    {relationshipLabel(r)}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            <div className="grid grid-cols-2 gap-3 text-sm">
+              {(
+                [
+                  ['canPayFees', 'Pays fees'],
+                  ['canPickup', 'Can collect'],
+                  ['receivesNotices', 'Gets notices'],
+                  ['isPrimary', 'Main contact'],
+                ] as const
+              ).map(([f, label]) => (
+                <label key={f} className="flex items-center gap-2 text-ink">
+                  <Switch checked={adding[f]} onChange={(v: boolean) => setAdding({ ...adding, [f]: v })} />
+                  {label}
+                </label>
+              ))}
             </div>
+            {add.error && <Notice tone="error">{msg(add.error)}</Notice>}
           </DialogBody>
-          <DialogActions>
-            <Button plain onClick={() => setAddDialogOpen(false)} disabled={loading}>
-              Cancel
-            </Button>
-            <Button type="submit" disabled={loading}>
-              {loading ? 'Adding...' : 'Add Guardian'}
-            </Button>
-          </DialogActions>
-        </form>
-      </Dialog>
-
-      {/* Edit Guardian Dialog */}
-      <Dialog open={editDialogOpen} onClose={() => !loading && setEditDialogOpen(false)}>
-        <DialogTitle>Edit Guardian</DialogTitle>
-        <DialogDescription>Update guardian information</DialogDescription>
-        <form onSubmit={handleUpdateGuardian}>
-          <DialogBody>
-            {guardianToEdit && (
-              <div className="space-y-4">
-                <Field>
-                  <Label>Full Name *</Label>
-                  <Input
-                    type="text"
-                    value={guardianToEdit.guardianFullName}
-                    onChange={(e) =>
-                      setGuardianToEdit({ ...guardianToEdit, guardianFullName: e.target.value })
-                    }
-                    required
-                    disabled={loading}
-                  />
-                </Field>
-                <Field>
-                  <Label>Phone Number *</Label>
-                  <Input
-                    type="tel"
-                    value={guardianToEdit.guardianPhone}
-                    onChange={(e) => setGuardianToEdit({ ...guardianToEdit, guardianPhone: e.target.value })}
-                    required
-                    disabled={loading}
-                  />
-                </Field>
-                <Field>
-                  <Label>Email</Label>
-                  <Input
-                    type="email"
-                    value={guardianToEdit.guardianEmail || ''}
-                    onChange={(e) => setGuardianToEdit({ ...guardianToEdit, guardianEmail: e.target.value })}
-                    disabled={loading}
-                  />
-                </Field>
-                <Field>
-                  <Label>Relationship *</Label>
-                  <Input
-                    type="text"
-                    value={guardianToEdit.relationshipType}
-                    onChange={(e) =>
-                      setGuardianToEdit({ ...guardianToEdit, relationshipType: e.target.value })
-                    }
-                    required
-                    disabled={loading}
-                  />
-                </Field>
-              </div>
-            )}
-          </DialogBody>
-          <DialogActions>
-            <Button plain onClick={() => setEditDialogOpen(false)} disabled={loading}>
-              Cancel
-            </Button>
-            <Button type="submit" disabled={loading}>
-              {loading ? 'Updating...' : 'Update Guardian'}
-            </Button>
-          </DialogActions>
-        </form>
-      </Dialog>
-
-      {/* Delete Confirmation Dialog */}
-      <Dialog open={deleteDialogOpen} onClose={() => !deleting && setDeleteDialogOpen(false)}>
-        <DialogTitle>Delete Guardian</DialogTitle>
-        <DialogDescription>
-          Are you sure you want to delete <strong>{guardianToDelete?.name}</strong>? This action cannot be undone.
-        </DialogDescription>
+        )}
         <DialogActions>
-          <Button plain onClick={() => setDeleteDialogOpen(false)} disabled={deleting}>
+          <Button plain onClick={() => setAdding(null)}>
             Cancel
           </Button>
-          <Button color="red" onClick={handleDeleteGuardian} disabled={deleting}>
-            {deleting ? 'Deleting...' : 'Delete Guardian'}
+          <Button className="btn-primary" disabled={add.isPending || !adding?.phoneOrUsername.trim()} onClick={() => add.mutate()}>
+            {add.isPending ? 'Adding…' : 'Add guardian'}
+          </Button>
+        </DialogActions>
+      </Dialog>
+
+      <Dialog open={!!editing} onClose={() => setEditing(null)}>
+        <DialogTitle>Edit guardian</DialogTitle>
+        {editing && (
+          <DialogBody className="space-y-4">
+            <Field>
+              <Label>Full name</Label>
+              <Input value={editing.fullName} onChange={(e) => setEditing({ ...editing, fullName: e.target.value })} />
+            </Field>
+            <Field>
+              <Label>Phone number</Label>
+              <Input value={editing.phone} onChange={(e) => setEditing({ ...editing, phone: e.target.value })} />
+            </Field>
+            <Field>
+              <Label>Email</Label>
+              <Input type="email" value={editing.email ?? ''} onChange={(e) => setEditing({ ...editing, email: e.target.value })} />
+            </Field>
+            <Field>
+              <Label>Relationship</Label>
+              <Select value={editing.relationship} onChange={(e) => setEditing({ ...editing, relationship: e.target.value })}>
+                {[...new Set([editing.relationship, ...RELATIONSHIPS])].map((r) => (
+                  <option key={r} value={r}>
+                    {relationshipLabel(r)}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            {save.error && <Notice tone="error">{msg(save.error)}</Notice>}
+          </DialogBody>
+        )}
+        <DialogActions>
+          <Button plain onClick={() => setEditing(null)}>
+            Cancel
+          </Button>
+          <Button className="btn-primary" disabled={save.isPending} onClick={() => editing && save.mutate(editing)}>
+            Save
+          </Button>
+        </DialogActions>
+      </Dialog>
+
+      <Dialog open={!!removing} onClose={() => setRemoving(null)}>
+        <DialogTitle>Remove {removing?.fullName}?</DialogTitle>
+        <DialogDescription>They stop being one of {studentName}&apos;s guardians, and stop seeing them in the app.</DialogDescription>
+        {remove.error && (
+          <DialogBody>
+            <Notice tone="error">{msg(remove.error)}</Notice>
+          </DialogBody>
+        )}
+        <DialogActions>
+          <Button plain onClick={() => setRemoving(null)}>
+            Keep
+          </Button>
+          <Button color="red" disabled={remove.isPending} onClick={() => removing && remove.mutate(removing.id)}>
+            Remove
           </Button>
         </DialogActions>
       </Dialog>

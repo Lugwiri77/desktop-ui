@@ -16,7 +16,7 @@ export interface TransportStatus {
     enabled: boolean
     eligible: boolean
     notEligibleMessage: string | null
-    permissions: { admin: boolean; manage: boolean; dispatch: boolean; parcels: boolean; settlements: boolean }
+    permissions: { admin: boolean; manage: boolean; dispatch: boolean; parcels: boolean; settlements: boolean; tickets?: boolean }
     request: {
         id: string
         operatorKind: OperatorKind
@@ -122,6 +122,8 @@ export interface Stage {
     position: number
     latitude: number | null
     longitude: number | null
+    /** Minutes after leaving the first stage (booked trips' times) */
+    minutesFromStart?: number | null
 }
 
 export interface Fare {
@@ -151,7 +153,7 @@ export interface RouteInput {
     name: string
     peakWindows: PeakWindow[]
     active: boolean
-    stages: { id?: string; name: string; latitude?: number | null; longitude?: number | null }[]
+    stages: { id?: string; name: string; latitude?: number | null; longitude?: number | null; minutesFromStart?: number | null }[]
     defaultFareKes?: number | null
 }
 
@@ -322,6 +324,20 @@ export interface ParcelInput {
     phoneNumber?: string | null
 }
 
+export interface LiveVehicle {
+    shiftId: string
+    plateShown: string
+    nickname: string | null
+    routeName: string | null
+    startedAt: string
+    driver: string | null
+    conductor: string | null
+    position: import('@/app/components/live-vehicles').LivePosition | null
+    speeding: boolean
+    overLimit: number
+    topSpeedKmh: number | null
+}
+
 export const transportApi = {
     status: () => get<TransportStatus>(`${B}/status`),
     request: (body: { operatorKind: OperatorKind; operatorName: string; registrationNo?: string; ntsaLicenceNo: string; fleetSize: number; note?: string }) =>
@@ -352,6 +368,7 @@ export const transportApi = {
 
     shifts: (status?: string) => get<{ shifts: ShiftRow[] }>(`${B}/shifts${status ? `?status=${status}` : ''}`).then((r) => r.shifts),
     shift: (id: string) => get<ShiftDetail>(`${B}/shifts/${id}`),
+    live: () => get<{ vehicles: LiveVehicle[]; speedLimitKmh: number }>(`${B}/live`),
     dispatch: (body: { vehicleId: string; routeId?: string | null; driverId?: string | null; conductorId?: string | null }) => post<ShiftDetail>(`${B}/shifts`, body),
     closeShift: (id: string, body: { cashKes: number; cashPassengers?: number | null; expenses: Expense[]; note?: string | null }) =>
         post<ShiftDetail>(`${B}/shifts/${id}/close`, body),
