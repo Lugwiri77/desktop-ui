@@ -255,6 +255,12 @@ const NAV: NavGroup[] = [
     links: [{ href: '/deliveries', label: 'Deliveries', icon: TruckIcon }],
   },
   {
+    // Churches, mosques, temples: members, services, notices, prayer (staff by permission)
+    heading: 'Congregation',
+    show: (w) => /church|religious/i.test(w.u.organizationType ?? ''),
+    links: [{ href: '/congregation', label: 'Congregation', icon: UserGroupIcon }],
+  },
+  {
     heading: 'Groups',
     show: (w) => w.admin || w.u.staffRole === 'ITAdministrator',
     links: [

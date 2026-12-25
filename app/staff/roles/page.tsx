@@ -218,6 +218,19 @@ const GROUPS: Group[] = [
     ],
   },
   {
+    title: 'Congregations',
+    text: 'For churches, mosques, temples and other religious organisations. Giving and pledges stay with administrators.',
+    sections: [
+      {
+        items: [
+          { key: 'can_manage_congregation', label: 'Manage the congregation', text: 'The page in the app, members and households, services and groups; also posts notices' },
+          { key: 'can_post_announcements', label: 'Post notices', text: 'Post and withdraw notices to everyone or to a group' },
+          { key: 'can_pastoral_care', label: 'Pastoral care', text: 'Read and reply to prayer requests, and see who sent them' },
+        ],
+      },
+    ],
+  },
+  {
     title: 'Schools',
     text: 'For schools, colleges and universities. Teachers see their own classes without these.',
     sections: [
